@@ -1,0 +1,5 @@
+# build output
+build/
+
+# raw research: holds details about this PC, keep it off GitHub
+docs/research/*.json

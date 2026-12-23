@@ -1,0 +1,114 @@
+#pragma once
+#include "library.h"   // Saved: the state of the "+"
+#include <string>
+#include <vector>
+
+enum class Look { Strip, Slim, Large };
+enum class Front { None, Music, Claude, Menu };   // Menu: the right-click menu is open
+enum class ClaudeState { Working, Needs, Done };
+enum class Music { None, Paused, Playing };
+enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
+    // the right-click menu's, kept together: the four sizes, its three rows, and from Demo on the made-up player's choices
+    Size80, Size90, Size100, Size110, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
+enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
+inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
+
+// A closing island this low has closed: moving back no longer reopens it, and the second circle comes out of it.
+constexpr float kClosed = 45;
+
+// What the player's shuffle, loop and "+" show.
+struct Extras {
+    bool shuffle = false, canShuffle = false;   // can: Spotify allows it now
+    Repeat loop = Repeat::Off;
+    bool canLoop = false;
+    Saved saved = Saved::Off;
+    bool canSeek = false;   // the time bar can be dragged; last, so that the lists that fill the rest by place still do
+};
+
+// A button that is seen but does nothing: at 30 %, no look under the mouse, no press, and a click asks for nothing.
+inline bool dead(Control c, bool hasLyrics, const Extras& e) {
+    return (c == Control::Mode && !hasLyrics) || (c == Control::Shuffle && !e.canShuffle) || (c == Control::Loop && !e.canLoop) ||
+           (c == Control::Save && e.saved == Saved::Unknown);
+}
+
+// The large player's time bar. Its dot can be dragged where the player allows it and the song has a length. On the card:
+// the bar's ends, where the dot's middle stops too, and the y of its middle (50 lower with lyrics).
+inline bool seekable(const Extras& e, double dur) { return e.canSeek && dur > 0; }
+constexpr float kBarLeft = 60.5f, kBarRight = 343, kBarY = 112.95f;
+
+// The squish, what a turn of the wheel downwards does to the picture: the DIP one notch takes off the height of the slim
+// pill and of a card (it gets wider by as much), how many notches deep many can press, and the spring that takes it back:
+// deepest after 80 ms, past normal once by a fifth of the way, at rest after 450.
+constexpr double kSquishPill = 6, kSquishCard = 12, kSquishMost = 1.3, kSquishResponse = .4, kSquishDamping = .44;
+
+// The Claude card. Its top part is 83 high, with the logo, the two lines and the arrow in the middle of it; below come a
+// question's lines (0: none), then the other sessions, 30 each. Under the last line of text there is about as much room as
+// at the sides (23.5): a row brings most of it along and takes 14 more, a question takes 9.
+inline float claudeRows(int lines) { return lines ? 81 + 19.f * lines + 10 : 83; }   // where the sessions' rows start
+inline float claudeHeight(int lines, int others) { return claudeRows(lines) + (others ? 30.f * others + 14 : lines ? 9 : 0); }
+
+// The right-click menu is a card 300 wide. Here is where each choice is on it: the logic clicks there, the renderer draws there.
+struct MenuBox { float x, y, w, h; };
+constexpr float kMenuWidth = 300;
+inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::DemoEnd; }
+inline float menuHeight(bool demo) { return demo ? 304.f : 192.f; }
+inline MenuBox menuBox(Control c) {
+    // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
+    if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
+    if (c <= Control::Quit) return { 0, 56.f + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
+    const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
+    return { 16 + 268 / 3.f * (i % 3), 176 + 28.f * (i / 3), 268 / 3.f, 28 };
+}
+
+// What the menu says.
+struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; };
+
+struct Layer { float opacity = 0, blur = 0; };
+
+struct Session {
+    std::string id;
+    std::wstring project, ask;            // ask: the question or command, only for Needs
+    ClaudeState state = ClaudeState::Working;
+    double since = 0;                     // when it entered this state, same clock as step()
+};
+
+// Changes rarely. The renderer redraws text only when `version` changes.
+struct Content {
+    unsigned version = 0;
+    std::wstring title, artist, line, nextLine;   // line: the lyric being sung
+    std::vector<Session> sessions;                // [0] is the one in the pill
+    unsigned cover = 0;                           // renderer's handle of the current cover
+    MenuText menu;                                // drawn when it differs, whatever the version says
+    float waveTop[3] = {1, 1, 1}, waveFoot[3] = {1, 1, 1};   // r g b, 0..1
+};
+
+// What the renderer measured, fed back to the logic whenever Content changes.
+struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; };
+
+// Everything that moves, for one frame.
+struct Frame {
+    Look look = Look::Strip;
+    Front front = Front::None;
+    Music music = Music::None;
+    bool lyrics = false, hasLyrics = false;
+    float left = -60, top = 0, w = 120, h = 4, rTop = 0, rBottom = 4;
+    float split = 0, stretch = 1;                 // circle centre = right end - 18.35 + 44.2 * split, both in proportion on a low pill: see outline()
+    float torn = 0;                               // its neck: 0 whole; up to .5 the middle thins away; up to 1 the tips draw back
+    float p = 0, lm = 0, ly = 0;                  // slim to large; slim lyrics layout; large lyrics band
+    Layer largeMusic, largeClaude, slimMusic, slimClaude, slimNone, shared;
+    Layer largeMenu;                              // the right-click menu
+    float circleCover = 0;                        // 0 Claude glyph, 1 cover
+    float paused = 0, amp = 1, bars[6] = {};
+    float marquee = 0;                            // seconds the large look has been showing this title
+    float spark = 9;                              // seconds since it started, 0.9 and more = none
+    float glyph = 9;                              // seconds since play and pause were swapped
+    float lineAge = 9;                            // seconds since the lyric line changed
+    Control pressed = Control::None;
+    Control lit = Control::None;   // the button the mouse is on: it grows, the others step back
+    double pos = 0, dur = 0, now = 0;            // pos: of the dot, which a hold moves
+    double hover = -1;                           // seconds under the mouse on the time bar; below 0: it is not on it
+    bool idle = false;                           // not in use (left, tucked away, paused): no spot under a still mouse is kept for it
+    Extras extras;
+    float saveAge = 9;                            // seconds since the song was saved or removed: "+" and check swap
+    float squish = 0;                             // DIP the picture is lower by for a moment, and wider; below 0: the bounce
+};

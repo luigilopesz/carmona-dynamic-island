@@ -1,0 +1,5 @@
+{
+  "name": "dynamic-island",
+  "version": "0.1.0",
+  "description": "Tells the Dynamic Island what each Claude Code session is doing"
+}

@@ -1,0 +1,826 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. It answers one question: "is this the iPhone's Dynamic Island?" Not production code.
+  One file, no build, no dependency, no network (only the local Inter font). Everything on screen is invented.
+  1 CSS px = 1 iPhone point at size 100%.
+
+  URL: ?music=playing|paused|none  &song=lyrics|nolyrics|long  &claude=working|needs|done|clear
+       &backdrop=wall|light|dark   &full=1  &open=1  &mode=wave|lyrics  &size=100|90|80  &slow=0.2
+       &shuffle=1  &loop=1|one  &saved=1
+  Measuring: &title= &artist= &pos=<s> &dur=<s> &w=<large width> &still=1 (freeze wave, time and marquee)
+       &t=<ms> with open=1 freezes the opening at that moment (without open=1: the split being born).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE: is this the iPhone's island?</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face { font-family: Inter17; src: url('../assets/fonts/Inter%5Bopsz,wght%5D.ttf') format('truetype'); font-weight: 100 900; font-display: block; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body { display: flex; flex-direction: column; font: 14px/1.4 Inter17, sans-serif; font-variation-settings: "opsz" 17; -webkit-user-select: none; user-select: none; }
+button { font: inherit; font-variation-settings: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+svg { display: block; overflow: visible; }
+svg text { font-family: Inter17; font-variation-settings: "opsz" 17; }
+
+/* ---------- the island ---------- */
+#isl { position: absolute; left: 0; right: 0; top: 0; height: 440px; z-index: 5; pointer-events: none; transform-origin: 50% 0; color: #fff; }
+#shape { position: absolute; inset: 0; background: #000; pointer-events: auto; }
+#shadow { position: absolute; box-shadow: 0 4px 24px 1px rgba(0,0,0,.42); }  /* box is 1px inside the shape, or a light seam shows at the edge */
+.abs, .layer { position: absolute; left: 0; top: 0; pointer-events: none; }
+.layer { transform-origin: 50% 0; }
+#shape button { pointer-events: auto; }
+#shape button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.ctl { position: absolute; display: grid; place-items: center; border-radius: 50%; }
+.g, .g > span { display: grid; place-items: center; grid-area: 1 / 1; }
+.ctl svg { fill: #fff; }
+/* large buttons are placed by their centre */
+.big { width: 52px; height: 46px; margin: -23px 0 0 -26px; }
+.mid { width: 40px; height: 40px; margin: -20px 0 0 -20px; }
+.small { width: 36px; height: 36px; left: 0; top: 0; }
+/* shuffle and loop: off is grey; on is Spotify's green with its dot underneath, so it never rests on colour alone.
+   The microphone is the same, except that off is white. */
+.tog { color: #808080; }
+.tog[data-act=mode] { color: #fff; }
+.tog[aria-pressed=true] { color: #1ed760; }
+.tog[aria-pressed=false] .dot, .tog:not([data-v=one]) .n1 { display: none; }
+.clip { position: absolute; overflow: hidden; height: 24px; }
+.fade { mask-image: linear-gradient(90deg, #000 calc(100% - 8px), transparent); }
+.fade.both { mask-image: linear-gradient(90deg, transparent, #000 7px, #000 calc(100% - 8px), transparent); }
+.title { font-size: 16.46px; font-weight: 600; letter-spacing: .1px; fill: #fff; }
+.sub { font-size: 16.46px; font-weight: 400; fill: #808080; }
+.time { font-size: 11.62px; font-weight: 400; text-anchor: middle; fill: #808080; }
+svg text.time { font-variation-settings: "opsz" 14; }
+.line { font-size: 14.5px; font-weight: 500; fill: #fff; }
+#track { position: absolute; left: 60.5px; top: 109.6px; height: 6.7px; border-radius: 3.35px; background: #333; overflow: hidden; }
+#fill { height: 100%; background: #fff; }
+#cover { transform-origin: 50% 50%; overflow: hidden; }
+#cover svg, #ccover svg { width: 100%; height: 100%; }
+#wave i { position: absolute; left: 0; top: 0; }
+
+/* Claude, slim: like the compact call */
+#Sc { display: flex; align-items: center; height: 36.7px; font-size: 14.5px; font-weight: 600; white-space: nowrap; }
+#Sc svg { flex: none; margin-left: 10px; }
+#sName { margin-left: 8px; flex: 1; min-width: 0; overflow: hidden; }
+#sState { margin: 0 14px 0 12px; }
+/* Claude, large: like the incoming-call banner */
+.head { display: flex; align-items: center; height: 83px; padding: 0 23.5px; }
+.badge { width: 50px; height: 50px; border-radius: 50%; background: #1c1c1e; display: grid; place-items: center; flex: none; }
+.who { margin-left: 12px; min-width: 0; line-height: 1.25; }
+.who small { display: block; font-size: 12.6px; color: #848484; }
+.who b { display: block; font-size: 16.46px; font-weight: 600; letter-spacing: .1px; white-space: nowrap; overflow: hidden; }
+#go { margin-left: auto; width: 45px; height: 45px; border-radius: 50%; flex: none; display: grid; place-items: center; }
+#go:active, .row:active { opacity: .6; }
+#ask { margin: -2px 23.5px 10px; font-size: 14.5px; line-height: 19px; color: rgba(235,235,245,.6); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#ask[hidden] { display: none; }
+.rows { padding: 0 23.5px 14px; }
+.row { display: grid; grid-template-columns: 8px 1fr 70px 38px; gap: 10px; align-items: center; width: 100%; height: 30px; text-align: left; font-size: 14.5px; }
+.row i { width: 8px; height: 8px; border-radius: 50%; }
+.row em { font-style: normal; color: #848484; font-size: 12.6px; }
+.row time { text-align: right; color: #848484; font-size: 11.62px; font-variation-settings: "opsz" 14; white-space: nowrap; }
+
+#circle { position: absolute; left: 0; top: 0; width: 36.7px; height: 36.7px; border-radius: 50%; }
+#circle > * { position: absolute; }
+#cglyph { inset: 0; width: 36.7px; height: 36.7px; }
+#ccover { left: 7.35px; top: 7.35px; width: 22px; height: 22px; }
+#fx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; fill: none; }
+
+#caption { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 6; text-align: center; font-size: 12.5px; color: #8e8e93; opacity: 0; transition: opacity .25s; pointer-events: none; }
+
+/* ---------- under the mouse: look E of hover-variants.html ---------- */
+/* hover() puts .on on the button under the mouse. Its icon grows and the rest of its group (the player, the pill,
+   Claude's card) steps back. The circle never steps back; with the mouse on it, the pill's buttons do. */
+.layer [data-act] { transition: color .15s, opacity .1s ease-out; }
+.g, #circle > * { transition: transform .1s ease-out; }
+.layer:has(.on) [data-act]:not(.on, [aria-disabled=true]),
+#shape:has(#circle.on) #Sm [data-act]:not([aria-disabled=true]) { opacity: .5; }
+.layer [aria-disabled=true] { opacity: .3; cursor: default; }   /* the microphone of a song without lyrics */
+@media (prefers-reduced-motion: no-preference) { .on .g, #circle.on > * { transform: scale(1.1); } }
+.ctl:not([aria-disabled=true]):active .g, #circle:active > * { transform: scale(.84); }   /* held. Not the arrow: 60 %, like a row */
+
+/* ---------- the fake desktop ---------- */
+#stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.desk { position: absolute; inset: 0; display: none; flex-direction: column; }
+#stage[data-backdrop=wall] .wall, #stage[data-backdrop=light] .light, #stage[data-backdrop=dark] .dark { display: flex; }
+.wall { background: radial-gradient(140% 100% at 50% -8%, #ffc6f6 0%, #f394ef 20%, #c04bd6 40%, #6a24a6 57%, #2a0f55 72%, #0d061c 86%, #05030a 100%); }
+.light { background: #fff; color: #1c1c1e; }
+.tabs { display: flex; gap: 4px; padding: 8px 10px 0; background: #dee1e6; font-size: 12.5px; white-space: nowrap; }
+.tabs span { padding: 8px 14px; width: 196px; border-radius: 9px 9px 0 0; color: #4a4d52; overflow: hidden; }
+.tabs span:first-child { background: #fff; color: #111; }
+.tabs span.win { margin-left: auto; width: auto; letter-spacing: 14px; }
+.tool { display: flex; gap: 14px; align-items: center; padding: 7px 14px; border-bottom: 1px solid #e3e3e3; font-size: 13px; color: #5f6368; }
+.url { flex: 1; background: #f1f3f4; border-radius: 14px; padding: 4px 14px; }
+.page { padding: 48px 18%; line-height: 1.7; }
+.page h1 { font-size: 30px; margin-bottom: 8px; }
+.page p { margin-bottom: 18px; color: #4a4d52; }
+.page table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.page td { border-top: 1px solid #e6e6e6; padding: 9px 0; }
+.dark { background: #1e1e20; color: #c9c9ce; }
+.titlebar { height: 34px; background: #2b2b2e; padding: 0 14px; display: flex; align-items: center; font-size: 12px; color: #9a9aa0; }
+.files { display: flex; background: #252527; font-size: 12.5px; }
+.files span { padding: 8px 18px; color: #8d8d93; }
+.files span:first-child { background: #1e1e20; color: #eee; }
+.split { display: flex; flex: 1; min-height: 0; }
+.side { width: 230px; background: #252527; padding: 12px 16px; font-size: 12.5px; line-height: 2; color: #a5a5ab; white-space: pre; }
+.code { flex: 1; padding: 14px 24px; font: 13.5px/1.75 Consolas, monospace; white-space: pre; overflow: hidden; }
+.code b { color: #c792ea; font-weight: 400; } .code u { color: #c3e88d; text-decoration: none; } .code s { color: #6c6c74; text-decoration: none; } .code i { color: #82aaff; font-style: normal; }
+#stage.full :is(.tabs, .tool, .titlebar, .files, .side) { display: none; }
+
+/* ---------- prototype controls: deliberately nothing like the design ---------- */
+#bar { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 7px 10px; background: #d9d9d4; border-top: 3px solid #8f8f89; color: #222; font: 12px/1 Consolas, monospace; }
+#bar span { display: flex; gap: 2px; align-items: center; }
+#bar b { margin-right: 3px; }
+#bar button { font: inherit; border: 1px solid #8f8f89; background: #efefea; padding: 4px 6px; }
+#bar button[aria-pressed=true] { background: #2f2f2c; border-color: #2f2f2c; color: #fff; }
+</style>
+</head>
+<body>
+<main id="stage" data-backdrop="wall">
+  <div class="desk wall"></div>
+
+  <div class="desk light">
+    <div class="tabs"><span>Harbour East tide tables</span><span>Lemon cake, the easy one</span><span>Trip notes: the north road</span><span>Bike route 14</span><span>Seed catalogue</span><span class="win">&#8211;&#9633;&#215;</span></div>
+    <div class="tool"><span>&#8592;&#160;&#160;&#8594;</span><span class="url">tides.example/harbour-east/this-week</span></div>
+    <div class="page">
+      <h1>Harbour East tide tables</h1>
+      <p>Heights are in metres above chart datum. The slipway is usable about two hours either side of high water.</p>
+      <table>
+        <tr><td>Monday</td><td>High 04:12</td><td>4.6 m</td><td>Low 10:31</td><td>0.9 m</td></tr>
+        <tr><td>Tuesday</td><td>High 05:01</td><td>4.4 m</td><td>Low 11:18</td><td>1.1 m</td></tr>
+        <tr><td>Wednesday</td><td>High 05:53</td><td>4.2 m</td><td>Low 12:07</td><td>1.3 m</td></tr>
+        <tr><td>Thursday</td><td>High 06:50</td><td>4.1 m</td><td>Low 13:04</td><td>1.4 m</td></tr>
+        <tr><td>Friday</td><td>High 07:52</td><td>4.1 m</td><td>Low 14:09</td><td>1.4 m</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <div class="desk dark">
+    <div class="titlebar">orders.ts &#8212; lantern-shop</div>
+    <div class="files"><span>orders.ts</span><span>cart.ts</span><span>orders.test.ts</span><span>README.md</span></div>
+    <div class="split">
+      <div class="side">lantern-shop
+  src
+    cart.ts
+    orders.ts
+    stock.ts
+  test
+    orders.test.ts
+  README.md</div>
+      <div class="code"><s>// invented code, only here to be a dark window</s>
+<b>import</b> { db } <b>from</b> <u>'./db'</u>;
+
+<b>export async function</b> <i>placeOrder</i>(cart: Cart, when = <b>new</b> Date()) {
+  <b>if</b> (cart.items.length === 0) <b>throw new</b> Error(<u>'empty cart'</u>);
+  <b>const</b> total = cart.items.<i>reduce</i>((sum, it) =&gt; sum + it.price * it.count, 0);
+  <b>return</b> db.orders.<i>insert</i>({ total, when, status: <u>'new'</u> });
+}
+
+<b>export function</b> <i>canCancel</i>(order: Order) {
+  <b>return</b> order.status === <u>'new'</u> || order.status === <u>'paid'</u>;
+}</div>
+    </div>
+  </div>
+
+  <div id="isl">
+    <div id="shadow"></div>
+    <div id="shape">
+      <div class="layer" id="Lm">
+        <div class="clip fade" id="cTitle" style="left:105.3px;top:34px"><svg width="1" height="24"><text class="title" id="t1" y="17.8"></text><text class="title" id="t2" y="17.8"></text></svg></div>
+        <div class="clip fade" id="cArtist" style="left:105.3px;top:53px"><svg width="1" height="24"><text class="sub" id="artist" y="17.8"></text></svg></div>
+        <div class="abs" id="words">
+          <div class="clip fade" id="cNow" style="left:23.5px;top:97px"><svg width="1" height="24"><text class="title" id="now" y="18"></text></svg></div>
+          <div class="clip fade" id="cNext" style="left:23.5px;top:119px"><svg width="1" height="24"><text class="sub" id="next" y="18"></text></svg></div>
+        </div>
+        <div class="abs" id="lower">
+          <svg class="abs" width="1" height="1"><text class="time" id="elapsed" y="117.2"></text><text class="time" id="remain" y="117.2"></text></svg>
+          <div id="track"><div id="fill"></div></div>
+          <button class="ctl mid tog" data-act="mode" aria-label="Lyrics"></button>
+          <button class="ctl mid tog" data-act="shuffle"></button>
+          <button class="ctl big" data-act="prev" aria-label="Previous"></button>
+          <button class="ctl big" data-act="toggle" aria-label="Play or pause"></button>
+          <button class="ctl big" data-act="next" aria-label="Next"></button>
+          <button class="ctl mid tog" data-act="loop"></button>
+          <button class="ctl mid" data-act="save"></button>
+        </div>
+      </div>
+
+      <div class="layer" id="Lc">
+        <div class="head">
+          <span class="badge" id="badge"></span>
+          <span class="who"><small id="cSmall"></small><b>lantern-shop</b></span>
+          <button id="go" data-act="open" aria-label="Open the session"><span class="g"><svg width="22" height="18" viewBox="0 0 22 18" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h17M12 2l7 7-7 7"/></svg></span></button>
+        </div>
+        <p id="ask">Run the migration on the staging copy before the tests? It adds two columns to the orders table, fills them from the old notes field, and can be rolled back.</p>
+        <div class="rows">
+          <button class="row" data-act="row" data-name="harbor-api"><i style="background:#848484"></i><span>harbor-api</span><em>Working</em><time id="tick"></time></button>
+          <button class="row" data-act="row" data-name="field-notes"><i style="background:#30d158"></i><span>field-notes</span><em>Done</em><time id="ran"></time></button>
+        </div>
+      </div>
+
+      <div class="layer" id="Sm">
+        <div class="clip fade" id="cLine" style="left:0;top:0"><svg width="1" height="24"><text class="line" id="lyric" y="17.27"></text></svg></div>
+        <button class="ctl small tog" data-act="mode" aria-label="Lyrics"></button>
+        <button class="ctl small" data-act="toggle" aria-label="Play or pause"></button>
+        <button class="ctl small" data-act="next" aria-label="Next"></button>
+      </div>
+      <div class="layer" id="Sc"><span id="sGlyph"></span><span id="sName">lantern-shop</span><span id="sState"></span></div>
+      <div class="layer" id="Sn"><button class="ctl" data-act="spotify" style="position:static;width:100%;height:36.7px;font-size:14.5px;font-weight:600;border-radius:18px"><span class="g">Open Spotify</span></button></div>
+
+      <div class="abs" id="cover"></div>
+      <div class="abs" id="wave"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <button id="circle" data-act="swap" aria-label="Swap music and Claude"><svg id="cglyph" viewBox="0 0 36.7 36.7" fill="none"><circle id="ring" cx="18.35" cy="18.35" r="11.6" stroke-width="2.5"/><g transform="translate(10.35 10.35) scale(.8)"></g></svg><span id="ccover"></span></button>
+      <svg id="fx"><path id="edge" stroke="#3e3e3e" stroke-width="3.2"/><g id="spark" stroke="#fff" stroke-width="1.2" stroke-linecap="round"></g></svg>
+    </div>
+  </div>
+
+  <div id="caption" role="status"></div>
+</main>
+<nav id="bar" aria-label="Prototype controls"></nav>
+
+<script>window.LV = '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';</script>
+<script>
+'use strict';
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const q = new URLSearchParams(location.search);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+/* ---------- invented songs ---------- */
+const WORDS = ['Tide comes in on paper feet', 'counting every harbour light', 'I kept your name in the salt air', 'we were quiet, we were wide',
+  'somewhere past the breakwater a radio keeps singing to no one at all', 'the lantern swings above the pier', 'and the morning takes its time', 'one more boat and then goodnight'];
+const SONGS = {
+  lyrics: { title: 'Slow Harbour', artist: 'Marin Vale', dur: 269, pos: 177, lines: WORDS, wave: ['#ffc15e', '#ff5e8a'],
+    art: '<rect width="64" height="64" fill="#ffc15e"/><circle cx="42" cy="27" r="13" fill="#fff0b8"/><path d="M0 36c11-5 21 4 32 0s21-5 32 0v28H0z" fill="#ff5e8a"/><path d="M0 47c11-5 21 4 32 0s21-5 32 0v17H0z" fill="#7a3fd6"/><path d="M13 45l10-19v19z" fill="#2b1b5e"/>' },
+  nolyrics: { title: 'Glass Orchard', artist: 'Nine Hollow', dur: 214, pos: 64, lines: null, wave: ['#2ee6a6', '#2ba8ff'],
+    art: '<rect width="64" height="64" fill="#0f5f56"/><circle cx="21" cy="23" r="15" fill="#2ee6a6"/><circle cx="44" cy="27" r="13" fill="#2ba8ff"/><circle cx="32" cy="43" r="14" fill="#c9ffe4"/><path d="M30.5 64V41h3v23z" fill="#08332e"/>' },
+  long: { title: 'The Night We Drove Past Every Lighthouse on the Coast (Reprise)', artist: 'Juniper Ash, Marlo Penn & The Quiet Kites', dur: 327, pos: 41, lines: WORDS, wave: ['#ff6bd6', '#8c7bff'],
+    art: '<rect width="64" height="64" fill="#221a66"/><path d="M23 19L64 1v27z" fill="#ffe27a"/><path d="M15 60l4-37h8l4 37z" fill="#ff6bd6"/><rect x="17" y="14" width="12" height="9" fill="#fff"/><path d="M0 52c12-6 22 4 34 0s20-6 30-2v14H0z" fill="#6f7bff"/>' },
+};
+const ORDER = Object.keys(SONGS);
+
+// Tabular figures by hand: Inter's own tabular "1" grows a foot the iPhone's does not have. Each glyph is centred in a fixed cell.
+const CELL = c => c === ':' ? 3.4 : c === '-' ? 4.45 : 7.12;
+function tabular(el, s, x, fromRight) {
+  let at = fromRight ? x - [...s].reduce((sum, c) => sum + CELL(c), 0) : x;
+  el.setAttribute('x', [...s].map(c => (at += CELL(c)) - CELL(c) / 2).join(' '));
+  el.textContent = s;
+}
+const cells = s => [...s].map(c => `<span style="display:inline-block;width:${CELL(c)}px;text-align:center">${c}</span>`).join('');
+
+/* ---------- icons (our own drawings) ---------- */
+// one skip triangle, 17 x 19.39, corner radius 2.11
+const TRI = 'M0 2.11A2.11 2.11 0 0 1 3.186 .295L15.971 7.88A2.11 2.11 0 0 1 15.971 11.51L3.186 19.095A2.11 2.11 0 0 1 0 17.28Z';
+const svg = (w, h, box, body, k, extra = '') => `<svg width="${w * k}" height="${h * k}" viewBox="0 0 ${box}" ${extra}>${body}</svg>`;
+const skipBody = `<path d="${TRI}"/><path d="${TRI}" transform="translate(17)"/>`;
+// the line icons share one 24 px box and one 2 px stroke, to sit together beside the filled skip and pause
+const line = (body, k, sw = 2) => svg(24, 24, '24 24', `<g fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${body}</g>`, k);
+const DOT = '<circle class="dot" cx="12" cy="26" r="2" fill="currentColor" stroke="none"/>';   // "on", as in Spotify
+const ICON = {
+  pause: k => svg(22.7, 30.4, '22.7 30.4', '<rect width="9" height="30.4" rx="2.13"/><rect x="13.7" width="9" height="30.4" rx="2.13"/>', k),
+  play: k => svg(28.24, 31.34, '26 28.86', '<path d="M0 3A3 3 0 0 1 4.489 .395L24.489 11.825A3 3 0 0 1 24.489 17.035L4.489 28.465A3 3 0 0 1 0 25.86Z"/>', k),
+  next: k => svg(34, 19.39, '34 19.39', skipBody, k),
+  prev: k => svg(34, 19.39, '34 19.39', `<g transform="matrix(-1 0 0 1 34 0)">${skipBody}</g>`, k),
+  // microphone held at a slant: round head, handle down to the left. Small, its stroke is held at 1.5 px.
+  mic: k => line('<circle cx="17" cy="7" r="5"/><path d="M18 11.9L7.25 20.85A2.9 2.9 0 0 1 3.15 16.75L12.1 6"/>' + DOT, k, k < 1 ? 2.3 : 2),
+  shuffle: k => line('<path d="M2.5 17.5h2.4c2.4 0 3.8-1.1 5.1-3.1l3.6-5.2c1.4-2 2.9-2.7 5.1-2.7H21M18.2 3.7L21 6.5l-2.8 2.8M2.5 6.5h2.4c2 0 3.4.8 4.6 2.4M13.9 15.1c1.2 1.6 2.6 2.4 4.8 2.4H21M18.2 14.7l2.8 2.8-2.8 2.8"/>' + DOT, k),
+  loop: k => line('<path d="M9 17.2H7.5A4.5 4.5 0 0 1 3 12.7v-4A4.5 4.5 0 0 1 7.5 4.2h9A4.5 4.5 0 0 1 21 8.7v4a4.5 4.5 0 0 1-4.5 4.5H13M15.6 14.6L13 17.2l2.6 2.6"/><path class="n1" d="M10.7 8.8l1.6-1.2v5.4" stroke-width="1.7"/>' + DOT, k),
+  plus: k => line('<circle cx="12" cy="12" r="10"/><path d="M12 7.5v9M7.5 12h9"/>', k),
+  saved: k => svg(24, 24, '24 24', '<circle cx="12" cy="12" r="11" fill="#1ed760"/><path d="M7 12.3l3.4 3.4L17.2 9" fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>', k),
+};
+const BURST = `<path transform="scale(.08064516)" fill="#d97757" d="M52.4285 162.873L98.7844 136.879L99.5485 134.602L98.7844 133.334H96.4921L88.7237 132.862L62.2346 132.153L39.3113 131.207L17.0249 130.026L11.4214 128.844L6.2 121.873L6.7094 118.447L11.4214 115.257L18.171 115.847L33.0711 116.911L55.485 118.447L71.6586 119.392L95.728 121.873H99.5485L100.058 120.337L98.7844 119.392L97.7656 118.447L74.5877 102.732L49.4995 86.1905L36.3823 76.62L29.3779 71.7757L25.8121 67.2858L24.2839 57.3608L30.6515 50.2716L39.3113 50.8623L41.4763 51.4531L50.2636 58.1879L68.9842 72.7209L93.4357 90.6804L97.0015 93.6343L98.4374 92.6652L98.6571 91.9801L97.0015 89.2625L83.757 65.2772L69.621 40.8192L63.2534 30.6579L61.5978 24.632C60.9565 22.1032 60.579 20.0111 60.579 17.4246L67.8381 7.49965L71.9133 6.19995L81.7193 7.49965L85.7946 11.0443L91.9074 24.9865L101.714 46.8451L116.996 76.62L121.453 85.4816L123.873 93.6343L124.764 96.1155H126.292V94.6976L127.566 77.9197L129.858 57.3608L132.15 30.8942L132.915 23.4505L136.608 14.4708L143.994 9.62643L149.725 12.344L154.437 19.0788L153.8 23.4505L150.998 41.6463L145.522 70.1215L141.957 89.2625H143.994L146.414 86.7813L156.093 74.0206L172.266 53.698L179.398 45.6635L187.803 36.802L193.152 32.5484H203.34L210.726 43.6549L207.415 55.1159L196.972 68.3492L188.312 79.5739L175.896 96.2095L168.191 109.585L168.882 110.689L170.738 110.53L198.755 104.504L213.91 101.787L231.994 98.7149L240.144 102.496L241.036 106.395L237.852 114.311L218.495 119.037L195.826 123.645L162.07 131.592L161.696 131.893L162.137 132.547L177.36 133.925L183.855 134.279H199.774L229.447 136.524L237.215 141.605L241.8 147.867L241.036 152.711L229.065 158.737L213.019 154.956L175.45 145.977L162.587 142.787H160.805V143.85L171.502 154.366L191.242 172.089L215.82 195.011L217.094 200.682L213.91 205.172L210.599 204.699L188.949 188.394L180.544 181.069L161.696 165.118H160.422V166.772L164.752 173.152L187.803 207.771L188.949 218.405L187.294 221.832L181.308 223.959L174.813 222.777L161.187 203.754L147.305 182.486L136.098 163.345L134.745 164.2L128.075 235.42L125.019 239.082L117.887 241.8L111.902 237.31L108.718 229.984L111.902 215.452L115.722 196.547L118.779 181.541L121.58 162.873L123.291 156.636L123.14 156.219L121.773 156.449L107.699 175.752L86.304 204.699L69.3663 222.777L65.291 224.431L58.2867 220.768L58.9235 214.27L62.8713 208.48L86.304 178.705L100.44 160.155L109.551 149.507L109.462 147.967L108.959 147.924L46.6977 188.512L35.6182 189.93L30.7788 185.44L31.4156 178.115L33.7079 175.752L52.4285 162.873Z"/>`;   // assets/claude-logo.svg, box 248
+const burst = size => svg(20, 20, '20 20', BURST, size / 20);
+
+/* ---------- shape: Apple's continuous corner, in units of R: [from the side edge, from the top edge] ---------- */
+const CONT = [[1.52866483, 0], [1.08849323, 0], [.86840689, 0], [.66993427, .065496], [.63149399, .074911], [.37282392, .16905899], [.16906013, .37282401], [.07491176, .63149399], [.065496, .66993427], [0, .86840701], [0, 1.08849299], [0, 1.52866483]];
+const H30 = 4 / 3 * Math.tan(Math.PI / 24), C30 = Math.cos(Math.PI / 6);
+// a plain quarter circle cut into the same segments, so the two can be blended when a side is too short
+const CIRC = [[1, 0], [1 - H30, 0], [.5 + H30 * C30, 1 - C30 - H30 / 2], [.5, 1 - C30], [.5, 1 - C30], [.5 - H30 * C30, 1 - C30 + H30 / 2], [1 - C30 + H30 / 2, .5 - H30 * C30], [1 - C30, .5], [1 - C30, .5], [1 - C30 - H30 / 2, .5 + H30 * C30], [0, 1 - H30], [0, 1]];
+function corner(R, availX, availY, X, Y, sx, sy) {
+  R = Math.max(0, Math.min(R, availX, availY));
+  const k = R ? clamp((Math.min(availX, availY) / R - 1) / .52866483) : 0;
+  return CONT.map(([u, v], i) => [X + sx * R * lerp(CIRC[i][0], u, k), Y + sy * R * lerp(CIRC[i][1], v, k)]);
+}
+const P = p => p[0].toFixed(3) + ' ' + p[1].toFixed(3);   // at 2 decimals, rounding alone kinks the neck's shortest handles
+const seg = p => `L${P(p[0])}C${P(p[1])} ${P(p[2])} ${P(p[3])}L${P(p[4])}C${P(p[5])} ${P(p[6])} ${P(p[7])}L${P(p[8])}C${P(p[9])} ${P(p[10])} ${P(p[11])}`;
+function squircle(x, y, w, h, rt, rb) {
+  const at = h * rt / (rt + rb || 1), ab = h - at;
+  const tr = corner(rt, w / 2, at, x + w, y, -1, 1), br = corner(rb, w / 2, ab, x + w, y + h, -1, -1).reverse();
+  const bl = corner(rb, w / 2, ab, x, y + h, 1, -1), tl = corner(rt, w / 2, at, x, y, 1, 1).reverse();
+  return 'M' + P(tr[0]) + seg(tr) + seg(br) + seg(bl) + seg(tl) + 'Z';
+}
+// rx wider than r: the just-detached circle is still an ellipse
+const circlePath = (cx, cy, r, rx) => `M${P([cx - rx, cy])}A${rx} ${r} 0 1 1 ${P([cx + rx, cy])}A${rx} ${r} 0 1 1 ${P([cx - rx, cy])}Z`;
+// capsule + circle joined by a liquid neck (metaball), as ONE outline; the waist thins to nothing before it snaps
+function neck(x, y, w, h, r2, d) {
+  const r1 = h / 2, c1 = x + w - r1, c2 = c1 + d, m = y + r1, v = .5, A = n => Math.acos(clamp(n, -1, 1));
+  const u1 = d < r1 + r2 ? A((r1 * r1 + d * d - r2 * r2) / (2 * r1 * d)) : 0;
+  const u2 = d < r1 + r2 ? A((r2 * r2 + d * d - r1 * r1) / (2 * r2 * d)) : 0;
+  const s = A((r1 - r2) / d), a1 = u1 + (s - u1) * v, a2 = Math.PI - u2 - (Math.PI - u2 - s) * v;
+  const p1x = c1 + r1 * Math.cos(a1), p1y = r1 * Math.sin(a1), p2x = c2 + r2 * Math.cos(a2), p2y = r2 * Math.sin(a2);
+  const k = Math.min(v * 2.4, Math.hypot(p1x - p2x, p1y - p2y) / (r1 + r2)) * Math.min(1, 2 * d / (r1 + r2));
+  const p1 = [p1x, p1y], p2 = [p2x, p2y];
+  const h1 = [p1x + k * r1 * Math.sin(a1), p1y - k * r1 * Math.cos(a1)], h2 = [p2x - k * r2 * Math.sin(a2), p2y + k * r2 * Math.cos(a2)];
+  // That one curve, cut at its middle; only the three middle points are squeezed to the axis to thin the waist.
+  // The handles next to the pill and the circle never leave their tangents, so there is no corner however thin it gets.
+  const thin = 1 - clamp((d - r1 - r2 + 3) / 8), mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], squeeze = a => [a[0], a[1] * thin];
+  const in1 = mid(p1, h1), in2 = mid(h2, p2), e1 = mid(in1, mid(h1, h2)), e2 = mid(mid(h1, h2), in2);
+  const curve = [p1, in1, squeeze(e1), squeeze(mid(e1, e2)), squeeze(e2), in2, p2];
+  const draw = (pts, side) => pts.map((a, i) => (i % 3 ? ' ' : 'C') + P([a[0], m + side * a[1]])).join('');
+  return `M${P([x + r1, y])}H${c1}A${r1} ${r1} 0 0 1 ${P([p1x, m - p1y])}${draw(curve.slice(1), -1)}` +
+    `A${r2} ${r2} 0 1 1 ${P([p2x, m + p2y])}${draw(curve.slice(0, -1).reverse(), 1)}A${r1} ${r1} 0 0 1 ${P([c1, y + h])}H${x + r1}A${r1} ${r1} 0 0 1 ${P([x + r1, y])}Z`;
+}
+
+/* ---------- the real music levels: 1200 frames x 6 bands at 60/s, each band on its own running range ---------- */
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const RAW = Float32Array.from(window.LV, c => B64.indexOf(c) / 63), FRAMES = RAW.length / 6;
+const NORM = new Float32Array(RAW.length);
+for (let b = 0; b < 6; b++) for (let f = 0; f < FRAMES; f++) {
+  let lo = 1, hi = 0;
+  for (let i = -90; i <= 90; i++) { const v = RAW[((f + i + FRAMES) % FRAMES) * 6 + b]; if (v < lo) lo = v; if (v > hi) hi = v; }
+  NORM[f * 6 + b] = (RAW[f * 6 + b] - lo) / Math.max(.08, hi - lo);
+}
+const MED = [0, 1, 2, 3, 4, 5].map(b => Array.from({ length: FRAMES }, (_, f) => NORM[f * 6 + b]).sort((a, z) => a - z)[FRAMES >> 1]);
+const OUTLINE = [.63, .38, .81, .58, .47, .16];   // the iPhone's outline: median of each bar, as a share of the tallest
+const level = (f, b) => {
+  const n = NORM[f * 6 + b], m = MED[b], o = OUTLINE[b];
+  return n <= m ? o * lerp(.25, 1, n / m) : lerp(o, Math.min(1, o * 1.6), (n - m) / (1 - m));
+};
+
+/* ---------- state ---------- */
+const S = { music: 'playing', song: 'lyrics', claude: 'clear', backdrop: 'wall', full: '0', size: '100', slow: '1', mode: 'wave', shuffle: '0', loop: '0' };
+for (const k in S) if (q.has(k)) S[k] = q.get(k);
+if (!SONGS[S.song]) S.song = 'lyrics';
+const saved = new Set(q.get('saved') === '1' ? [S.song] : []);   // saved belongs to the song
+const LW = +q.get('w') || 408, STILL = q.get('still') === '1';
+// Centres of the large player's buttons, [x from the card's middle, y from its top]. Below y 100 is the control row,
+// which the lyrics push down; above it, the plus beside the song and the microphone under the wave stay put.
+const PLACE = { shuffle: [-160.8, 157.4], prev: [-80, 157.4], toggle: [0, 157.4], next: [80, 157.4], loop: [160.8, 157.4], save: [LW / 2 - 82, 55.4], mode: [LW / 2 - 40.6, 80] };
+const VIS = LW - 106 - 105.3;   // title and artist: origin 105.3 (ink ~107), column ends before the plus
+let song, pos, shown = 'clear', filled = '', lingerUntil = 0, takeUntil = 0, swapped = false;
+let lit = null, litAt = 0;   // the button under the mouse, and when the mouse was last on one
+let hovering = false, open = false, pinned = q.get('open') === '1', suppress = false, held = null, fromStrip = false, restAt = 0, leaveAt = 0, px = null, py = null;
+let alertTimer, repeatTimer, sayTimer, sparkT = 9, frozen = false, waveClock = 2, marqueeClock = 0, lineNow = -1, paused = 0, amp = 1, wake = 0, loose = 0;
+let lyricW = 193, claudeW = 230, claudeH = 200, titleW = 0, T = { look: 'strip', front: 'none' };
+const bars = [0, 0, 0, 0, 0, 0];
+
+const textW = (el, s) => { el.textContent = s; return el.getComputedTextLength(); };
+function measure() {
+  claudeW = clamp(10 + 20 + 8 + Math.ceil($('#sName').scrollWidth) + 12 + $('#sState').offsetWidth + 14 + 12, 230, 300);
+  $('#Lc').style.width = LW + 'px';   // before reading it: unsized, the question measures as one line
+  claudeH = $('#Lc').offsetHeight;
+}
+function loadSong() {
+  song = { ...SONGS[S.song] };
+  if (q.has('title')) song.title = q.get('title');
+  if (q.has('artist')) song.artist = q.get('artist');
+  if (q.has('dur')) song.dur = +q.get('dur') || song.dur;
+  pos = q.has('pos') ? +q.get('pos') : song.pos;
+  // one width per song (its longest line), so the buttons do not jump from line to line
+  lyricW = song.lines ? clamp(Math.ceil(Math.max(...song.lines.map(l => textW($('#lyric'), l)))) + 42.8 + 8 + 122, 193, 420) : 193;
+  titleW = textW($('#t1'), song.title);
+  $('#t2').textContent = titleW > VIS ? song.title : '';   // too wide: a second copy scrolls in behind it
+  $('#t2').setAttribute('x', titleW + 28);
+  $('#artist').textContent = song.artist;
+  $('#cover').innerHTML = $('#ccover').innerHTML = `<svg viewBox="0 0 64 64" preserveAspectRatio="none">${song.art}</svg>`;
+  marqueeClock = 0; lineNow = -1;
+  paintSaved(false);
+}
+function fillClaude() {
+  filled = shown;
+  if (shown === 'clear') return;
+  const colour = { working: '#848484', needs: '#ff9f0a', done: '#30d158' }[shown];
+  $('#sState').textContent = { working: 'Working', needs: 'Needs you', done: 'Done' }[shown];
+  $('#sState').style.color = colour;
+  $('#cSmall').textContent = { working: 'Claude is working', needs: 'Claude needs you', done: 'Claude is done' }[shown];
+  $('#go').style.background = shown === 'working' ? '#3a3a3c' : colour;
+  $('#ask').hidden = shown !== 'needs';
+  $('#ring').style.stroke = colour;
+  measure();
+}
+function spark() { sparkT = 0; }
+function claudeChanged() {
+  clearTimeout(alertTimer); clearInterval(repeatTimer);
+  swapped = false; takeUntil = 0;
+  if (S.claude !== 'needs' && S.claude !== 'done') { shown = S.claude; return; }
+  spark();
+  if (S.full === '1') {
+    shown = S.claude;
+    if (S.claude === 'needs') repeatTimer = setInterval(spark, 10000);
+    return;
+  }
+  // the light runs first, then the pill opens with Claude's message
+  alertTimer = setTimeout(() => { shown = S.claude; takeUntil = performance.now() + (shown === 'needs' ? 8000 : 5000); }, 900);
+}
+function set(k, v) {
+  const was = S[k];
+  S[k] = v;
+  if (k === 'music') { lingerUntil = v === 'paused' && was === 'playing' ? performance.now() + 5000 : 0; if (v !== 'none' && was !== v) glyphs(true); wake = v === 'playing' && was === 'paused' ? .25 : 0; }
+  if (k === 'song') loadSong();
+  if (k === 'claude') claudeChanged();
+  if (k === 'full') { clearInterval(repeatTimer); if (v === '1' && S.claude === 'needs') { spark(); repeatTimer = setInterval(spark, 10000); } }
+  if (k === 'backdrop') $('#stage').dataset.backdrop = v;
+  paintBar();
+}
+// two drawings in one button (pause and play, plus and check): the old one shrinks away, the new one pops in
+function flip(b, second, animate) {
+  const [one, two] = b.querySelectorAll('.g > span'), on = second ? two : one, off = second ? one : two;
+  if (animate && !reduced) {
+    const a = off.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(.3)', opacity: 0 }], { duration: 100 });
+    const z = on.animate([{ transform: 'scale(.3)', opacity: 0 }, { transform: 'scale(1.08)', opacity: 1, offset: .42 }, { transform: 'scale(1)', opacity: 1 }], { duration: 400, delay: 60, fill: 'backwards' });
+    a.playbackRate = z.playbackRate = +S.slow;
+  }
+  off.style.opacity = 0; on.style.opacity = 1;
+}
+function glyphs(animate) { for (const b of $$('[data-act=toggle]')) flip(b, S.music === 'paused', animate); }
+function paintSaved(animate) {
+  const b = $('[data-act=save]'), is = saved.has(S.song);
+  flip(b, is, animate);
+  b.setAttribute('aria-pressed', is);
+  b.setAttribute('aria-label', is ? 'Song saved' : 'Save song');
+}
+function say(text) {
+  const c = $('#caption');
+  c.textContent = text; c.style.opacity = 1;
+  clearTimeout(sayTimer); sayTimer = setTimeout(() => c.style.opacity = 0, 2600);
+}
+function openSession() {
+  say('Would open the Claude session in lantern-shop');
+  open = false; pinned = false; suppress = hovering; swapped = false; takeUntil = 0;
+  if (S.claude === 'needs') set('claude', 'working'); else if (S.claude === 'done') set('claude', 'clear');
+}
+const skip = n => set('song', ORDER[(ORDER.indexOf(S.song) + n + ORDER.length) % ORDER.length]);
+const ACT = {
+  toggle: () => set('music', S.music === 'playing' ? 'paused' : 'playing'),
+  next: () => skip(1),
+  prev: () => skip(-1),
+  mode: () => { if (song.lines) set('mode', S.mode === 'lyrics' ? 'wave' : 'lyrics'); },
+  shuffle: () => set('shuffle', S.shuffle === '1' ? '0' : '1'),
+  loop: () => set('loop', { 0: '1', 1: 'one', one: '0' }[S.loop]),
+  save: () => { if (!saved.delete(S.song)) saved.add(S.song); paintSaved(true); },
+  swap: () => { swapped = T.front !== 'claude'; takeUntil = 0; },
+  open: openSession,
+  row: el => say(`Would open the Claude session in ${el.dataset.name}`),
+  spotify: () => { set('music', 'playing'); say('Would open Spotify'); },
+};
+
+/* ---------- what should be on screen ---------- */
+function targets(now) {
+  const claudeOn = shown !== 'clear';
+  const musicOn = S.music === 'playing' || (S.music === 'paused' && (now < lingerUntil || ((hovering || pinned) && !claudeOn)));
+  const front = claudeOn && (swapped || now < takeUntil) ? 'claude' : musicOn ? 'music' : claudeOn ? 'claude' : 'none';
+  const resting = S.full === '1' || (!musicOn && !claudeOn);
+  const look = (open || pinned) && front !== 'none' ? 'large' : hovering || !resting ? 'slim' : 'strip';
+  const lyr = front === 'music' && S.mode === 'lyrics' && !!song.lines;
+  const z = S.size / 100;
+  const slim = front === 'claude' ? claudeW : front === 'none' ? 125 : lyr ? lyricW : 193;
+  const from = -(slim + (musicOn && claudeOn ? FAR : 0)) / 2;   // where this is as a slim pill, from the centre
+  const t = { look, front, lyr, claudeOn, musicOn, pill: [from, from + slim], lm: lyr ? 1 : 0, ly: lyr ? 1 : 0, p: look === 'large' && front === 'music' ? 1 : 0 };
+  if (look === 'strip') Object.assign(t, { w: 120 / z, h: 4 / z, rt: 0, rb: 4 / z, y: 0 });
+  else if (look === 'slim') Object.assign(t, { w: slim, h: 36.7, rt: 18.35, rb: 18.35, y: 11.3 / z });
+  else Object.assign(t, { w: LW, h: front === 'claude' ? claudeH : 200.5 + (lyr ? 50 : 0), rt: 44, rb: 44, y: 11.3 / z });
+  t.split = look === 'slim' && musicOn && claudeOn ? 1 : 0;
+  return t;
+}
+
+/* ---------- one spring integrator, one state vector ---------- */
+const V = {};
+for (const k of ['w', 'h', 'rt', 'rb', 'y', 'p', 'ly', 'lm', 'split']) V[k] = { x: 0, v: 0, to: 0, T: .53, z: .76 };
+let area = 0, look = 'strip', move = [.53, .76];
+function springs(dt) {
+  // response, damping: slim to large .53/.76, growing otherwise .52/.73, large to slim .38/.98, shrinking otherwise .52/.94
+  const a = T.w * T.h;
+  if (a !== area) { move = a > area ? (T.look === 'large' ? [.53, .76] : [.52, .73]) : (look === 'large' ? [.38, .98] : [.52, .94]); area = a; }
+  look = T.look;
+  for (const k in V) {
+    const s = V[k];
+    s.to = T[k];
+    if (k === 'split') {
+      if (V.h.x > 60) s.to = 0;                              // the circle is only born once the pill is slim again
+      s.T = s.to ? .65 : T.look === 'large' ? .35 : .5; s.z = s.to ? .7 : 1;
+    } else [s.T, s.z] = move;
+    if (reduced) { s.x = s.to; s.v = 0; continue; }
+    const w = 2 * Math.PI / s.T;
+    for (let n = Math.ceil(dt / .004), d = dt / n; n > 0; n--) { s.v += (-w * w * (s.x - s.to) - 2 * s.z * w * s.v) * d; s.x += s.v * d; }
+  }
+}
+
+/* ---------- content: arrives blurred and unblurs; ramps are in ms and reverse from where they are ---------- */
+const curve = (x, pts) => {
+  const i = pts.findIndex(p => x <= p[0]);
+  if (i < 1) return (i ? pts.at(-1) : pts[0])[1];
+  const [[x0, y0], [x1, y1]] = [pts[i - 1], pts[i]];
+  return lerp(y0, y1, (x - x0) / (x1 - x0));
+};
+// opacity, blur (pt): invisible until 200 ms, 80 % by 270, sharp by 430
+const big = r => [curve(r, [[200, 0], [270, .8], [370, .9], [430, 1]]), curve(r, [[200, 10], [270, 3], [330, 1.2], [430, 0]])];
+const small = r => { const o = clamp((r - 130) / 100); return [o, (1 - o) * 6]; };
+const quick = r => [r / 150, (1 - r / 150) * 6];
+const RAMP = { lg: [430, 2.5, big], cg: [430, 2.5, big], sm: [230, 1.25, small], cl: [230, 1.25, small], sn: [230, 1.25, small], mu: [150, 1.5, quick], ci: [150, 1, quick] };
+if (reduced) for (const k in RAMP) RAMP[k] = [120, 1, r => [r / 120, 0]];
+const R = { lg: 0, cg: 0, sm: 0, cl: 0, sn: 0, mu: 0, ci: 0 };
+const wanted = () => ({
+  lg: T.look === 'large' && T.front === 'music', cg: T.look === 'large' && T.front === 'claude',
+  sm: T.look === 'slim' && T.front === 'music', cl: T.look === 'slim' && T.front === 'claude', sn: T.look === 'slim' && T.front === 'none',
+  mu: T.look !== 'strip' && T.front === 'music', ci: T.front === 'claude',
+});
+function ramps(ms) {
+  const on = wanted();
+  for (const k in R) R[k] = on[k] ? Math.min(RAMP[k][0], R[k] + ms) : Math.max(0, R[k] - ms * RAMP[k][1]);
+}
+function show(el, o, blur) {
+  el.style.visibility = o > .01 ? 'visible' : 'hidden';
+  el.style.opacity = o.toFixed(3);
+  el.style.filter = blur > .2 ? `blur(${blur.toFixed(2)}px)` : 'none';
+}
+const vis = k => RAMP[k][2](R[k]);
+
+/* ---------- draw one frame ---------- */
+const FAR = 44.2;   // pill end to circle centre at rest: a 7.5 pt gap
+// share of the x1.13 sideways stretch, by ms since the neck snapped (read off the keynote frames)
+const STRETCH = [[0, 0], [40, 1], [170, .75], [270, .15], [450, 0]];
+const isl = $('#isl'), shape = $('#shape');
+function render() {
+  const w = V.w.x, h = V.h.x, rt = Math.max(0, V.rt.x), rb = Math.max(0, V.rb.x), y = V.y.x, p = V.p.x, split = V.split.x, lm = clamp(V.lm.x, 0, 1.05);
+  isl.style.transform = `scale(${S.size / 100})`;
+  const cx = isl.offsetWidth / 2, total = w + FAR * split, left = cx - total / 2, right = left + w, mid = left + w / 2;
+
+  const r2 = 18.35 * clamp(1 - (h - 36.7) / 30), d = FAR * split;
+  let path;
+  if (d > 1 && r2 > 1 && h < 40.5 && h > 30 && d - h / 2 - r2 < 5) path = neck(left, y, w, h, r2, d);
+  else {
+    path = squircle(left, y, w, h, rt, rb);
+    if (d > 1 && r2 > 1) path += circlePath(right - 18.35 + d, y + 18.35, r2, r2 * (1 + .13 * curve(loose, STRETCH)));
+  }
+  shape.style.clipPath = `path('${path}')`;
+  $('#edge').setAttribute('d', path);
+  $('#edge').style.opacity = S.backdrop === 'dark' && h > 20 ? 1 : 0;
+  Object.assign($('#shadow').style, { left: left + 1 + 'px', top: y + 1 + 'px', width: w - 2 + 'px', height: Math.max(0, h - 2) + 'px', borderRadius: `${rt}px ${rt}px ${rb}px ${rb}px`, opacity: clamp((h - 40) / 100) });
+
+  // large layers: fixed layout, scaled with the island around its top centre
+  for (const [k, id, H] of [['lg', '#Lm', 200.5 + 50 * V.ly.x], ['cg', '#Lc', claudeH]]) {
+    const el = $(id), [o, blur] = vis(k);
+    show(el, o, blur);
+    el.style.width = LW + 'px';
+    el.style.transform = `translate(${mid - LW / 2}px, ${y}px) scale(${reduced ? 1 : clamp(h / H, .8, 1.04)})`;
+  }
+  const down = 50 * V.ly.x;
+  $('#lower').style.transform = `translateY(${down}px)`;
+  show($('#words'), clamp(V.ly.x * 2 - 1), 0);
+
+  // slim layers
+  for (const [k, id] of [['sm', '#Sm'], ['cl', '#Sc'], ['sn', '#Sn']]) show($(id), ...vis(k));
+  for (const id of ['#Sc', '#Sn']) Object.assign($(id).style, { width: w + 'px', transform: `translate(${left}px, ${y}px)` });
+  $$('#Sm button').forEach((b, i) => b.style.transform = `translate(${left + lerp(w / 2 - 40, w - 104, lm) + 40 * i - 18}px, ${y + .35}px)`);
+  const cl = $('#cLine'), lineW = Math.max(0, w - 120 - 42.8 - 6);
+  Object.assign(cl.style, { width: lineW + 'px', transform: `translate(${left + 42.8}px, ${y + 6.35}px)`, opacity: clamp(lm * 2 - 1) });
+
+  // cover and wave: the same elements in both looks, always in the top left and top right corners
+  const [mo, mblur] = vis('mu'), here = mo * clamp((h - 14) / 16), q01 = clamp(p);
+  const cover = $('#cover'), size = lerp(23.4, 64.7, p), r = lerp(5.7, 16, p);
+  show(cover, here * (1 - .56 * paused * q01), mblur);
+  Object.assign(cover.style, {
+    width: size + 'px', height: size + 'px', clipPath: `path('${squircle(0, 0, size, size, r, r)}')`,
+    transform: `translate(${left + lerp(9.4, 24, p)}px, ${y + lerp(6.65, 24, p)}px) scale(${1 - .22 * paused * q01})`,
+  });
+  const bw = lerp(2.33, 2.667, p), pitch = lerp(3.667, 4.667, p), tall = lerp(18, 33, p), cy = y + lerp(18.35, 39.7, p);
+  const x0 = right - lerp(9.7, 27.6, p) - (5 * pitch + bw);
+  show($('#wave'), here * (1 - clamp(lm) * (1 - q01)), mblur);
+  // one top-to-bottom gradient across the whole box; paused, the bars are grey 2 pt dots
+  const [top, foot] = song.wave.map(c => `color-mix(in srgb, ${c} ${(amp * 100).toFixed(1)}%, #787878)`);
+  $$('#wave i').forEach((b, i) => {
+    const wd = lerp(2, bw, amp), bh = lerp(2, Math.max(bw, bars[i] * tall), amp);
+    Object.assign(b.style, { width: wd + 'px', height: bh + 'px', borderRadius: wd / 2 + 'px', background: `linear-gradient(${top}, ${foot}) center / 100% ${tall}px no-repeat`, transform: `translate(${x0 + i * pitch + (bw - wd) / 2}px, ${cy - bh / 2}px)` });
+  });
+
+  // the second circle
+  const circle = $('#circle'), born = clamp((split - .15) / .55) * clamp(r2 / 18.35), ci = R.ci / RAMP.ci[0];
+  show(circle, born, reduced ? 0 : (1 - born) * 6);
+  circle.style.transform = `translate(${right - 36.7 + d}px, ${y}px)`;
+  $('#cglyph').style.opacity = 1 - ci;
+  $('#ccover').style.opacity = ci;
+  $('#ccover').style.clipPath = `path('${squircle(0, 0, 22, 22, 5.5, 5.5)}')`;
+
+  // player text, bar, times
+  $('#cTitle').style.width = $('#cArtist').style.width = VIS + 'px';
+  $('#cNow').style.width = $('#cNext').style.width = LW - 48 + 'px';
+  const over = titleW > VIS, run = (titleW + 28) / 31, ph = marqueeClock % (2.8 + run);
+  const off = over && ph > 2.8 ? (ph - 2.8) * 31 : 0;
+  $('#t1').setAttribute('transform', `translate(${-off} 0)`);
+  $('#t2').setAttribute('transform', `translate(${-off} 0)`);
+  $('#cTitle').classList.toggle('both', off > .5);
+  tabular($('#elapsed'), fmt(pos), 23.8);
+  tabular($('#remain'), '-' + fmt(Math.floor(song.dur) - Math.floor(pos)), LW - 25.7, true);
+  $('#track').style.width = LW - 125.5 + 'px';
+  $('#fill').style.width = clamp(pos / song.dur) * 100 + '%';
+  for (const b of $$('#lower .ctl')) {
+    const [x, y] = PLACE[b.dataset.act];
+    b.style.transform = `translate(${LW / 2 + x}px, ${y > 100 ? y : y - down}px)`;   // above the control row: not pushed down
+  }
+
+  drawSpark(cx, left, right, y, w, h, rt, rb);
+}
+function drawSpark(cx, left, right, y, w, h, rt, rb) {
+  const g = $('#spark');
+  if (sparkT >= .9) { g.style.display = 'none'; return; }
+  g.style.display = '';
+  const i = .9, at = h * rt / (rt + rb || 1) - i, head = (1 - (1 - sparkT / .9) ** 1.6) * 118;
+  const half = (X, sx) => `M${P([cx, y + i])}` + seg(corner(rt - i, w / 2 - i, Math.max(0, at), X, y + i, sx, 1));
+  const dl = half(left + i, 1), dr = half(right - i, -1);
+  g.style.opacity = clamp(sparkT / .1) * clamp((.9 - sparkT) / .3);
+  [...g.children].forEach((p, n) => {
+    const len = [44, 24, 9][n % 3];
+    p.setAttribute('d', n < 3 ? dl : dr);
+    p.style.strokeDashoffset = len - head;
+  });
+}
+for (let n = 0; n < 6; n++) {
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'), len = [44, 24, 9][n % 3];
+  p.setAttribute('pathLength', 100);
+  p.style.strokeDasharray = `${len} 300`;
+  p.style.opacity = [.22, .35, .7][n % 3];
+  $('#spark').append(p);
+}
+
+/* ---------- pointer: rest 250 ms opens, leaving closes after 300 ms; geometric, so clicks beside the shape pass ---------- */
+addEventListener('pointermove', e => {
+  px = e.clientX; py = e.clientY;
+  if (held && Math.hypot(px - held[0], py - held[1]) > 4) held = null;
+});
+document.documentElement.addEventListener('pointerleave', () => { px = null; });
+function hover(now) {
+  let inside = false, control = null, between = false;
+  if (px !== null) {
+    const el = document.elementFromPoint(px, py), r = isl.getBoundingClientRect(), z = S.size / 100;
+    const dx = (px - r.left - r.width / 2) / z, lx = Math.abs(dx), ly = (py - r.top) / z;
+    const zone = (T.look === 'strip' && lx <= 80 && ly >= 0 && ly <= 10) || (fromStrip && lx <= Math.max(80, V.w.x / 2) && ly >= 0 && ly <= Math.max(10, V.y.x + 1));
+    // a lyric pill reaches past the card it opens into: a pointer still on the pill's place has not left,
+    // or the card would close, put the pill back under it and open again, for ever
+    const onPill = (open || pinned) && dx >= T.pill[0] && dx <= T.pill[1] && ly >= 11.3 / z && ly <= 11.3 / z + 36.7;
+    inside = !!el?.closest('#shape') || zone || onPill;
+    control = el?.closest('#shape [data-act]');
+    // the 7.5 px from the pill to its circle are off the shape, but still between two buttons
+    between = !!T.split && dx >= T.pill[1] && dx <= T.pill[1] + FAR - 36.7 && ly >= 11.3 / z && ly <= 11.3 / z + 36.7;
+  }
+  // look E: .on is what a click would press (a dimmed microphone does not react). In the space between buttons the last
+  // one stays lit for 150 ms, so nothing flashes; off the island it goes out at once.
+  const under = control && control.ariaDisabled !== 'true' ? control : null;
+  if (under) litAt = now;
+  const next = under || ((inside || between) && now - litAt < 150 ? lit : null);
+  if (next !== lit) { lit?.classList.remove('on'); next?.classList.add('on'); lit = next; }
+  if (inside) {
+    leaveAt = 0;
+    if (!hovering) { hovering = true; fromStrip = T.look === 'strip'; }
+    if (open || suppress || held || control || T.front === 'none') restAt = 0;   // resting on a button never opens
+    else {
+      restAt ||= now;
+      // back while it is still closing: reverse at once, do not wait for another rest
+      if (now - restAt >= 250 || V.h.x > 45) { open = true; marqueeClock = 0; }
+    }
+  } else {
+    restAt = 0;
+    if (hovering) {
+      leaveAt ||= now;
+      if (now - leaveAt >= 300) { hovering = open = suppress = fromStrip = pinned = false; leaveAt = 0; held = null; }
+    }
+  }
+  if ((hovering || pinned) && now < takeUntil) takeUntil = Math.max(takeUntil, now + 300);
+  if (hovering && now < lingerUntil) lingerUntil = Math.max(lingerUntil, now + 1000);
+}
+
+/* ---------- time ---------- */
+function step(dt, real) {
+  const now = performance.now();
+  if (!frozen) hover(now);
+  if (shown !== filled) fillClaude();
+  T = targets(now);
+  springs(dt);
+  loose = FAR * V.split.x - 36.7 >= 5 ? loose + dt * 1000 : 0;   // the neck lets go at a 5 pt gap
+  ramps(dt * 1000);
+  if (sparkT < .9) sparkT += dt;
+  const playing = S.music === 'playing';
+  paused = clamp(paused + (playing ? -dt : dt) / .2);
+  if (playing && wake > 0) wake -= dt;   // the wave starts 250 ms after the release
+  else amp = clamp(amp + (playing ? dt / .22 : -dt / .35));
+  if (playing && !STILL) { pos = (pos + real) % song.dur; waveClock += real; }
+  if (!STILL) marqueeClock += real;
+  const f = Math.floor(waveClock * 60) % FRAMES;
+  for (let i = 0; i < 6; i++) {
+    const to = STILL ? OUTLINE[i] : level(f, i);
+    const tall = lerp(18, 33, clamp(V.p.x));   // never faster than 108 pt/s up, 54 pt/s down
+    if (playing || STILL) bars[i] = STILL ? to : bars[i] + clamp((to - bars[i]) * (1 - Math.exp(-dt / (to > bars[i] ? .04 : .08))), -54 * dt / tall, 108 * dt / tall);
+  }
+  if (song.lines) {
+    const n = Math.floor(pos / 4.2) % song.lines.length;
+    if (n !== lineNow) {
+      $('#now').textContent = $('#lyric').textContent = song.lines[n];
+      $('#next').textContent = song.lines[(n + 1) % song.lines.length];
+      if (lineNow >= 0 && !reduced) for (const el of $$('#cNow svg, #cNext svg, #cLine svg'))
+        el.animate([{ transform: 'translateY(9px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320 / +S.slow, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      lineNow = n;
+    }
+  }
+  const ran = fmt(252 + now / 1000);
+  if ($('#tick').textContent !== ran) $('#tick').innerHTML = cells(ran);
+  window.island?.log?.push({ dt, look: T.look, w: V.w.x, vw: V.w.v, h: V.h.x, vh: V.h.v, lg: R.lg, sm: R.sm });   // for the interrupt test
+  render();
+}
+function settle() {
+  if (shown !== filled) fillClaude();
+  T = targets(performance.now());
+  springs(0);
+  for (const k in V) { V[k].x = V[k].to; V[k].v = 0; }
+  loose = V.split.x ? 1e4 : 0;   // already apart: no stretch left
+  const on = wanted();
+  for (const k in R) R[k] = on[k] ? RAMP[k][0] : 0;
+  paused = S.music === 'paused' ? 1 : 0;
+  amp = 1 - paused;
+  for (let i = 0; i < 6; i++) bars[i] = OUTLINE[i];
+}
+
+/* ---------- control bar ---------- */
+const CONTROLS = [['Music', 'music', ['playing', 'paused', 'none']], ['Song', 'song', [['lyrics', 'with lyrics'], ['nolyrics', 'no lyrics'], ['long', 'long title']]],
+  ['Claude', 'claude', ['working', ['needs', 'needs input'], 'done', 'clear']], ['Backdrop', 'backdrop', [['wall', 'wallpaper'], ['light', 'browser'], ['dark', 'editor']]],
+  ['Full screen', 'full', [['0', 'off'], ['1', 'on']]], ['Size', 'size', [['100', '100%'], ['90', '90%'], ['80', '80%']]], ['Slow motion', 'slow', [['1', '1x'], ['0.2', '0.2x']]]];
+$('#bar').innerHTML = CONTROLS.map(([label, k, vals]) => `<span><b>${label}</b>` + vals.map(v => {
+  const [val, name] = [].concat(v);
+  return `<button data-k="${k}" data-v="${val}">${name || val}</button>`;
+}).join('') + '</span>').join('') + '<span><button id="replay">Replay spark</button></span>';
+function paintBar() {
+  for (const b of $$('#bar [data-k]')) b.setAttribute('aria-pressed', S[b.dataset.k] === b.dataset.v);
+  $('#stage').classList.toggle('full', S.full === '1');
+  for (const b of $$('[data-act=mode]')) {   // on while the lyrics show; a song without them has none to show
+    b.setAttribute('aria-pressed', S.mode === 'lyrics' && !!song.lines);
+    b.setAttribute('aria-disabled', !song.lines);
+  }
+  for (const b of $$('.tog:not([data-act=mode])')) {   // shuffle and loop in the player
+    const v = S[b.dataset.act];
+    b.dataset.v = v;
+    b.setAttribute('aria-pressed', v !== '0');
+    b.setAttribute('aria-label', b.dataset.act === 'shuffle' ? 'Shuffle' : { 0: 'Loop off', 1: 'Loop on', one: 'Loop one song' }[v]);
+  }
+}
+$('#bar').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'replay') spark(); else set(b.dataset.k, b.dataset.v);
+});
+shape.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  // a slim click can move the buttons away from under the pointer: that must not count as resting, so wait for a move
+  if (el && T.look === 'slim') held = [e.clientX, e.clientY];
+  if (el) ACT[el.dataset.act](el);
+  else if (T.front === 'claude' && T.look === 'slim') openSession();   // a click on Claude's pill means "open that session"
+});
+
+/* ---------- start ---------- */
+const stack = (...icons) => `<span class="g">${icons.map(i => `<span>${i}</span>`).join('')}</span>`;
+for (const b of $$('.ctl[data-act]')) {
+  const small = b.classList.contains('small'), k = small ? .48 : 1, a = b.dataset.act;
+  if (a === 'toggle') b.innerHTML = stack(ICON.pause(k), ICON.play(k));
+  if (a === 'mode') b.innerHTML = stack(ICON.mic(small ? .66 : 1));
+  if (a === 'next' || a === 'prev' || a === 'shuffle' || a === 'loop') b.innerHTML = stack(ICON[a](k));
+  if (a === 'save') b.innerHTML = stack(ICON.plus(k), ICON.saved(k));
+}
+$('#badge').innerHTML = burst(27);
+$('#ran').innerHTML = cells('0:48');
+$('#sGlyph').outerHTML = burst(20);
+$('#cglyph g').innerHTML = BURST;
+
+Promise.all([400, 500, 600].map(w => document.fonts.load(`${w} 16px Inter17`))).catch(e => console.error('Inter did not load', e)).then(() => {
+  loadSong();
+  $('#stage').dataset.backdrop = S.backdrop;
+  paintBar();
+  glyphs(false);
+  const t = q.get('t');
+  if (t !== null) {
+    // freeze: settle the state BEFORE the event, fire it, run exactly t ms
+    frozen = true;
+    const wantOpen = pinned;
+    pinned = false;
+    shown = wantOpen ? S.claude : 'clear';
+    settle();
+    shown = S.claude; pinned = wantOpen;
+    if (wantOpen && S.claude !== 'clear') takeUntil = Infinity;
+    for (let left = +t / 1000; left > 1e-6; left -= 1 / 240) step(Math.min(1 / 240, left), 0);
+    step(0, 0);
+  } else {
+    if (S.claude !== 'clear') claudeChanged();
+    settle();
+    step(0, 0);
+  }
+  window.island = { S, V, R, get T() { return T; }, pin: v => { pinned = v; }, ready: true };
+  let last = performance.now();
+  requestAnimationFrame(function frame() {
+    const now = performance.now(), real = Math.min(.05, (now - last) / 1000);
+    last = now;
+    if (!frozen) step(real * +S.slow, real);
+    requestAnimationFrame(frame);
+  });
+});
+</script>
+</body>
+</html>

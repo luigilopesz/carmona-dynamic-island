@@ -1,0 +1,72 @@
+Numbers of prototype/island-final.png, measured on prototype/island-mockup.html (commit 0935429).
+
+Units: px at size 100 %. Measured on the committed page.
+
+== LARGE PLAYER
+Card 408 wide, 200.5 high (250.5 with lyrics), top 11.3, centred, continuous corner R 44.
+Centre = x from card middle (x from card left), y from card top. With lyrics the bottom row moves down 50; plus and microphone do not move. Click box is round (border-radius 50 %).
+
+button | centre | click | icon box | viewBox | stroke
+shuffle | -160.8 (43.2), 157.4 / 207.4 | 40x40 | 24x24 | 0 0 24 24 | 2
+back | -80 (124), 157.4 / 207.4 | 52x46 | 34x19.39 | 0 0 34 19.39 | filled
+pause/play | 0 (204), 157.4 / 207.4 | 52x46 | pause 22.7x30.4; play 28.24x31.34 | 0 0 22.7 30.4; 0 0 26 28.86 | filled
+next | 80 (284), 157.4 / 207.4 | 52x46 | 34x19.39 | 0 0 34 19.39 | filled
+loop | 160.8 (364.8), 157.4 / 207.4 | 40x40 | 24x24 | 0 0 24 24 | 2 (the "1": 1.7)
+plus/saved | 122 (326), 55.4 | 40x40 | 24x24 | 0 0 24 24 | 2 (check: 2.4)
+microphone | 163.4 (367.4), 80 | 40x40 | 24x24 | 0 0 24 24 | 2
+Every icon box is centred on its button.
+
+== SLIM PILL
+Height 36.7, radius 18.35, top 11.3. Width 193 with the wave. With lyrics: clamp(ceil(widest line) + 42.8 + 8 + 122, 193, 420); the test song gives 420.
+Three buttons, click 36x36 round, centre y 18.35 from pill top.
+- Wave: x from pill middle -40, 0, +40 (from left 56.5, 96.5, 136.5).
+- Lyrics: from pill left w-104, w-64, w-24 (w 420: 316, 356, 396).
+- Between: x_left = lerp(w/2 - 40, w - 104, lm) + 40 i.
+Icon boxes: microphone 15.84x15.84 (stroke 2.3 units = 1.52 px); pause 10.9x14.59; play 13.56x15.04; next 16.32x9.31. Same viewBoxes and paths as large.
+Lyric line: left 42.8, top 6.35, width w - 168.8, height 24, 14.5 px / 500.
+
+== PATHS
+Line icons (mic, shuffle, loop, plus): no fill, stroke = icon colour, round caps and joins.
+- Triangle T: M0 2.11A2.11 2.11 0 0 1 3.186 .295L15.971 7.88A2.11 2.11 0 0 1 15.971 11.51L3.186 19.095A2.11 2.11 0 0 1 0 17.28Z
+  next = T + T translate(17). back = the same, matrix(-1 0 0 1 34 0).
+- pause: rect x0 w9 h30.4 rx2.13; rect x13.7 w9 h30.4 rx2.13
+- play: M0 3A3 3 0 0 1 4.489 .395L24.489 11.825A3 3 0 0 1 24.489 17.035L4.489 28.465A3 3 0 0 1 0 25.86Z
+- microphone: circle 17,7 r5; M18 11.9L7.25 20.85A2.9 2.9 0 0 1 3.15 16.75L12.1 6
+- shuffle: M2.5 17.5h2.4c2.4 0 3.8-1.1 5.1-3.1l3.6-5.2c1.4-2 2.9-2.7 5.1-2.7H21M18.2 3.7L21 6.5l-2.8 2.8M2.5 6.5h2.4c2 0 3.4.8 4.6 2.4M13.9 15.1c1.2 1.6 2.6 2.4 4.8 2.4H21M18.2 14.7l2.8 2.8-2.8 2.8
+- loop: M9 17.2H7.5A4.5 4.5 0 0 1 3 12.7v-4A4.5 4.5 0 0 1 7.5 4.2h9A4.5 4.5 0 0 1 21 8.7v4a4.5 4.5 0 0 1-4.5 4.5H13M15.6 14.6L13 17.2l2.6 2.6
+  loop one song adds: M10.7 8.8l1.6-1.2v5.4 (stroke 1.7)
+- plus: circle 12,12 r10; M12 7.5v9M7.5 12h9
+- saved: disc 12,12 r11 fill #1ed760; M7 12.3l3.4 3.4L17.2 9, stroke #000 2.4, round, no fill
+
+== THE DOT
+In the 24 box: circle 12,26 r2, filled with the icon colour. Only while on (mic, shuffle, loop).
+Large: diameter 4, centre 14 below the button centre.
+Slim microphone: diameter 2.64, centre 9.24 below; about 7.8 clear of the pill's bottom edge.
+
+== TITLE
+Title clip: left 105.3, top 34, width 196.7 (408 - 106 - 105.3), height 24, baseline 17.8. Artist: top 53, same width.
+Title 16.46 px / 600, letter-spacing .1, #fff. Artist 16.46 / 400, #808080.
+Fade: opaque up to width - 8, then to transparent at the right edge.
+Wider than 196.7: second copy at title width + 28, waits 2.8 s, scrolls at 31 px/s; while moving, the left edge also fades from 0 to 7.
+
+== COLOURS AND STATES
+- back, pause/play, next: #fff.
+- shuffle, loop: off #808080; on #1ed760 + dot.
+- microphone: wave #fff; lyrics #1ed760 + dot; song without lyrics #fff at 30 %, no dot, no hover, no press, click does nothing.
+- plus #fff; saved = green disc, black check.
+- Mouse on a button: its icon 1.1, others of its group 50 % (the dimmed mic stays 30 %).
+- Held: its icon .84 (not .84 x 1.1), others stay 50 %.
+- Circle (36.7): what sits on it 1.1, held .84; the slim buttons 50 %; the circle itself never fades.
+- "Open Spotify" (125 x 36.7, radius 18, 14.5 / 600): words 1.1, held .84.
+- Claude arrow: disc 45x45 at x 158 from middle (362 from left), y 41.5; disc needs #ff9f0a, done #30d158, working #3a3a3c. Arrow 22x18, M2 9h17M12 2l7 7-7 7, #fff 2.6, round. Mouse on it: arrow 1.1, rows 50 %. HELD: whole button 60 %, arrow stays 1.1 (1 with reduced motion).
+- Claude rows (361x30): mouse on one: arrow and other rows 50 %, no growth. Held: 60 %.
+
+== TRANSITIONS
+- Colour: 0.15 s, CSS ease (.25,.1,.25,1).
+- Opacity (step back and return, arrow and row 60 %): 0.1 s, ease-out (0,0,.58,1), in and out.
+- Icon scale (1.1, .84, circle contents): 0.1 s, ease-out, in and out.
+- Dot: appears and goes at once; only its colour takes the 0.15 s.
+- Leaving a button for the space between (also the 7.5 gap to the circle): look stays 150 ms. Off the island: goes back at once (the 0.1 s fade).
+- pause/play and plus/saved swap: old scale 1 to .3 and opacity 1 to 0 in 100 ms; new starts at 60 ms, 400 ms: scale .3, 1.08 at 42 %, 1; opacity 0 to 1 by 42 %. Linear.
+- Reduced motion: nothing grows, no swap animation; fades and the .84 press stay.
+- Island springs, content ramps and lyric-line change: not touched since 8750596.

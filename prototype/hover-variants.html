@@ -1,0 +1,240 @@
+<!doctype html>
+<!--
+  PROTOTYPE, throwaway. It answers one question: "what should a button look like with the mouse on it?"
+  The pill, the player, their sizes, icons, colours and font are island-mockup.html's (approved). Only what
+  happens under the mouse is new. 1 CSS px = 1 iPhone point at size 100%.
+
+  Try it: move the mouse over any button (slim pill, player, side circle) and hold it down to see "pressed".
+  ?shot=1 puts the mouse on pause everywhere and draws the pointer: a screenshot at 1920 x 1080,
+  device scale 2, is hover-variants.png.
+
+  Where the numbers come from:
+  size    44 large, 28 slim, 32 side circle: Apple's visionOS button sizes (HIG). 28 sits 4.35 inside the pill.
+  fade    0.1 s ease-out: apple.com fades its hover in 100 ms; the curve is the approved press's.
+  press   the icon at 84 %, as approved today.
+  A B D   #262629, iOS secondary fill on black (third-party colour table). Pressed #404040: Apple Music web's 25 % white.
+  B       corner .25 of the side: the album cover's own corner (iphone-spec.md, measured).
+  C       #3e3e3e line, 1.6 wide: the iPhone island's own edge in the mockup. Pressed: filled with A's grey.
+  D       A with a 1 px rim of 25 % white. The rim is the builder's own choice: no source for it.
+  E       the others at 50 %, the grey of the artist's name (#808080). Grows to 1.1: Apple Music web, Spotify.
+  F, G    the two colours the wave already takes from the cover. F at 30 %: a fan copy of Apple Music, not Apple.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE: hover looks for the island's buttons</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face { font-family: Inter17; src: url('../assets/fonts/Inter%5Bopsz,wght%5D.ttf') format('truetype'); font-weight: 100 900; font-display: block; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #484a58; font: 14px/1.4 Inter17, sans-serif; font-variation-settings: "opsz" 17; color: #fff; -webkit-user-select: none; user-select: none; }
+button { font: inherit; font-variation-settings: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+svg { display: block; overflow: visible; }
+svg text { font-family: Inter17; font-variation-settings: "opsz" 17; }
+
+/* ---------- the page ---------- */
+header { display: flex; align-items: baseline; gap: 20px; height: 40px; padding: 5px 28px 0; white-space: nowrap; }
+h1 { font-size: 22px; font-weight: 700; }
+header p { font-size: 15px; color: #d6d7e0; }
+main { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 0 12px; }
+.col { width: 942px; }
+.row { height: 256px; margin-bottom: 4px; padding: 6px 14px 0; border-radius: 14px; background: #5e6070; position: relative; }
+.rec-row::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 2px #fff; pointer-events: none; }   /* above the player's shadow */
+.top { display: flex; align-items: baseline; gap: 14px; height: 32px; white-space: nowrap; }
+.k { font-size: 27px; font-weight: 700; min-width: 26px; line-height: 1; }
+.n { font-size: 20px; font-weight: 600; }
+.d { font-size: 15px; color: #e4e5ec; }
+.rec { margin-left: auto; align-self: center; padding: 3px 11px; border-radius: 12px; background: #fff; color: #000; font-size: 14px; font-weight: 700; }
+.body { display: flex; gap: 20px; }
+.left { width: 474px; padding-right: 12px; }
+.slimbox { display: flex; justify-content: center; height: 58px; padding-top: 6px; }
+.tiles { display: flex; justify-content: space-between; pointer-events: none; }
+.tile { width: 146px; text-align: center; font-size: 14px; color: #e4e5ec; }
+.zoom { position: relative; width: 146px; height: 110px; margin-bottom: 4px; background: #000; overflow: hidden; }
+.zoom .ctl { left: 55px; top: 37px; transform: scale(3); }
+
+/* ---------- the island, as approved ---------- */
+.isl { position: relative; flex: none; color: #fff; }
+.isl.slim { height: 36.7px; }
+.isl.large { width: 408px; height: 200.5px; margin-top: 1px; }
+.shadow { position: absolute; left: 1px; top: 1px; width: 406px; height: 198.5px; border-radius: 44px; box-shadow: 0 4px 24px 1px rgba(0,0,0,.42); }
+.shape { position: absolute; left: 0; top: 0; background: #000; }
+.abs { position: absolute; left: 0; top: 0; }
+.ctl { position: absolute; display: grid; place-items: center; border-radius: 50%; }
+.g, .g > span { display: grid; place-items: center; grid-area: 1 / 1; }
+.ctl:not(.side) svg { fill: #fff; }
+.big { width: 52px; height: 46px; }
+.small { width: 36px; height: 36px; left: 0; top: 0; }
+.side { width: 36.7px; height: 36.7px; left: 200.5px; top: 0; background: #000; }
+.clip { position: absolute; overflow: hidden; height: 24px; mask-image: linear-gradient(90deg, #000 calc(100% - 8px), transparent); }
+.title { font-size: 16.46px; font-weight: 600; letter-spacing: .1px; fill: #fff; }
+.sub { font-size: 16.46px; font-weight: 400; fill: #808080; }
+.time { font-size: 11.62px; font-weight: 400; text-anchor: middle; fill: #808080; }
+svg text.time { font-variation-settings: "opsz" 14; }
+.track { position: absolute; left: 60.5px; top: 109.6px; width: 282.5px; height: 6.7px; border-radius: 3.35px; background: #333; overflow: hidden; }
+.track div { height: 100%; background: #fff; }
+.cover svg { width: 100%; height: 100%; }
+.wave i { position: absolute; left: 0; top: 0; }
+.ptr { position: absolute; z-index: 2; pointer-events: none; }
+
+/* ---------- under the mouse: the new part ---------- */
+.big { --d: 44px; }
+.small { --d: 28px; }
+.side { --d: 32px; }
+.hl { position: absolute; left: 50%; top: 50%; width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2); border-radius: 50%; opacity: 0; }
+.g { position: relative; }
+.hl, .g { transition: opacity .1s ease-out, transform .1s ease-out, background-color .1s ease-out; }
+.ctl:is(:hover, .h) .hl { opacity: 1; }
+.ctl:is(:active, .p) .g { transform: scale(.84); }
+
+[data-v=now] .hl, [data-v=E] .hl { opacity: 0 !important; }
+
+[data-v=A] .hl, [data-v=B] .hl, [data-v=D] .hl { background: #262629; }
+[data-v=A] .ctl:is(:active, .p) .hl, [data-v=B] .ctl:is(:active, .p) .hl, [data-v=D] .ctl:is(:active, .p) .hl { background: #404040; }
+
+[data-v=B] .hl { border-radius: 0; }
+[data-v=B] .big .hl { clip-path: var(--sq44); }
+[data-v=B] :is(.small, .side) { --d: 28px; }
+[data-v=B] :is(.small, .side) .hl { clip-path: var(--sq28); }
+
+[data-v=C] .hl { box-shadow: inset 0 0 0 1.6px #3e3e3e; }
+[data-v=C] .ctl:is(:active, .p) .hl { background: #262629; }
+
+[data-v=D] .hl { box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+
+[data-v=E] .isl:has(.ctl:is(:hover, .h)) .ctl:not(:hover, .h, .side) .g { opacity: .5; }
+[data-v=E] .ctl:is(:hover, .h) .g { transform: scale(1.1); }
+[data-v=E] .ctl:is(:active, .p) .g { transform: scale(.84); }
+
+[data-v=F] .hl { background: linear-gradient(#ffc15e, #ff5e8a); }
+[data-v=F] .ctl:is(:hover, .h) .hl { opacity: .3; }
+
+[data-v=G] .hl svg { width: 100%; height: 100%; }
+[data-v=G] .ctl:is(:active, .p) .hl circle { fill: url(#cov); fill-opacity: .3; }
+
+.shot *, .still { transition: none !important; }
+.shot .isl.large { transform: scale(1.035); transform-origin: 100% 0; }   /* so the player's 11.62 times are 24 device px */
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><linearGradient id="cov" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffc15e"/><stop offset="1" stop-color="#ff5e8a"/></linearGradient></svg>
+<header>
+  <h1>A button with the mouse on it</h1>
+  <p>Every row has the mouse on pause, in the slim pill and in the open player. Black boxes: the slim pill's pause button, 3 times larger.</p>
+</header>
+<main></main>
+
+<script>
+'use strict';
+const SHOT = new URLSearchParams(location.search).get('shot') === '1';
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* ---------- copied from island-mockup.html: icons, Apple's continuous corner, tabular figures, the song ---------- */
+const TRI = 'M0 2.11A2.11 2.11 0 0 1 3.186 .295L15.971 7.88A2.11 2.11 0 0 1 15.971 11.51L3.186 19.095A2.11 2.11 0 0 1 0 17.28Z';
+const svg = (w, h, box, body, k, extra = '') => `<svg width="${w * k}" height="${h * k}" viewBox="0 0 ${box}" ${extra}>${body}</svg>`;
+const skipBody = `<path d="${TRI}"/><path d="${TRI}" transform="translate(17)"/>`;
+const ICON = {
+  pause: k => svg(22.7, 30.4, '22.7 30.4', '<rect width="9" height="30.4" rx="2.13"/><rect x="13.7" width="9" height="30.4" rx="2.13"/>', k),
+  next: k => svg(34, 19.39, '34 19.39', skipBody, k),
+  prev: k => svg(34, 19.39, '34 19.39', `<g transform="matrix(-1 0 0 1 34 0)">${skipBody}</g>`, k),
+  lyrics: k => svg(23, 23, '23 23', '<path d="M4.4 2h14.2a3.2 3.2 0 0 1 3.2 3.2v9a3.2 3.2 0 0 1-3.2 3.2h-6.2L7.6 21.5v-4.1H4.4a3.2 3.2 0 0 1-3.2-3.2v-9A3.2 3.2 0 0 1 4.4 2z" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/>' +
+    [0, 6.4].map(x => `<path transform="translate(${x})" d="M7.4 13.2a2.05 2.05 0 0 1-2.1-2.05c0-2.3 1.3-4.1 3.5-4.6l.35 1c-1.2.45-1.9 1.2-2.05 2.15a1.8 1.8 0 1 1 .3 3.5z"/>`).join(''), k),
+};
+const BURST = `<path fill="none" stroke="#d97757" stroke-width="2.4" stroke-linecap="round" d="${[[2, 9], [44, 7.6], [91, 8.8], [136, 9.2], [179, 8], [227, 8.9], [270, 7.8], [317, 9.3]]
+  .map(([a, r]) => `M10 10L${(10 + Math.cos(a * Math.PI / 180) * r).toFixed(2)} ${(10 + Math.sin(a * Math.PI / 180) * r).toFixed(2)}`).join('')}"/>`;
+
+const CONT = [[1.52866483, 0], [1.08849323, 0], [.86840689, 0], [.66993427, .065496], [.63149399, .074911], [.37282392, .16905899], [.16906013, .37282401], [.07491176, .63149399], [.065496, .66993427], [0, .86840701], [0, 1.08849299], [0, 1.52866483]];
+const H30 = 4 / 3 * Math.tan(Math.PI / 24), C30 = Math.cos(Math.PI / 6);
+const CIRC = [[1, 0], [1 - H30, 0], [.5 + H30 * C30, 1 - C30 - H30 / 2], [.5, 1 - C30], [.5, 1 - C30], [.5 - H30 * C30, 1 - C30 + H30 / 2], [1 - C30 + H30 / 2, .5 - H30 * C30], [1 - C30, .5], [1 - C30, .5], [1 - C30 - H30 / 2, .5 + H30 * C30], [0, 1 - H30], [0, 1]];
+function corner(R, availX, availY, X, Y, sx, sy) {
+  R = Math.max(0, Math.min(R, availX, availY));
+  const k = R ? clamp((Math.min(availX, availY) / R - 1) / .52866483) : 0;
+  return CONT.map(([u, v], i) => [X + sx * R * lerp(CIRC[i][0], u, k), Y + sy * R * lerp(CIRC[i][1], v, k)]);
+}
+const P = p => p[0].toFixed(3) + ' ' + p[1].toFixed(3);
+const seg = p => `L${P(p[0])}C${P(p[1])} ${P(p[2])} ${P(p[3])}L${P(p[4])}C${P(p[5])} ${P(p[6])} ${P(p[7])}L${P(p[8])}C${P(p[9])} ${P(p[10])} ${P(p[11])}`;
+function squircle(x, y, w, h, rt, rb) {
+  const at = h * rt / (rt + rb || 1), ab = h - at;
+  const tr = corner(rt, w / 2, at, x + w, y, -1, 1), br = corner(rb, w / 2, ab, x + w, y + h, -1, -1).reverse();
+  const bl = corner(rb, w / 2, ab, x, y + h, 1, -1), tl = corner(rt, w / 2, at, x, y, 1, 1).reverse();
+  return 'M' + P(tr[0]) + seg(tr) + seg(br) + seg(bl) + seg(tl) + 'Z';
+}
+const CELL = c => c === ':' ? 3.4 : c === '-' ? 4.45 : 7.12;
+function tabular(s, x, fromRight) {
+  let at = fromRight ? x - [...s].reduce((sum, c) => sum + CELL(c), 0) : x;
+  return `<text class="time" y="117.2" x="${[...s].map(c => (at += CELL(c)) - CELL(c) / 2).join(' ')}">${s}</text>`;
+}
+const WAVE = ['#ffc15e', '#ff5e8a'], LEVELS = [.63, .38, .81, .58, .47, .16];
+const ART = '<rect width="64" height="64" fill="#ffc15e"/><circle cx="42" cy="27" r="13" fill="#fff0b8"/><path d="M0 36c11-5 21 4 32 0s21-5 32 0v28H0z" fill="#ff5e8a"/><path d="M0 47c11-5 21 4 32 0s21-5 32 0v17H0z" fill="#7a3fd6"/><path d="M13 45l10-19v19z" fill="#2b1b5e"/>';
+
+/* ---------- the two shapes of the island, at rest ---------- */
+const at = (x, y) => `transform:translate(${x}px,${y}px)`;
+const cover = (x, y, size, r) => `<div class="abs cover" style="width:${size}px;height:${size}px;clip-path:path('${squircle(0, 0, size, size, r, r)}');${at(x, y)}"><svg viewBox="0 0 64 64" preserveAspectRatio="none">${ART}</svg></div>`;
+const wave = (right, bw, pitch, tall, cy) => '<div class="wave">' + LEVELS.map((l, i) => {
+  const h = Math.max(bw, l * tall);
+  return `<i style="width:${bw}px;height:${h}px;border-radius:${bw / 2}px;background:linear-gradient(${WAVE}) center / 100% ${tall}px no-repeat;${at(right - (5 * pitch + bw) + i * pitch, cy - h / 2)}"></i>`;
+}).join('') + '</div>';
+
+let look;   // the row being built
+const ring = d => `<svg viewBox="0 0 ${d} ${d}"><circle cx="${d / 2}" cy="${d / 2}" r="${d / 2 - .8}" fill="none" stroke="url(#cov)" stroke-width="1.6"/></svg>`;
+function button(cls, c, label, icon, style = '') {
+  const d = { big: 44, small: 28, side: 32 }[cls.split(' ')[0]];
+  return `<button class="ctl ${cls}" data-c="${c}" aria-label="${label}" style="${style}"><i class="hl">${look === 'G' ? ring(d) : ''}</i><span class="g"><span>${icon}</span></span></button>`;
+}
+// the Windows arrow, its tip at x, y
+const pointer = (x, y) => SHOT ? `<svg class="ptr" style="left:${x - .9}px;top:${y - .9}px" width="11.7" height="17" viewBox="0 0 13 19"><path d="M1 1v14.5l3.6-3.4 2.3 5.4 2.6-1.1-2.3-5.3h4.9z" fill="#fff" stroke="#000" stroke-width="1.1"/></svg>` : '';
+
+function slim() {
+  const small = (c, label, icon, x, forced = '') => button('small ' + forced, c, label, icon, at(x - 18, .35));
+  const circle = SHOT ? '' : button('side', 'circle', 'Swap music and Claude',
+    `<svg width="36.7" height="36.7" viewBox="0 0 36.7 36.7" fill="none"><circle cx="18.35" cy="18.35" r="11.6" stroke="#ff9f0a" stroke-width="2.5"/><g transform="translate(11.85 11.85) scale(.65)">${BURST}</g></svg>`);
+  return `<div class="isl slim" style="width:${SHOT ? 193 : 237.2}px"><div class="shape" style="width:193px;height:36.7px;clip-path:path('${squircle(0, 0, 193, 36.7, 18.35, 18.35)}')">` +
+    cover(9.4, 6.65, 23.4, 5.7) +
+    small('mode', 'Wave or lyrics', ICON.lyrics(.58), 56.5) + small('toggle', 'Pause', ICON.pause(.48), 96.5, SHOT ? 'h' : '') + small('next', 'Next', ICON.next(.48), 136.5) +
+    wave(193 - 9.7, 2.33, 3.667, 18, 18.35) +
+    `</div>${circle}${pointer(96.5 + 10, 18.35 + 9)}</div>`;
+}
+function large() {
+  const big = (c, label, icon, x, y, forced = '') => button('big ' + forced, c, label, icon, `left:0;top:0;${at(x - 26, y - 23)}`);
+  const text = (cls, s, top) => `<div class="clip" style="left:105.3px;top:${top}px;width:234.7px"><svg width="1" height="24"><text class="${cls}" y="17.8">${s}</text></svg></div>`;
+  return `<div class="isl large"><div class="shadow"></div><div class="shape" style="width:408px;height:200.5px;clip-path:path('${squircle(0, 0, 408, 200.5, 44, 44)}')">` +
+    text('title', 'Slow Harbour', 34) + text('sub', 'Marin Vale', 53) +
+    `<svg class="abs" width="1" height="1">${tabular('2:57', 23.8)}${tabular('-1:32', 408 - 25.7, true)}</svg>` +
+    `<div class="track"><div style="width:${177 / 269 * 100}%"></div></div>` +
+    big('prev', 'Previous', ICON.prev(1), 124, 157.4) + big('toggle', 'Pause', ICON.pause(1), 204, 157.4, SHOT ? 'h' : '') +
+    big('next', 'Next', ICON.next(1), 284, 157.4) + big('mode', 'Wave or lyrics', ICON.lyrics(1), 364.8, 158.4) +
+    cover(24, 24, 64.7, 16) + wave(408 - 27.6, 2.667, 4.667, 33, 39.7) +
+    `</div>${pointer(204 + 15, 157.4 + 14)}</div>`;
+}
+const tiles = () => [['at rest', ''], ['mouse on it', 'h'], ['pressed', 'h p']].map(([label, state]) =>
+  `<div class="tile"><div class="zoom">${button('small still ' + state, 'toggle', label, ICON.pause(.48))}</div>${label}</div>`).join('');
+
+/* ---------- the rows ---------- */
+const LOOKS = [
+  ['now', '', 'How it is now', 'Nothing changes under the mouse.'],
+  ['A', 'A', 'Soft circle', 'A quiet grey circle fades in behind the icon.'],
+  ['B', 'B', 'Rounded square', 'The same grey, as a square with soft corners.'],
+  ['C', 'C', 'Thin ring', 'Only a thin outline around the icon, nothing filled.'],
+  ['D', 'D', 'Circle and outline', 'The soft circle with a thin outline around it.'],
+  ['E', 'E', 'Others step back', 'No shape: the other buttons turn grey, this one grows a little.'],
+  ['F', 'F', 'Cover colour', 'A dim circle in the colours of the album cover.'],
+  ['G', 'G', 'Cover ring', 'A thin outline in the colours of the album cover.'],
+];
+const rows = LOOKS.map(([v, k, name, line]) => {
+  look = v;
+  return `<section class="row${v === 'A' ? ' rec-row' : ''}" data-v="${v}"><div class="top">${k ? `<span class="k">${k}</span>` : ''}<span class="n">${name}</span><span class="d">${line}</span>${v === 'A' ? '<span class="rec">Recommended</span>' : ''}</div>` +
+    `<div class="body"><div class="left"><div class="slimbox">${slim()}</div><div class="tiles">${tiles()}</div></div>${large()}</div></section>`;
+});
+document.documentElement.style.setProperty('--sq44', `path('${squircle(0, 0, 44, 44, 11, 11)}')`);
+document.documentElement.style.setProperty('--sq28', `path('${squircle(0, 0, 28, 28, 7, 7)}')`);
+if (SHOT) document.body.classList.add('shot');
+const half = Math.ceil(rows.length / 2);
+document.querySelector('main').innerHTML = [rows.slice(0, half), rows.slice(half)].map(c => `<div class="col">${c.join('')}</div>`).join('');
+Promise.all([400, 600, 700].map(w => document.fonts.load(`${w} 16px Inter17`))).catch(e => console.error('Inter did not load', e)).then(() => { window.ready = true; });
+</script>
+</body>
+</html>
