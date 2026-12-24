@@ -1,13 +1,16 @@
-// The real program without main.cpp, driven through its own windows.
-//   live_test                        the checks, under a minute; build\island.exe must be there
+// The real program without main.cpp, driven through its own windows. Only one island can be on the screen, so the parts run
+// one after another. The seconds are what each takes by its own waits.
+//   live_test                        the checks, but for WhatsApp's: 110 s; build\island.exe must be there
+//   live_test --chat                 WhatsApp in the circle and in its own pill, with made-up messages: 13 s
 //   live_test --real                 the real sources, against a made-up player, session files and a lyrics service of our own;
-//                                    build\real.png
-//   live_test --menu <folder>        only the right-click menu and what is remembered, and menu.png into the folder
-//   live_test --pictures <folder>    every look of the running program, and the opening and the split as contact sheets
-//   live_test --smooth               frame intervals while the island moves, against a bare window that moves a rectangle
-//   live_test --aside <png>          only the checks of Ctrl and the wheel (10 s), and their picture over a made-up browser
+//                                    build\real.png: 37 s
+//   live_test --menu <folder>        only the right-click menu and what is remembered, and menu.png into the folder: 62 s
+//   live_test --pictures <folder>    every look of the running program, and the opening and the split as contact sheets: 47 s
+//   live_test --smooth               frame intervals while the island moves, against a bare window that moves a rectangle: 27 s
+//   live_test --aside <png>          only the checks of Ctrl and the wheel, and their picture over a made-up browser: 18 s
 //   live_test --bar <png>            the time bar of the large player in five cases, then Claude's pill and card in three,
-//                                    one below the other
+//                                    one below the other: 10 s
+//   live_test --signs                only shuffle, loop and the "+": 4 s
 // The real mouse is never moved and no key is sent: GetCursorPos is answered from here, and messages go to our own
 // windows. Our own white sheet is under the island, so no picture ever holds the owner's screen.
 #include <winsock2.h>
@@ -208,7 +211,7 @@ void send(UINT message) {   // to our own window, at the pointer
     SendMessageW(app->window.input(), message, 0, MAKELPARAM(cursorAt.x - r.left, cursorAt.y - r.top));
 }
 void point(float x, float y) { cursorAt = screenAt(x, y); send(WM_MOUSEMOVE); }   // moves over the island
-void away() { cursorAt = screenAt(0, 340); }   // off the island, and clear of where its tallest menu was: no window hears of it, the program reads it
+void away() { cursorAt = screenAt(0, 380); }   // off the island, and clear of where its tallest menu was: no window hears of it, the program reads it
 void click(float x, float y) {
     point(x, y);
     turnFor(.05);
@@ -494,9 +497,7 @@ void rightClickFinds(float x, float y, const std::string& where) {
     away();
     turnFor(1.2);
 }
-void rightClickAnywhere() {
-    away();
-    turnFor(1.2);
+void rightClickAnywhere() {   // with the pointer away and the island at rest
     rightClickFinds(last.left + 20, 29, "the pill");
     point(-70, 29);
     turnUntil(1, [] { return last.look == Look::Large; });
@@ -524,9 +525,9 @@ void theMenu() {
     starts = true;   // as if it had been switched on before
     rightClickAt(last.left + 20, 29);
     turnFor(.9);
-    check(last.look == Look::Large && last.front == Front::Menu && std::fabs(last.w - 300) < .5f && std::fabs(last.h - 304) < .5f && onlyOurs(),
+    check(last.look == Look::Large && last.front == Front::Menu && std::fabs(last.w - 300) < .5f && std::fabs(last.h - 344) < .5f && onlyOurs(),
           "a right click: the island opens into its menu, " + num(last.w) + " x " + num(last.h) + " with the demo choices");
-    check((pixelAt(248, 116) & 0x00ff00) > 0x00b000 && !isWhite(pixelAt(248, 116)), "the switch is green, as it was read when the menu opened");
+    check((pixelAt(248, 156) & 0x00ff00) > 0x00b000 && !isWhite(pixelAt(248, 156)), "the switch is green, as it was read when the menu opened");
     {   // the mouse is still where it clicked, on no choice: the word at the left of the sizes is there
         const POINT a = screenAt(cardX(16), cardY(16)), z = screenAt(cardX(100), cardY(56));
         const std::vector<uint32_t> word = grab({ a.x, a.y, z.x, z.y });
@@ -548,10 +549,10 @@ void theMenu() {
     turnFor(.3);
 
     clickOn(Control::Startup);
-    check(written == std::vector<bool>{ false } && last.front == Front::Menu && !isWhite(pixelAt(272, 116)) && (pixelAt(272, 116) & 0xff) < 90,
+    check(written == std::vector<bool>{ false } && last.front == Front::Menu && !isWhite(pixelAt(272, 156)) && (pixelAt(272, 156) & 0xff) < 90,
           "Start with Windows: a click switches it off, grey, and the menu stays");
     clickOn(Control::Startup);
-    check(written == std::vector<bool>{ false, true } && (pixelAt(248, 116) & 0x00ff00) > 0x00b000, "and the next one on again");
+    check(written == std::vector<bool>{ false, true } && (pixelAt(248, 156) & 0x00ff00) > 0x00b000, "and the next one on again");
 
     clickOn(Control::Size80);
     const float small_ = app->window.pxPerDip();
@@ -615,7 +616,7 @@ void menuPicture(const std::wstring& to) {
     InvalidateRect(backdrop, nullptr, TRUE);
     UpdateWindow(backdrop);
     const float s = app->window.pxPerDip();
-    const int middle = GetSystemMetrics(SM_CXSCREEN) / 2, menuW = static_cast<int>(340 * s), menuH = static_cast<int>(330 * s),
+    const int middle = GetSystemMetrics(SM_CXSCREEN) / 2, menuW = static_cast<int>(340 * s), menuH = static_cast<int>(370 * s),
               pillW = static_cast<int>(240 * s), pillH = static_cast<int>(60 * s), gap = 12, w = 2 * menuW + pillW + 2 * gap;
     std::vector<uint32_t> all(static_cast<size_t>(w) * menuH, 0xffffffff);
     bool clear = true;
@@ -650,7 +651,7 @@ void menuPicture(const std::wstring& to) {
         turnFor(.9);
         onto(Control::Pause);
         turnFor(.4);
-        check(last.front == Front::Menu && std::fabs(last.h - (demo ? 304 : 192)) < .5f, "the menu " + std::string(demo ? "with" : "without") + " demo choices");
+        check(last.front == Front::Menu && std::fabs(last.h - (demo ? 344 : 232)) < .5f, "the menu " + std::string(demo ? "with" : "without") + " demo choices");
         take(menuW, menuH, demo * (menuW + gap), 0);
         rightClickAt(cardX(30), cardY(36));
     }
@@ -697,9 +698,7 @@ void squish() {
     check(turnUntil(.3, [] { return last.squish != 0 || last.look != Look::Slim; }) < 0, "a sideways wheel does nothing");
 }
 
-void outOfTheWay() {
-    away();
-    turnFor(.6);
+void outOfTheWay() {   // with the pointer away and the island at rest
     const POINT black = screenAt(-60, 29), cover = screenAt(last.left + 21, 29);
     const int wasBlack = greenAt(black), wasCover = greenAt(cover);
     ctrlDown = true;
@@ -833,6 +832,209 @@ void secondStart() {
     check(ended && code == 0, "a second start ends at once, exit code " + std::to_string(code));
 }
 
+// WhatsApp, with messages of the test's own making: nothing is heard of the owner's, and nothing is opened.
+void whatsApp() {
+    int asked = 0;
+    unsigned arrived = 0;
+    app->openWhatsApp = [&] { ++asked; };
+    const auto message = [&] {   // as App::tell() passes one on
+        app->logic.chat(++arrived, true, seconds());
+        app->dirty = true;
+    };
+    away();
+    choose(Command::Playing);
+    claudeNow(Claude::Working);
+    turnFor(1.5);
+    message();
+    const double first = seconds();
+    check(turnUntil(.5, [] { return last.spark < .9f; }) >= 0, "a WhatsApp message: the spark");
+    turnFor(1.2);
+    const float x = circleX(), y = last.top + 18.35f;
+    const POINT ring = screenAt(x - 11.6f, y);
+    const uint32_t colour = grab({ ring.x, ring.y, ring.x + 1, ring.y + 1 })[0];
+    const int r = colour >> 16 & 255, g = colour >> 8 & 255, b = colour & 255;
+    check(last.front == Front::Music && last.split > .99f && last.circleSign > .99f, "beside the song the circle is WhatsApp's");
+    check(g > 170 && r < 90 && b < 150, "and its ring is green: " + std::to_string(r) + "," + std::to_string(g) + "," + std::to_string(b));
+    click(x, y);
+    turnFor(.9);
+    check(asked == 1 && app->demo.music == Music::Playing && last.front == Front::Music && last.split > .99f && last.circleSign == 0,
+          "a click on it asks to open WhatsApp and nothing else: no swap, and the circle is Claude's again");
+
+    away();
+    claudeNow(Claude::None);
+    choose(Command::NoMusic);
+    turnUntil(3, [] { return last.look == Look::Strip && std::fabs(last.h - 4) < .1f && !app->pointing; });
+    turnFor(first + 5.1 - seconds());   // no spark within 5 s of the last one
+    message();
+    check(turnUntil(.5, [] { return last.spark < .9f; }) >= 0 && last.look == Look::Strip, "nothing else on: the spark on the line");
+    const double took = turnUntil(2, [] { return last.look == Look::Slim && last.front == Front::Chat; });
+    check(took > .7 && took < 1.1, "then WhatsApp's own pill, after " + num(took, 2) + " s");
+    const double came = seconds();
+    turnFor(1);
+    check(std::fabs(last.w - kChatPill) < .5f, "as wide as its words: " + num(last.w));
+    turnUntil(6, [] { return last.look == Look::Strip; });
+    const double stayed = seconds() - came;
+    check(last.look == Look::Strip && std::fabs(stayed - 5) < .3, "and back into the line after " + num(stayed) + " s");
+    app->openWhatsApp = nullptr;
+}
+
+// The word of a session at work in the pill is Claude Code's blue and pulsates, 1 to .72 and back every 2.8 s. On the 4 px
+// line nothing blue is seen, and the program is not woken for it.
+void workingPulses() {
+    away();
+    choose(Command::NoMusic);
+    claudeNow(Claude::Working);
+    turnFor(1.5);
+    uint32_t full = 0, low = 0xffffffff;   // the word's brightest pixel, at its strongest and its weakest; blue is its low byte
+    for (const double end = seconds() + 3; seconds() < end;) {
+        turnFor(.05);
+        const POINT a = screenAt(last.left + last.w - 74, last.top + 8), b = screenAt(last.left + last.w - 14, last.top + 29);
+        uint32_t brightest = 0;
+        for (const uint32_t p : grab({ a.x, a.y, b.x, b.y }))
+            if ((p & 255) > (brightest & 255)) brightest = p;
+        if ((brightest & 255) > (full & 255)) full = brightest;
+        if ((brightest & 255) < (low & 255)) low = brightest;
+    }
+    const int r = full >> 16 & 255, g = full >> 8 & 255, b = full & 255;
+    const double share = (low & 255) / std::max(1., static_cast<double>(b));
+    check(onlyOurs() && last.look == Look::Slim && last.front == Front::Claude && b > 180 && r < 80 &&
+              (app->reducedMotion ? share > .96 : share > .68 && share < .76),
+          "\"Working\" is blue, " + std::to_string(r) + "," + std::to_string(g) + "," + std::to_string(b) + ", and goes down to " + num(share, 2) +
+              " of it within 3 s");
+    choose(Command::Pause);
+    turnUntil(2, [] { return last.look == Look::Strip && std::fabs(last.h - 4) < .1f && !app->pointing; });
+    turnFor(.5);
+    const unsigned wakes = app->wakes, drawn = frames;
+    turnFor(3);
+    const double each = (app->wakes - wakes) / 3.0;
+    check(last.look == Look::Strip && !app->logic.shown().empty() && each <= 1.6 && frames == drawn,
+          "at work behind the 4 px line: " + num(each, 2) + " wakes a second, " + std::to_string(frames - drawn) + " frames");
+    choose(Command::Pause);
+}
+
+// The notes, the timer and the dot, with news of the test's own making: nothing of the owner's is heard of or opened,
+// and no sound is made.
+void notes() {
+    int rang = 0, opened = 0, dragged = 0;
+    std::string joined;
+    app->ring = [&] { ++rang; };
+    app->openShot = [&] { ++opened; };
+    app->dragShot = [&] { ++dragged; };
+    app->openMeeting = [&](const std::string& id) { joined = id; };
+    const auto told = [] { app->dirty = true; };   // as App::tell() ends
+    const auto rest = [] { return turnUntil(9, [] { return last.look == Look::Strip && std::fabs(last.h - 4) < .1f && !app->pointing; }) >= 0; };
+    const auto pill = [](NoteKind kind, float wide) {
+        return last.look == Look::Slim && last.front == Front::Note && last.note == kind && std::fabs(last.w - wide) < .5f;
+    };
+    away();
+    choose(Command::NoMusic);
+    claudeNow(Claude::None);
+    rest();
+
+    app->content.power = { 82, true, false };
+    app->logic.notice(NoteKind::Power, 4, seconds()), told();
+    turnFor(1);
+    check(pill(NoteKind::Power, 125), "charging: the pill, " + num(last.w) + " wide");
+    check(rest(), "and back into the line");
+
+    app->content.device = L"Made-up headphones", app->content.devicePercent = 70;
+    app->logic.notice(NoteKind::Headphones, 5, seconds()), told();
+    turnFor(1);
+    check(pill(NoteKind::Headphones, 193), "headphones: their pill");
+    click(0, 29);
+    away();
+    check(rest(), "a click sends it away");
+
+    app->content.shot = app->renderer.shot(std::vector<uint32_t>(64 * 64, 0xff3366cc).data(), 64);
+    app->logic.shot(1, true, seconds()), told();
+    turnFor(1);
+    check(pill(NoteKind::Shot, 193), "a screenshot: its pill");
+    point(-60, 29);
+    turnFor(.05);
+    send(WM_LBUTTONDOWN);
+    point(-60, 90);
+    turnFor(.1);
+    send(WM_LBUTTONUP);
+    turnFor(.1);
+    check(dragged == 1 && opened == 0, "pressed and moved: dragged, not opened");
+    click(0, 29);
+    away();
+    check(opened == 1 && rest(), "a click opens it, and it is gone");
+
+    app->content.meeting = L"A made-up meeting", app->content.meetingTime = L"14:00 - 14:30";
+    const double start = seconds() + 300;
+    app->logic.meeting("made up", start, start + 1800, seconds()), told();
+    turnFor(1.2);
+    check(pill(NoteKind::Meeting, 193) && last.meetingIn == 5, "a meeting in 5 minutes: its pill");
+    point(-60, 29);
+    turnFor(1.2);
+    check(last.look == Look::Large && last.front == Front::Note, "resting on it: its card");
+    click(kNoteMain - 204, last.top + kNoteCard / 2);
+    away();
+    check(joined == "made up" && rest(), "its button asks for the meeting, and the note goes");
+
+    rightClickAt(0, 2);
+    turnFor(.9);
+    clickOn(Control::Timer5);
+    away();
+    turnFor(1);
+    check(pill(NoteKind::Timer, 193) && last.timerLeft > 290 && last.timerLeft <= 300, "Timer 5 in the menu: it runs in the pill");
+    app->logic.timer(1, seconds()), told();
+    turnFor(1.5);
+    check(rang == 1 && last.timerEnded, "at its end the sound, once: " + std::to_string(rang));
+    click(0, 29);
+    away();
+    check(rest(), "and a click sends it away");
+
+    app->logic.device(true, false, seconds()), told();
+    turnFor(.5);
+    check(last.dot > .99f && !last.dotGreen && last.look == Look::Strip, "the microphone: an orange dot on the line");
+    app->logic.device(false, false, seconds()), told();
+    turnFor(.5);
+    check(last.dot == 0, "and gone with it");
+    app->ring = nullptr, app->openShot = nullptr, app->dragShot = nullptr, app->openMeeting = nullptr;
+    choose(Command::Playing);
+    turnFor(1);
+}
+
+// Claude's card with a made-up request. A click that a program sends, as this test's are, must answer nothing; the hand's
+// is told to the logic as the window tells one that comes from the hardware.
+void buttons() {
+    std::vector<Asks::Request> waiting{ { 7, "made up", L"git push" } };
+    std::vector<std::pair<unsigned, bool>> answers;
+    app->requests = [&] { return waiting; };
+    app->answer = [&](unsigned id, bool allow) { answers.emplace_back(id, allow), waiting.clear(); };
+    away();
+    choose(Command::NoMusic);
+    claudeNow(Claude::None);
+    app->changed = app->dirty = true;
+    turnUntil(3, [] { return last.look == Look::Slim && last.front == Front::Claude; });
+    turnFor(1);
+    point(-20, 29);
+    turnFor(1.2);
+    const std::vector<Session>& shown = app->content.sessions;
+    check(last.look == Look::Large && last.front == Front::Claude && shown.size() == 1 && shown[0].request == 7,
+          "a request with no session file: Claude's card");
+    const MenuBox allow = answerBox(Control::Allow, cardTop(shown[0], app->metrics.claudeLines));
+    const float x = allow.x + allow.w / 2 - 204, y = last.top + allow.y + allow.h / 2;
+    point(x, y);
+    turnFor(.8);
+    click(x, y);
+    turnFor(.3);
+    check(answers.empty(), "a click that a program sends answers nothing");
+    app->logic.pointer(x + 1, y, seconds(), true);
+    app->logic.press(x + 1, y, seconds(), true);
+    turnFor(.1);
+    app->logic.release(x + 1, y, seconds(), true);
+    app->dirty = true;
+    turnFor(.5);
+    check(answers.size() == 1 && answers[0] == std::pair{ 7u, true }, "the hand's click on Allow answers it");
+    app->requests = nullptr, app->answer = nullptr;
+    away();
+    choose(Command::Playing);
+    turnFor(1);
+}
+
 void atRest() {
     choose(Command::NoMusic);
     claudeNow(Claude::None);
@@ -886,26 +1088,33 @@ void signButtons() {
     turnFor(.6);
 }
 
-int checks() {
+int checks(bool chat) {   // chat: WhatsApp's part alone (--chat)
     const double began = seconds();
-    hover();
-    buttonUnderThePointer();
-    backOnTop();
-    lyricsToWave();
-    signButtons();
-    circleUnderAStillPointer();
-    needsYou();
-    sessionChange();
-    songAndModeChange();
-    theMenu();
-    outOfTheWay();
-    pauseTheIsland();
-    secondStart();
-    atRest();
+    if (chat) whatsApp();
+    else {
+        hover();
+        buttonUnderThePointer();
+        backOnTop();
+        lyricsToWave();
+        signButtons();
+        circleUnderAStillPointer();
+        needsYou();
+        sessionChange();
+        songAndModeChange();
+        theMenu();
+        outOfTheWay();
+        pauseTheIsland();
+        secondStart();
+        workingPulses();
+        notes();
+        buttons();
+        atRest();
+    }
     check(wrong == 0, "no frame with a size that does not fit its text: " + std::to_string(wrong) + " of " + std::to_string(frames) +
                           (firstWrong.empty() ? "" : " (" + firstWrong + ")"));
-    check(app->reducedMotion || (lines > 0 && !flashes),
-          "no new lyric line at full brightness in its first frame: " + std::to_string(flashes) + " of " + std::to_string(lines));
+    if (!chat)
+        check(app->reducedMotion || (lines > 0 && !flashes),
+              "no new lyric line at full brightness in its first frame: " + std::to_string(flashes) + " of " + std::to_string(lines));
     PostMessageW(app->window.input(), kChosen, static_cast<WPARAM>(Command::Quit), 0);
     check(ends(), "Quit ends the program");
     // taskkill without /F, or anyone else, asks a window to close: that ends the program, and neither window goes alone
@@ -1491,24 +1700,26 @@ int realSources() {
     check(last.look == Look::Strip && app->content.title.empty() && app->content.artist.empty() && app->logic.shown().empty(),
           "1: no player and no session file: the line, and nothing made up");
 
-    // 7: inFront is asked at the moment, not remembered
-    inFront = backdrop;   // a window of ours, and the session's program is ours: "in front"
+    // 7: a session that finishes sparks and has the pill, whatever window is in front, and one click goes to it
     session("one", "busy");
     double took = turnUntil(2, [] { return last.front == Front::Claude; });
     check(took >= 0 && took < .5, "7, 8: a session file, while all is at rest: shown after " + num(took * 1000, 0) + " ms");
-    inFront = nullptr;    // the owner looks elsewhere, and only then it finishes
+    inFront = backdrop;   // a window of ours, and the session's program is ours: "its" window is in front
     session("one", "idle", ",\"finished\":true", 2);
-    check(turnUntil(1.5, [] { return last.spark < .9f; }) >= 0, "7: done while not in front: the spark");
-    session("one", "busy");
-    turnFor(1.1);
-    inFront = backdrop;
-    session("one", "idle", ",\"finished\":true", 2);
-    bool sparked = false;
-    turnUntil(.7, [&] { sparked = sparked || last.spark < .9f; return false; });
-    check(!sparked && !app->content.sessions.empty() && app->content.sessions[0].state == ClaudeState::Done, "7: done while in front: no spark");
+    const bool sparked = turnUntil(1.5, [] { return last.spark < .9f; }) >= 0;
+    turnFor(1.2);         // the spark has run, and the pill says what it announced
+    check(sparked && last.look == Look::Slim && last.front == Front::Claude && !app->content.sessions.empty() &&
+              app->content.sessions[0].state == ClaudeState::Done, "7: done with its window in front: the spark, and the pill");
+    click(last.left + last.w / 2, 29);
+    turnFor(.9);
+    check(opened == std::vector<std::string>{ "one" } && spotifyOpened == 0 && shellCalls == 0 && last.look != Look::Large &&
+              last.front == Front::None && app->logic.shown().empty(),
+          "7: one click on the pill asks for that conversation and nothing else, and the green is gone");
+    opened.clear();
     inFront = nullptr;
+    away();
 
-    // 7: the click
+    // 7: the click on one that asks
     session("one", "waiting", ",\"ask\":\"May the test run its own checks once more?\"");
     session("two", "busy");
     turnUntil(2, [] { return app->content.sessions.size() == 2 && app->content.sessions[0].state == ClaudeState::Needs; });
@@ -1617,7 +1828,7 @@ int realSources() {
     check(spotifyOpened == 1, "3: the click on Open Spotify goes to Spotify");
     rightButton();
     turnFor(.9);
-    check(last.front == Front::Menu && std::fabs(last.h - 192) < .5f, "1: the menu has no Demo: " + num(last.h) + " high");
+    check(last.front == Front::Menu && std::fabs(last.h - 232) < .5f, "1: the menu has no Demo: " + num(last.h) + " high");
     rightClickAt(cardX(30), cardY(36));
     away();
 
@@ -1670,7 +1881,7 @@ int wmain(int argc, wchar_t** argv) {
     void* const realKeys = redirect("GetAsyncKeyState", reinterpret_cast<void*>(keyStub));
     SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, onForeground, 0, 0, WINEVENT_OUTOFCONTEXT);
     const int middle = GetSystemMetrics(SM_CXSCREEN) / 2;
-    area = { middle - 340, 0, middle + 340, std::max(360, static_cast<int>(350 * GetDpiForSystem() / 96)) };   // the menu is 315 high
+    area = { middle - 340, 0, middle + 340, std::max(370, static_cast<int>(370 * GetDpiForSystem() / 96)) };   // the menu ends 356 down
     backdrop = backdropWindow(area);   // first, so that the island lands above it
     // settings of the test's own, next to it: never the owner's
     wchar_t self[MAX_PATH];
@@ -1725,7 +1936,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (argc > 2 && !wcscmp(argv[1], L"--bar")) result = timeBar(argv[2]);
         else if (argc > 1 && !wcscmp(argv[1], L"--smooth")) result = smooth();
         else if (argc > 1 && !wcscmp(argv[1], L"--signs")) signButtons(), result = failures != 0;
-        else result = checks();
+        else result = checks(argc > 1 && !wcscmp(argv[1], L"--chat"));
     }
     redirect("GetCursorPos", real);
     redirect("GetAsyncKeyState", realKeys);

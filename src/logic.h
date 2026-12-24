@@ -5,7 +5,10 @@
 #include "frame.h"
 #include <limits>
 
-struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; };   // at: where Seek goes, seconds; shuffle, loop: what those two ask for
+struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
+    Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+// at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
+// OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for
 
 class Logic {
 public:
@@ -15,7 +18,15 @@ public:
     void player(const Extras& e, double now);                 // shuffle, loop and the "+" as they are now
     void newSong(double now);                                 // resets the scrolling title
     void line(double now);                                    // the lyric line changed
-    void sessions(const std::vector<Session>& s, bool claudeInFront, double now);  // `since` must not change while the state does not
+    void sessions(const std::vector<Session>& s, double now);  // `since` must not change while the state does not
+    // WhatsApp, told whenever something changed. arrived counts up with each message; unread: not opened since.
+    void chat(unsigned arrived, bool unread, double now);
+    // The notes, the timer and the dot, told when something changed. What each does: docs/plan.md, section 2.
+    void notice(NoteKind kind, double seconds, double now);   // Power or Headphones: a short note in the pill
+    void timer(double seconds, double now);                   // starts one; 0: none
+    void shot(unsigned arrived, bool waiting, double now);    // a new screenshot, as chat() has a message
+    void meeting(const std::string& id, double start, double end, double now);   // empty id: none; same clock as `now`
+    void device(bool mic, bool camera, double now);           // in use now
     void metrics(const Metrics& m);
     void fullScreen(bool on, double now);
     void reducedMotion(bool on);                              // short fades, no spring, no blur
@@ -23,14 +34,15 @@ public:
     void levels(const float (&v)[6]);                         // 0..1 per bar (share of the tallest), newest sound
     // The pointer. While the island is open or closing the caller must keep reporting where the pointer is, also outside the
     // shape, and pointerGone() means the POINTER left, not that the shape shrank away from a still pointer.
-    void pointer(float x, float y, double now);
+    // real, here and for press and release: it came from the hardware, not from a program. Allow and Deny take no other.
+    void pointer(float x, float y, double now, bool real = true);
     // Where the pointer lies as the shape is about to change under it. While the island is not in use nothing may have
     // reported it, so this is no move, only what the next report is compared with: without it, the report Windows then
     // makes of a still pointer would count as one.
     void pointerSeen(float x, float y);
     void pointerGone(double now);
-    void press(float x, float y, double now);
-    void release(float x, float y, double now);
+    void press(float x, float y, double now, bool real = true);
+    void release(float x, float y, double now, bool real = true);
     // Another window took the mouse: the press that is down gets no release.
     void cancel(double now);
     // Ctrl and Alt as they are now, told after the report of where the pointer is. With Ctrl on the island it is
@@ -47,9 +59,9 @@ public:
     // Every length on screen is k times as large from now on. The line stays 4 px high, and a pointer that lies still,
     // now elsewhere in island coordinates, has not moved.
     void size(double k, double now);
-    // Keep reporting the pointer while this says so: it is in use on the island, the island still moves, or it is
-    // see-through, when no window of ours hears of the pointer at all.
-    bool pointerMatters() const { return through_ || hovering_ || moving(); }
+    // Keep reporting the pointer while this says so: it is in use on the island, the island still moves, it is
+    // see-through, or it lies where a circle was, when no window of ours hears of the pointer at all.
+    bool pointerMatters() const { return through_ || hovering_ || moving() || circleAt_ != Never; }
     // "Pause the island": only the line, hover does nothing, no alert and no spark.
     void pauseIsland(bool on, double now);
     // Call step after every event. nextWake says when to call it again if nothing happens.
@@ -66,7 +78,7 @@ private:
 
     struct Spring { double x = 0, v = 0, to = 0; };
     enum { W, H, RT, RB, Y, P, LY, LM, Split, Dx, Springs };
-    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Ramps };
+    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Ramps };
     struct Box { double l, t, r, b; };
 
     // Where everything is heading: the island "as it will be when the motion ends".
@@ -78,15 +90,20 @@ private:
         double left = -60;                    // of the pill or card
         double pillL = -62.5, pillR = 62.5;   // where this is as a slim pill
         double gap = 0;                       // what the circle adds beside that pill
+        Sign sign = Sign::None;               // what lies on the circle
+        NoteKind note = NoteKind::None;       // what the pill or card shows with Front::Note
+        bool cover = false;                   // the circle shows the song's cover, not Claude's mark
+        bool alone = false;                   // no song and no session has a claim to the pill
+        double extra = 0;                     // of w: the dot's room at the right end of a slim pill
     };
 
     struct Tracked {
         Session latest, before;               // `before` stays on screen while the spark runs
         bool hadBefore = false, dismissed = false;
         double revealAt = Never;              // Never: `latest` is what is shown
-        double takeUntil = 0;                 // holds the pill until then; 0: no alert; Never: until answered or the song plays
-        double owed = 0;                      // seconds of takeover waiting for the large player to close
-        bool missed = false;                  // a question that has not had the pill, as the island was away
+        double takeUntil = 0;                 // holds the pill until then; 0: no alert; Never: until answered or opened, or the song plays
+        double owed = 0;                      // seconds of takeover waiting for the large player or the menu to close, or see waits()
+        bool missed = false;                  // a question or a finish that has not had the pill, as the island was away
     };
 
     // state from outside
@@ -107,13 +124,16 @@ private:
     Repeat loopAsked_ = Repeat::Off;
     double shuffleUntil_ = 0, loopUntil_ = 0;
     double soughtUntil_ = 0;                  // after a jump: until then a report of another place is an old one
+    double askedUntil_ = 0;                   // after a click asked for a conversation: until then another asks for none
 
     // pointer and hover
     double px_ = 0, py_ = 0, heldX_ = 0, heldY_ = 0, openedL_ = 0, openedR_ = 0, anchorX_ = 0;
     bool havePos_ = false, present_ = false, hovering_ = false, open_ = false, suppress_ = false,
          fromStrip_ = false, held_ = false, stay_ = false, anchored_ = false;
     Control pressed_ = Control::None;
+    std::string pressedOn_;                   // the conversation a click on the held button would have opened then
     Control lit_ = Control::None;             // the button the mouse is on
+    double circleAt_ = Never;                 // the middle of the circle the mouse got onto, until it has left that spot
     // The circle's choice, over what the rules would put in front. Music: until Claude's circle is clicked or there is no
     // song. Claude: until the sessions change.
     Front forced_ = Front::None;
@@ -129,8 +149,47 @@ private:
     double size_ = 1;                         // what every length is multiplied by
     std::vector<std::string> kept_;           // the sessions as the Claude card has them until it has closed; empty: no card
 
+    // Deny and Allow on the open card (docs/plan.md, section 2): the request they answer and what places them,
+    // as they have been lying still since restedAt_. over_: what a hardware move since they armed is on.
+    struct Buttons {
+        unsigned request = 0;                 // 0: none
+        std::wstring ask;
+        int lines = 0;
+        bool allow = false;
+        bool operator==(const Buttons&) const = default;
+    };
+    Buttons rested_;
+    double restedAt_ = Never;                 // Never: not lying still, or no buttons
+    Control over_ = Control::None;
+    double realX_ = Never, realY_ = Never;    // where the hardware last had the pointer
+    Buttons buttons() const;                  // what is on the card now
+    void arm();                               // after every aim()
+
+    // WhatsApp
+    unsigned arrived_ = 0;                    // as last told
+    bool waiting_ = false;                    // a message arrived and WhatsApp has not been opened since
+    double chatSpark_ = -Never;               // its last spark: the next one 5 s later at the earliest
+    double chatAt_ = Never, chatUntil_ = 0;   // its own pill: comes when the spark has run, and is out until then; 0: not out
+
+    // the notes
+    NoteKind short_ = NoteKind::None;         // Power or Headphones: waits for its turn or has it, until shortUntil_
+    double shortUntil_ = 0;
+    NoteKind chosen_ = NoteKind::None;        // a lasting note brought into the pill by a click on its circle
+    // the note beside which a click brought the paused song in, Claude at work: its sign stays off the song's circle, which
+    // is Claude's, so that the clicks go round: note, song, Claude
+    NoteKind round_ = NoteKind::None;
+    double timerTotal_ = 0, timerRest_ = 0;   // seconds; total 0: no timer; rest: what was left as it was paused
+    // the next meeting: there from meetingUntil_ on, which also ends it (0: not there), its own pill until meetingPill_
+    std::string meetingId_;
+    double meetingStart_ = 0, meetingUntil_ = 0, meetingPill_ = 0;
+    // the newest screenshot: there until shotUntil_ (0: not there), its own pill until shotPill_
+    unsigned shots_ = 0;
+    double shotUntil_ = 0, shotPill_ = 0;
+    double downX_ = 0, downY_ = 0;            // where the button went down
+    bool mic_ = false, camera_ = false;       // in use now
+
     // deadlines; 0 in linger_ means not lingering, Never elsewhere means not armed
-    double linger_ = 0, restDue_ = Never, leaveDue_ = Never, repeatAt_ = Never, unlitAt_ = Never;
+    double linger_ = 0, restDue_ = Never, leaveDue_ = Never, repeatAt_ = Never, unlitAt_ = Never, timerEnd_ = Never, meetingAt_ = Never;
 
     // motion
     double t_ = 0;
@@ -163,6 +222,15 @@ private:
     void act(Control c);
     Layer layer(int ramp) const;
     Control controlAt(double x, double y) const;
+    std::string sessionAt(Control c) const;   // of the arrow or a row: the conversation a click there opens; else empty
+    bool shortOut() const;                    // a short note has the pill
+    bool has(NoteKind kind) const;            // there is that lasting note
+    void startTimer(double seconds);
+    void dropShot() { shotUntil_ = shotPill_ = 0; }
+    void dropMeeting() { meetingUntil_ = meetingPill_ = 0, meetingAt_ = Never; }
+    // the timer has ended and has not been clicked away
+    bool rings() const { return timerTotal_ != 0 && timerEnd_ == Never && timerRest_ == 0; }
+    bool finished() const;                    // the session in front is Done
     Box place() const;                        // the slim pill and its circle
     double share() const;                     // of the circle's room that the pill has given way for
     bool onlyTheLine() const { return full_ || tucked_; }
@@ -171,12 +239,19 @@ private:
     bool wanted(int ramp) const;
     bool moving() const;
     bool waveVisible() const;
+    bool blueSeen() const;                    // something of a session at work, which pulsates
     void reveal(Tracked& e, double now);
     void comeBack(double now);
+    void turn(double now);                    // gives what waited the pill
+    // a finish takes nothing from under a mouse in use, nor while a button is held: a click there was meant for what is there
+    bool waits(const Tracked& e) const { return e.latest.state == ClaudeState::Done && (hovering_ || pressed_ != Control::None); }
     const Session* onScreen(const Tracked& e) const;  // null: not shown
     bool anyShown() const;
     bool anyNeeds() const;
-    // a question over a paused song: once Claude has the pill for it, it keeps the pill
-    bool holds(const Tracked& e) const { return e.latest.state == ClaudeState::Needs && music_ == Music::Paused; }
+    bool asked() const;                       // a question is on screen, its spark over
+    // asks, or has finished and not been opened: what sparks and has the pill for it
+    static bool calls(const Tracked& e) { return e.latest.state == ClaudeState::Needs || (e.latest.state == ClaudeState::Done && !e.dismissed); }
+    // over a paused song: once Claude has the pill for it, it keeps the pill
+    bool holds(const Tracked& e) const { return calls(e) && music_ == Music::Paused; }
     double timeAt(double x) const;            // under x on the time bar, stopping at its ends
 };

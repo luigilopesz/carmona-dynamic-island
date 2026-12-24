@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 
+std::wstring timeOfDay(long long ms1970);    // "22:40", by this PC's clock
+
 class ClaudeSessions {
 public:
     // `changed` comes from another thread and may only post a message. `clock`: seconds, the island's one clock.
@@ -14,8 +16,8 @@ public:
     ClaudeSessions(std::function<double()> clock, std::function<void()> changed, std::filesystem::path folder);
     ~ClaudeSessions();                       // afterwards `changed` is never called again
     std::vector<Session> now() const;        // from any thread, never waits for the disk
+    Limits limits() const;                   // Claude's, over all sessions, as now() is
     void open(const std::string& id);        // to that session
-    bool inFront() const;                    // is a window with one of these sessions the one the owner is using?
 
     // What open() is about to do, without doing it: the test looks here. The link goes first; the window is for when
     // there is none, or Windows refuses it. Both empty: nothing.

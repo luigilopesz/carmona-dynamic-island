@@ -25,6 +25,8 @@ function decide(body, next) {
   const [, verb, arg] = found
   if (verb === 'bash') return { calls: [bash(arg)] }
   if (verb === 'two') return { calls: arg.split('|').map(bash) }
+  if (verb === 'powershell') return { calls: [{ name: 'PowerShell', input: { command: arg, description: 'probe command' } }] }
+  if (verb === 'read') return { calls: [{ name: 'Read', input: { file_path: arg } }] }
   if (verb === 'bg') return { calls: [{ name: 'Bash', input: { command: arg, description: 'probe background', run_in_background: true } }] }
   if (verb === 'ask') return { calls: [{ name: 'AskUserQuestion', input: question }] }
   if (verb === 'write') return { calls: [{ name: 'Write', input: { file_path: arg, content: 'SECRET-FILE-CONTENT' } }] }
@@ -42,9 +44,10 @@ function decide(body, next) {
   return { text: next() }
 }
 
-module.exports = function stub() {
+// headers: more of them on every reply, as the ones that tell of a subscription's limits
+module.exports = function stub(headers = {}) {
   let n = 0
-  const requests = []
+  const requests = [], results = [] // results: what the calls of one reply gave back, in their order
   const pause = ms => new Promise(ok => setTimeout(ok, ms))
   const server = http.createServer((req, res) => {
     let raw = ''
@@ -56,6 +59,8 @@ module.exports = function stub() {
         return res.end(count ? '{"input_tokens":10}' : '{}')
       }
       const body = JSON.parse(raw)
+      const got = [body.messages.findLast(m => m.role === 'user')?.content].flat().filter(b => b?.type === 'tool_result')
+      if (got.length) results.push(got.map(b => (b.is_error ? 'error: ' : '') + [b.content].flat().map(c => c.text ?? c).join('')))
       const size = v => JSON.stringify(v ?? '').length
       if ((body.tools ?? []).length) requests.push({ system: size(body.system), tools: size(body.tools), messages: size(body.messages), names: body.tools.map(t => t.name).join(' ') })
       const r = decide(body, () => `reply-${++n}`)
@@ -73,7 +78,7 @@ module.exports = function stub() {
       }
       // "silent" sends nothing for a while, as a model still thinking.
       for (let i = 0; i < (r.wait ?? 0) / 200 && !res.destroyed; i++) await pause(200)
-      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.writeHead(200, { 'content-type': 'text/event-stream', ...headers })
       const send = d => res.write(`event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`)
       send({ type: 'message_start', message: msg })
       for (const [index, block] of blocks.entries()) {
@@ -91,7 +96,7 @@ module.exports = function stub() {
     })
   })
   return new Promise(ok => server.listen(0, '127.0.0.1', () => ok({
-    url: `http://127.0.0.1:${server.address().port}`, requests,
+    url: `http://127.0.0.1:${server.address().port}`, requests, results,
     close: () => { server.closeAllConnections(); server.close() },
   })))
 }

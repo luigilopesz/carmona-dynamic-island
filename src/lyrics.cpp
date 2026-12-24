@@ -1,4 +1,6 @@
 #include "lyrics.h"
+#include "files.h"
+#include "order.h"
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
@@ -12,7 +14,6 @@
 #include <chrono>
 #include <cmath>
 #include <cwchar>
-#include <fstream>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -96,7 +97,7 @@ Lines parse(const std::wstring& text) {
     }
     if (!any) return {};
     for (Line& line : lines) line.at = std::max(0.0, line.at - offset);
-    std::ranges::stable_sort(lines, {}, &Line::at);
+    stableSort(lines, [](const Line& a, const Line& b) { return a.at < b.at; });
     if (lines.front().at > 0) lines.insert(lines.begin(), { 0, Break });
     if (lines.size() > MostLines) lines.resize(MostLines);
     return lines;
@@ -267,12 +268,13 @@ std::wstring hashed(const Sought& song) {
 std::optional<std::wstring> kept(const std::filesystem::path& file) {
     std::error_code ec;
     const auto written = std::filesystem::last_write_time(file, ec);
-    if (ec || std::filesystem::file_size(file, ec) > MostAnswer) return {};
-    std::ifstream in(file, std::ios::binary);
-    if (!in) return {};
-    const std::string bytes(std::istreambuf_iterator<char>(in), {});
-    if (bytes.empty() && std::filesystem::file_time_type::clock::now() - written > NoneHolds) return {};
-    return std::wstring(winrt::to_hstring(bytes));
+    if (ec) return {};
+    const auto size = std::filesystem::file_size(file, ec);
+    if (ec || size > MostAnswer) return {};
+    const auto bytes = slurp(file, static_cast<DWORD>(size));
+    if (!bytes) return {};
+    if (bytes->empty() && std::filesystem::file_time_type::clock::now() - written > NoneHolds) return {};
+    return std::wstring(winrt::to_hstring(*bytes));
 }
 
 // The oldest files go until the folder is small enough.
@@ -282,10 +284,11 @@ void trim(const std::filesystem::path& folder) {
     uintmax_t total = 0;
     for (const auto& one : std::filesystem::directory_iterator(folder, ec))
         if (one.is_regular_file(ec)) files.push_back(one), total += one.file_size(ec);
-    std::ranges::sort(files, {}, [](const std::filesystem::directory_entry& one) { return one.last_write_time(); });
-    for (size_t i = 0; total >= Room && i < files.size(); ++i) {
-        total -= files[i].file_size(ec);
-        std::filesystem::remove(files[i].path(), ec);
+    while (total >= Room && !files.empty()) {   // nearly always once: no need to put them all in order
+        const auto oldest = std::ranges::min_element(files, {}, [](const std::filesystem::directory_entry& one) { return one.last_write_time(); });
+        total -= oldest->file_size(ec);
+        std::filesystem::remove(oldest->path(), ec);
+        files.erase(oldest);
     }
 }
 
@@ -295,10 +298,7 @@ void keep(const std::filesystem::path& file, const std::wstring& text) {
     std::filesystem::create_directories(file.parent_path(), ec);
     auto beside = file;
     beside += L".new";
-    std::ofstream out(beside, std::ios::binary);
-    out << winrt::to_string(text);
-    out.close();
-    if (out) std::filesystem::rename(beside, file, ec);
+    if (spill(beside, winrt::to_string(text))) std::filesystem::rename(beside, file, ec);
     else std::filesystem::remove(beside, ec);
     trim(file.parent_path());
 }

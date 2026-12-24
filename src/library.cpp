@@ -1,4 +1,5 @@
 #include "library.h"
+#include "files.h"
 #include <winsock2.h>
 #include <windows.h>
 #include <bcrypt.h>
@@ -35,7 +36,6 @@ namespace {
 namespace json = winrt::Windows::Data::Json;
 constexpr double Never = std::numeric_limits<double>::infinity();
 constexpr size_t MostAnswer = 256 * 1024, MostVisit = 4096, MostVisitors = 16;
-constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 double seconds() {
     using namespace std::chrono;
@@ -43,19 +43,6 @@ double seconds() {
 }
 
 // ---------------------------------------------------------------- files
-
-// The whole of a file, or nothing if it cannot be had or is larger than `limit`.
-std::optional<std::string> slurp(const std::filesystem::path& path, DWORD limit) {
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {};
-    std::string text(limit + 1, '\0');
-    DWORD n = 0;
-    const bool ok = ReadFile(h, text.data(), limit + 1, &n, nullptr) && n <= limit;
-    CloseHandle(h);
-    if (!ok) return {};
-    text.resize(n);
-    return text;
-}
 
 // The first line of the file, if it is 32 hexadecimal characters with nothing but spaces around them.
 std::string clientId(const std::filesystem::path& path) {

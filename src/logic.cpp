@@ -1,5 +1,6 @@
 // A port of targets(), springs(), ramps(), hover() and the clocks of prototype/island-mockup.html.
 #include "logic.h"
+#include "order.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -13,6 +14,7 @@ constexpr double Tremble = 4;       // a pointer that moved less than this has n
 constexpr double Step = .004;       // the longest integration step, so motion does not depend on the frame rate
 constexpr float Seen = .01f;        // the opacity from which a layer's controls can be clicked
 constexpr double Closed = kClosed;  // see frame.h
+constexpr double Takeover = 8;      // how long a question or a finish has the pill over a playing song
 constexpr double Again = 5;         // while a session waits for an answer: from the start of one spark to the next
 constexpr double Late = .1;         // a spark more overdue than this starts now instead (the fade in is this long)
 
@@ -26,7 +28,8 @@ constexpr double Rest[] = {.01, .01, .01, .01, .01, .001, .001, .001, .001, .01}
 
 // content arrives blurred and unblurs; ms to full, speed going back
 struct RampRate { double full, back; };
-constexpr RampRate Rates[] = {{430, 2.5}, {430, 2.5}, {230, 1.25}, {230, 1.25}, {230, 1.25}, {150, 1.5}, {150, 1}, {430, 2.5}};
+constexpr RampRate Rates[] = {{430, 2.5}, {430, 2.5}, {230, 1.25}, {230, 1.25}, {230, 1.25}, {150, 1.5}, {150, 1}, {430, 2.5},
+                              {230, 1.25}, {150, 1}, {230, 1.25}, {430, 2.5}, {150, 1}};
 constexpr RampRate Reduced = {120, 1};
 // the second circle's neck and stretch
 constexpr double NeckHeld = PillH + 5.6;  // from the pill end's middle to the circle's: farther than this the neck breaks
@@ -58,6 +61,23 @@ bool inBox(double x, double y, double left, double top, double w, double h, doub
 }
 
 int rank(ClaudeState s) { return s == ClaudeState::Needs ? 0 : s == ClaudeState::Done ? 1 : 2; }
+bool answers(Control c) { return c == Control::Allow || c == Control::Deny; }
+
+bool isShort(NoteKind k) { return k == NoteKind::Power || k == NoteKind::Headphones; }   // borrows the pill, never a circle or card
+bool hasCard(NoteKind k) { return k == NoteKind::Timer || k == NoteKind::Meeting; }
+Sign signOf(NoteKind k) { return k == NoteKind::Timer ? Sign::Timer : k == NoteKind::Meeting ? Sign::Meeting : Sign::Shot; }
+
+// What is blue pulsates as Claude Code's does: 1, .72 and 1 again every 2.8 s, CSS's "ease-in-out" for each half by itself
+float pulseAt(double now) {
+    const double x = std::abs(std::remainder(now, 2.8)) / 1.4;   // 0..1: how far into the way down, or back up
+    // cubic-bezier(.42, 0, .58, 1): its t for this x, found by halving; its y there is t * t * (3 - 2t)
+    double lo = 0, hi = 1;
+    for (int i = 0; i < 24; ++i) {
+        const double t = (lo + hi) / 2, u = 1 - t;
+        (3 * u * u * t * .42 + 3 * u * t * t * .58 + t * t * t < x ? lo : hi) = t;
+    }
+    return static_cast<float>(1 - .28 * lo * lo * (3 - 2 * lo));
+}
 
 }  // namespace
 
@@ -79,7 +99,7 @@ void Logic::music(Music m, bool hasLyrics, double now) {
         linger_ = m == Music::Paused && music_ == Music::Playing ? now + 30 : 0;
         music_ = m;
         if (m == Music::None && forced_ == Front::Music) forced_ = Front::None;  // no song any more: nothing is chosen
-        if (m == Music::Playing)  // the song is on again: no question holds the pill against it
+        if (m == Music::Playing)  // the song is on again: nothing holds the pill against it
             for (auto& e : sessions_)
                 if (e.takeUntil == Never) e.takeUntil = 0;
     }
@@ -131,8 +151,9 @@ double Logic::timeAt(double x) const {
     return std::clamp((x - target_.left - kBarLeft) / (kBarRight - kBarLeft), 0.0, 1.0) * dur_;
 }
 
-void Logic::sessions(const std::vector<Session>& list, bool claudeInFront, double now) {
+void Logic::sessions(const std::vector<Session>& list, double now) {
     advance(now);
+    const bool blocked = asked();  // a question on screen holds every finish back
     std::vector<Tracked> next;
     bool changed = false;
     for (const Session& session : list) {
@@ -148,9 +169,8 @@ void Logic::sessions(const std::vector<Session>& list, bool claudeInFront, doubl
             if (moved) e.takeUntil = e.owed = 0;  // leaving a state ends its alert at once
             e.revealAt = Never;
             e.dismissed = false;
-            e.missed = session.state == ClaudeState::Needs && (off_ || onlyTheLine());
-            const bool alert = !off_ && (session.state == ClaudeState::Needs || (session.state == ClaudeState::Done && !claudeInFront));
-            if (alert) {
+            e.missed = calls(e) && (off_ || onlyTheLine());
+            if (!off_ && calls(e)) {
                 sparkAt_ = now;
                 repeatAt_ = now + Again;  // the rhythm runs from the newest alert; off again below if nobody waits
                 if (!onlyTheLine()) {
@@ -164,9 +184,13 @@ void Logic::sessions(const std::vector<Session>& list, bool claudeInFront, doubl
     }
     changed |= next.size() != sessions_.size();
     sessions_ = std::move(next);
+    // that question has gone, answered or its session with it: a finish it held back waits for the mouse as any other does
+    if (blocked && !asked())
+        for (auto& e : sessions_)
+            if (e.takeUntil != 0 && waits(e)) e.takeUntil = 0, e.owed = Takeover;
     // Claude's circle holds until the sessions change, the song's whatever they do, also with none left
     if (changed && forced_ == Front::Claude) forced_ = Front::None;
-    if (!anyNeeds()) repeatAt_ = Never;
+    if (!anyNeeds() && !rings()) repeatAt_ = Never;
     hover(now);
     aim();
 }
@@ -174,19 +198,105 @@ void Logic::sessions(const std::vector<Session>& list, bool claudeInFront, doubl
 // The spark has run: show what it announced and, unless the island is in use, give Claude the pill.
 void Logic::reveal(Tracked& e, double now) {
     e.revealAt = Never;
-    e.missed = onlyTheLine() && e.latest.state == ClaudeState::Needs;
-    if (onlyTheLine()) return;
-    const double seconds = e.latest.state == ClaudeState::Needs ? 8 : 5;
-    if (menu_ || (open_ && target_.look == Look::Large && target_.front == Front::Music)) e.owed = seconds;  // the menu or the player stays
-    else e.takeUntil = now + seconds;
+    e.missed = onlyTheLine() && calls(e);
+    if (onlyTheLine() || !calls(e)) return;  // or it was opened while its spark ran
+    if (menu_ || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note)) || waits(e))
+        e.owed = Takeover;  // later
+    else e.takeUntil = now + Takeover;
 }
 
-// Full screen, the wheel's tuck or the island's pause may be over: a question that came meanwhile has the pill now, over
-// a paused song. While it is still only the line, reveal() leaves it for later.
+// The menu or the player has closed, the mouse has left or the button is let go: what waited for that has the pill now.
+void Logic::turn(double now) {
+    for (auto& e : sessions_) {
+        if (e.owed == 0 || waits(e)) continue;
+        e.missed |= (off_ || onlyTheLine()) && calls(e);  // its turn comes unseen
+        e.takeUntil = now + e.owed, e.owed = 0;
+    }
+}
+
+// Full screen, the wheel's tuck or the island's pause may be over: a question or a finish that came meanwhile has the
+// pill now, over a paused song. While it is still only the line, reveal() leaves it for later.
 void Logic::comeBack(double now) {
     if (off_ || music_ != Music::Paused) return;
     for (auto& e : sessions_)
         if (e.missed) reveal(e, now);
+}
+
+void Logic::chat(unsigned arrived, bool unread, double now) {
+    advance(now);
+    const bool news = arrived != arrived_;
+    arrived_ = arrived;
+    waiting_ = unread && (waiting_ || news);  // opened here: nothing waits until the next one arrives
+    // a spark for a message, but none within 5 s of WhatsApp's last and none while one runs
+    if (news && unread && !off_ && now - chatSpark_ >= Again && now - sparkAt_ >= .9) {
+        sparkAt_ = chatSpark_ = now;
+        // nothing else on, a note's pill aside: its own pill, when the spark has run
+        if (target_.front == Front::None || target_.front == Front::Chat || (target_.front == Front::Note && target_.alone)) chatAt_ = now + .9;
+    }
+    hover(now);
+    aim();
+}
+
+void Logic::notice(NoteKind kind, double seconds, double now) {
+    advance(now);
+    short_ = kind, shortUntil_ = now + seconds;
+    hover(now);
+    aim();
+}
+
+bool Logic::shortOut() const { return target_.front == Front::Note && isShort(target_.note); }
+
+bool Logic::has(NoteKind kind) const {
+    return kind == NoteKind::Timer ? timerTotal_ != 0 : kind == NoteKind::Meeting ? meetingUntil_ != 0 : kind == NoteKind::Shot && shotUntil_ != 0;
+}
+
+void Logic::timer(double seconds, double now) {
+    advance(now);
+    startTimer(seconds);
+    hover(now);
+    aim();
+}
+
+void Logic::startTimer(double seconds) {
+    timerTotal_ = seconds, timerEnd_ = seconds > 0 ? t_ + seconds : Never, timerRest_ = 0;
+    round_ = NoteKind::None;   // a new one has the circle as any does
+    if (!anyNeeds()) repeatAt_ = Never;   // one that had ended has stopped ringing
+}
+
+void Logic::shot(unsigned arrived, bool waiting, double now) {
+    advance(now);
+    if (!waiting) dropShot();
+    else if (arrived != shots_) shotUntil_ = now + 60, shotPill_ = now + 8;   // a newer one takes the place of the last
+    shots_ = arrived;
+    hover(now);
+    aim();
+}
+
+// It is there from 10 minutes before its start until 5 after it. The same one told again changes nothing, also once it
+// has been sent away; with another start (the id has the start of the calendar in it: this is a corrected clock) what is
+// still to come of it moves along.
+void Logic::meeting(const std::string& id, double start, double, double now) {
+    advance(now);
+    if (id != meetingId_) {
+        meetingId_ = id;
+        dropMeeting();
+        if (chosen_ == NoteKind::Meeting) chosen_ = NoteKind::None;   // the click was for the one that has gone
+        if (!id.empty()) meetingAt_ = start - 600;
+    } else {
+        if (meetingAt_ != Never) meetingAt_ += start - meetingStart_;
+        if (meetingUntil_ != 0) meetingUntil_ = start + 300;
+    }
+    meetingStart_ = start;
+    advance(now);   // one that is due shows at once
+    hover(now);
+    aim();
+}
+
+void Logic::device(bool mic, bool camera, double now) {
+    advance(now);
+    mic_ = mic, camera_ = camera;
+    hover(now);
+    aim();
 }
 
 void Logic::metrics(const Metrics& m) { metrics_ = m; dirty_ = true; }
@@ -262,10 +372,10 @@ void Logic::pauseIsland(bool on, double now) {
         leave(now);  // no hover is left, and then no alert either
         sparkAt_ = -Never, repeatAt_ = Never;
         for (auto& e : sessions_) {
-            e.missed |= e.revealAt != Never && e.latest.state == ClaudeState::Needs;  // it had only begun to ask
+            e.missed |= e.revealAt != Never && calls(e);  // it had only begun to spark
             e.revealAt = Never, e.takeUntil = e.owed = 0;
         }
-    } else if (anyNeeds()) sparkAt_ = now, repeatAt_ = now + Again;  // one at once for whoever still waits
+    } else if (anyNeeds() || rings()) sparkAt_ = now, repeatAt_ = now + Again;  // one at once for whoever still waits
     comeBack(now);
     hover(now);
     aim();
@@ -285,7 +395,7 @@ void Logic::levels(const float (&v)[6]) {
     levelsNew_ = true;
 }
 
-void Logic::pointer(float x, float y, double now) {
+void Logic::pointer(float x, float y, double now, bool real) {
     advance(now);
     // a window that changes under a still pointer reports it again: that is not a move
     const bool moved = !havePos_ || x != px_ || y != py_;
@@ -299,6 +409,10 @@ void Logic::pointer(float x, float y, double now) {
                       shows(x, y) && !shows(px_, py_);
     px_ = x, py_ = y;
     havePos_ = present_ = true;
+    // a press on the screenshot that moves is a drag: the app takes it from here, and the press gets no release
+    const bool onShot = target_.look == Look::Slim && ((pressed_ == Control::Circle && target_.sign == Sign::Shot) ||
+                                                       (pressed_ == Control::Body && target_.front == Front::Note && target_.note == NoteKind::Shot));
+    if (onShot && std::hypot(px_ - downX_, py_ - downY_) > Tremble) actions_.push_back({Action::DragShot}), pressed_ = Control::None;
     // see-through lasts until the pointer is 8 clear of where the island is, and of where it was when that began
     const auto clear = [&](const Box& b) { return std::hypot(std::max({b.l - px_, px_ - b.r, 0.0}), std::max({b.t - py_, py_ - b.b, 0.0})) > 8; };
     if (through_ && clear(place()) && clear(from_)) through_ = false;
@@ -319,6 +433,12 @@ void Logic::pointer(float x, float y, double now) {
         else if (restDue_ == Never) restDue_ = now + .25;
     }
     aim();
+    // Allow and Deny: a click needs a hardware move onto the button, half a second or more after it came to rest. A report
+    // from elsewhere (a program's) of the pointer on something else takes that away.
+    const Control on = controlAt(x, y);
+    if (real && (x != realX_ || y != realY_) && t_ >= restedAt_ + .5) over_ = on;
+    else if (on != over_) over_ = Control::None;
+    if (real) realX_ = x, realY_ = y;
 }
 
 void Logic::pointerSeen(float x, float y) {
@@ -331,24 +451,29 @@ void Logic::pointerGone(double now) {
     advance(now);
     present_ = stay_ = through_ = false;
     pressed_ = Control::None;  // the release of a press dragged off the window never arrives
+    over_ = Control::None;     // Allow and Deny need a new move
     hover(now);
     aim();
 }
 
-void Logic::press(float x, float y, double now) {
+void Logic::press(float x, float y, double now, bool real) {
     if (through_) return;
     // A press on the island is use of it. A pointer that only lay there as the shape came up under it counts from here as
     // one that has this instant moved onto it. Beside the island, this does nothing.
-    if (!hovering_) havePos_ = false, pointer(x, y, now);
+    if (!hovering_) havePos_ = false, pointer(x, y, now, false);   // false: a press is no move over Allow or Deny
     advance(now);
     px_ = x, py_ = y;
     havePos_ = present_ = true;
     pressed_ = controlAt(x, y);
+    // Allow and Deny take only a press of the hardware, once armed. Any other press on one is as one on the card.
+    if (answers(pressed_) && !(real && pressed_ == over_)) pressed_ = Control::Body;
+    pressedOn_ = sessionAt(pressed_);
+    downX_ = x, downY_ = y;
     hover(now);
     aim();
 }
 
-void Logic::release(float x, float y, double now) {
+void Logic::release(float x, float y, double now, bool real) {
     advance(now);
     px_ = x, py_ = y;
     const Control c = controlAt(x, y);
@@ -357,7 +482,7 @@ void Logic::release(float x, float y, double now) {
         const double to = std::min(timeAt(x), std::max(0.0, dur_ - 1));
         actions_.push_back({Action::Seek, {}, Control::None, to});
         pos_ = to, posTime_ = now, soughtUntil_ = now + 1.5;  // the dot stays where it was put
-    } else if (c != Control::None && c == pressed_) {
+    } else if (c != Control::None && c == pressed_ && (!answers(c) || (real && c == over_))) {
         heldX_ = x, heldY_ = y;
         // a slim click can move the buttons away from under the pointer: that must not count as resting
         if (look == Look::Slim) held_ = true, restDue_ = Never;
@@ -402,8 +527,7 @@ void Logic::closeMenu() {
     menu_ = open_ = stay_ = false;
     suppress_ = hovering_;
     restDue_ = Never;
-    for (auto& e : sessions_)
-        if (e.owed != 0) e.takeUntil = t_ + e.owed, e.owed = 0;
+    turn(t_);
 }
 
 void Logic::size(double k, double now) {
@@ -422,17 +546,23 @@ Control Logic::controlAt(double x, double y) const {
         if (t.split > 0 && s_[Split].x > .16 && std::hypot(x - (t.left + t.w - R + Gap), y - (t.y + R)) <= R) return Control::Circle;
         if (!inBox(x, y, t.left, t.y, t.w, t.h, R)) return Control::None;
         if (t.front == Front::Music && layer(Sm).opacity > Seen) {
-            const double first = t.left + (t.lyr ? t.w - 104 : t.w / 2 - 40);
+            const double first = t.left + (t.lyr ? t.w - t.extra - 104 : (t.w - t.extra) / 2 - 40);
             const Control small[] = {Control::Mode, Control::Toggle, Control::Next};
             for (int i = 0; i < 3; ++i)
                 if (near(first + 40 * i, t.y + R, 36, 36)) return small[i];
         }
         if (t.front == Front::None && layer(Sn).opacity > Seen) return Control::Spotify;
+        // a finished Claude's pill is its arrow: one click to the conversation
+        if (t.front == Front::Claude && layer(Cl).opacity > Seen && finished()) return Control::Open;
         return Control::Body;
     }
     if (t.look != Look::Large || !inBox(x, y, t.left, t.y, t.w, t.h, t.rTop)) return Control::None;
     const double cx = x - t.left, cy = y - t.y;
     const auto at = [&](double bx, double by) { return std::abs(cx - bx) <= 26 && std::abs(cy - by) <= 23; };
+    if (t.front == Front::Note && layer(Nl).opacity > Seen) {
+        if (std::hypot(cx - kNoteMain, cy - kNoteCard / 2) <= 24) return Control::NoteMain;
+        if (std::hypot(cx - kNoteStop, cy - kNoteCard / 2) <= 24) return Control::NoteStop;
+    }
     if (t.front == Front::Menu && layer(Mn).opacity > Seen) {
         const Control end = demo_ ? Control::DemoEnd : Control::Quit;
         for (int i = static_cast<int>(Control::Size80); i <= static_cast<int>(end); ++i) {
@@ -455,26 +585,45 @@ Control Logic::controlAt(double x, double y) const {
         if (extras_.saved != Saved::Off && little(LargeW - 82, 55.4)) return Control::Save;
     }
     if (t.front == Front::Claude && layer(Cg).opacity > Seen) {
-        if (cx >= LargeW - 68.5 && cx <= LargeW - 23.5 && cy >= 19 && cy <= 64) return Control::Open;
-        // the other sessions, 30 high each, stacked on the card's 14 of bottom padding
-        const int rows = static_cast<int>(shown().size()) - 1;
+        const auto list = shown();
+        const CardTop card = list.empty() ? CardTop{} : cardTop(list[0], metrics_.claudeLines);
+        // the arrow; on a finished one the card's whole top part is it, the answer's lines too
+        if ((cx >= LargeW - 68.5 && cx <= LargeW - 23.5 && cy >= 19 && cy <= 64) || (cy < claudeRows(card.lines) && finished()))
+            return Control::Open;
+        for (const Control c : {Control::Deny, Control::Allow}) {
+            const MenuBox b = answerBox(c, card);
+            if ((c == Control::Allow ? card.allow : card.deny) && cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return c;
+        }
+        // the other sessions, 30 high each, stacked on the card's 14 of bottom padding and above the limits' 30
+        const int rows = static_cast<int>(list.size()) - 1;
         for (int i = 0; i < rows; ++i) {
-            const double top = t.h - 14 - 30 * (rows - i);
+            const double top = t.h - 14 - 30 * (rows - i) - (metrics_.claudeLimit ? 30 : 0);
             if (cx >= 23.5 && cx <= LargeW - 23.5 && cy >= top && cy < top + 30) return static_cast<Control>(static_cast<int>(Control::Row0) + i);
         }
     }
     return Control::Body;
 }
 
+std::string Logic::sessionAt(Control c) const {
+    if (c < Control::Open || c > Control::Row3) return {};
+    const auto list = shown();
+    const auto i = static_cast<size_t>(c) - static_cast<size_t>(Control::Open);   // the arrow is [0]'s, Row0 [1]'s
+    return i < list.size() ? list[i].id : std::string();
+}
+
 void Logic::act(Control c) {
     if (dead(c, hasLyrics_, extras_)) return;
+    // An opened one's green goes and the next finished one is under the same mouse: the second half of a double click
+    // asks for nothing, on the pill as on the card's top part and its rows.
+    if (c >= Control::Open && c <= Control::Row3 && t_ < askedUntil_) return;
     const auto ask = [this](Action::Kind kind, std::string id = {}) { actions_.push_back({kind, std::move(id)}); };
     const auto sessions = shown();
-    // the user is on the way to that session: no alert has to hold the pill any more, but for an unanswered question over
-    // a paused song
+    // the user is on the way to that session: no alert has to hold the pill any more, but for what else still asks or waits
+    // to be opened over a paused song
     const auto openSession = [&](size_t i) {
         if (i >= sessions.size()) return;
         ask(Action::OpenSession, sessions[i].id);
+        askedUntil_ = t_ + .5;
         for (auto& e : sessions_) {
             if (e.latest.id == sessions[i].id && sessions[i].state == ClaudeState::Done) e.dismissed = true;
             if (!holds(e)) e.takeUntil = e.owed = 0;
@@ -505,23 +654,104 @@ void Logic::act(Control c) {
             lyrics_ = !lyrics_, ask(Action::ModeChanged);
             break;
         case Control::Circle:
-            forced_ = target_.front == Front::Claude ? Front::Music : Front::Claude;
+            if (target_.sign == Sign::Chat) {  // WhatsApp's: it is opened and nothing waits; song and Claude stay where they are
+                ask(Action::OpenWhatsApp);
+                waiting_ = false, target_.sign = Sign::None;
+                break;
+            }
+            if (target_.sign == Sign::Shot) {   // as WhatsApp's: the picture is opened and waits no longer
+                ask(Action::OpenShot);
+                dropShot(), target_.sign = Sign::None;
+                break;
+            }
+            if (target_.sign != Sign::None) {   // its note comes into the pill, and what was there is the circle
+                chosen_ = target_.sign == Sign::Timer ? NoteKind::Timer : NoteKind::Meeting;
+                round_ = NoteKind::None;   // another note is chosen: a round begun beside the last one is over
+                if (target_.front != Front::Note) target_.sign = Sign::None;   // the song or Claude
+                else {   // timer and meeting change places
+                    if (target_.note == NoteKind::Meeting) meetingPill_ = 0;
+                    target_.sign = signOf(target_.note);
+                }
+            } else if (target_.front == Front::Note) {   // and back
+                target_.sign = signOf(target_.note);
+                // Claude's mark is Claude's circle, where a song has a claim to the pill, by playing, by a pause just made or by an
+                // earlier choice. The cover chooses nothing: the song is back by itself, and whatever was chosen before a note came
+                // still is.
+                if (!target_.cover && (music_ == Music::Playing || linger_ != 0 || forced_ == Front::Music)) forced_ = Front::Claude;
+                // and a paused song has the pill as one just paused, however long ago that was
+                else if (target_.cover && music_ == Music::Paused) {
+                    linger_ = t_ + 30;
+                    if (forced_ == Front::Claude) forced_ = Front::None;   // an earlier choice of Claude's would keep it out
+                    if (anyShown()) round_ = target_.note, target_.sign = Sign::None;   // Claude is next, then the note again
+                }
+                if (target_.note == NoteKind::Meeting) meetingPill_ = 0;
+                chosen_ = NoteKind::None;
+                target_.front = target_.cover ? Front::Music : Front::Claude;   // the note's pill does not hold against it
+            } else {
+                forced_ = target_.front == Front::Claude ? Front::Music : Front::Claude;
+                chosen_ = NoteKind::None;
+                if (round_ != NoteKind::None) target_.sign = signOf(round_);   // Claude has the note's, under the mouse too
+            }
             for (auto& e : sessions_) e.takeUntil = e.owed = 0, e.missed = false;  // a question put aside stays aside
             // the circle stays where it is until the pointer leaves, so a second click swaps back
             if (hovering_ && !anchored_) anchored_ = true, anchorX_ = s_[Dx].x + (s_[W].x + Gap * share()) / 2 - R;
             break;
         case Control::Body:
-            if (target_.look == Look::Slim && target_.front == Front::Claude) openUp();  // the card; its arrow goes to the session
+            // the card; a Claude card's arrow goes to the session
+            if (target_.look == Look::Slim && (target_.front == Front::Claude ||
+                                               (target_.front == Front::Note && hasCard(target_.note) && !(target_.note == NoteKind::Timer && rings()))))
+                openUp();
+            if (target_.front == Front::Chat) {
+                ask(Action::OpenWhatsApp);
+                waiting_ = false;
+                target_.front = Front::None;
+                // back into the line, not to the empty pill under the mouse
+                if (music_ != Music::Playing && !anyShown()) leave(t_);
+            }
+            // nothing but send it away: a short note, a timer that has ended, and the screenshot, which that also opens
+            if (target_.look == Look::Slim && target_.front == Front::Note && !(hasCard(target_.note) && !(target_.note == NoteKind::Timer && rings()))) {
+                if (shortOut()) short_ = NoteKind::None;
+                else if (target_.note == NoteKind::Shot) ask(Action::OpenShot), dropShot();
+                else startTimer(0);
+                target_.front = Front::None;
+                if (music_ != Music::Playing && !anyShown()) leave(t_);
+            }
             break;
         case Control::Open: openSession(0), getOutOfTheWay(); break;
         case Control::Row0: case Control::Row1: case Control::Row2: case Control::Row3:
             openSession(static_cast<size_t>(c) - static_cast<size_t>(Control::Row0) + 1);
             break;
+        // for the request whose button it was. The next click needs its own move, and as the card shrinks the second half
+        // of a double click opens no row.
+        case Control::Allow: case Control::Deny:
+            ask(c == Control::Allow ? Action::Allow : Action::Deny, sessions[0].id);
+            actions_.back().request = sessions[0].request;
+            over_ = Control::None, askedUntil_ = t_ + .5;
+            break;
+        case Control::NoteMain:
+            if (target_.note == NoteKind::Meeting) {   // open
+                ask(Action::OpenMeeting, meetingId_);
+                dropMeeting(), getOutOfTheWay();
+            } else if (rings()) startTimer(timerTotal_);   // again
+            else if (timerRest_ != 0) timerEnd_ = t_ + timerRest_, timerRest_ = 0;
+            else timerRest_ = timerEnd_ - t_, timerEnd_ = Never;
+            break;
+        case Control::NoteStop:   // the X
+            if (target_.note == NoteKind::Meeting) dropMeeting();
+            else startTimer(0);
+            getOutOfTheWay();
+            break;
+        case Control::Timer5: case Control::Timer10: case Control::Timer25: case Control::Timer60: {
+            const double minutes[] = {5, 10, 25, 60};
+            startTimer(60 * minutes[static_cast<int>(c) - static_cast<int>(Control::Timer5)]);
+            closeMenu();
+            break;
+        }
         case Control::None: break;
         default:  // the menu's: a size and the switch leave it open, the rest closes it
             actions_.push_back({Action::Menu, {}, c});
-            if (c == Control::Pause)  // closing the menu would give a question its turn, which the pause takes away unseen
-                for (auto& e : sessions_) e.missed |= e.owed != 0 && e.latest.state == ClaudeState::Needs;
+            if (c == Control::Pause)  // closing the menu would give what waits its turn, which the pause takes away unseen
+                for (auto& e : sessions_) e.missed |= e.owed != 0 && calls(e);
             if (c > Control::Size110 && c != Control::Startup) closeMenu();
             break;
     }
@@ -542,10 +772,13 @@ bool Logic::inside() const {
 }
 
 bool Logic::canOpen() const {
-    if (open_ || suppress_ || held_ || pressed_ != Control::None || target_.front == Front::None) return false;
-    const Control c = controlAt(px_, py_);
+    if (open_ || suppress_ || held_ || pressed_ != Control::None) return false;
+    if (target_.front == Front::None || target_.front == Front::Chat) return false;  // the empty pill and WhatsApp's never grow
+    if (target_.front == Front::Note && !hasCard(target_.note)) return false;
+    Control c = controlAt(px_, py_);
+    if (c == Control::Open && finished()) c = Control::Body;  // a finished one's arrow is all over it: resting there opens
     // Claude's pill opens from anywhere on it, not from the song's circle beside it or the gap before that
-    if (target_.front == Front::Claude && s_[H].x <= Closed) return c == Control::Body;
+    if ((target_.front == Front::Claude || target_.front == Front::Note) && s_[H].x <= Closed) return c == Control::Body;
     return c == Control::None || c == Control::Body;  // resting on a button never opens
 }
 
@@ -558,6 +791,7 @@ void Logic::hover(double now) {
         // a held time bar keeps the card open wherever the mouse is
         if (hovering_ && !stay_ && pressed_ != Control::Seek && leaveDue_ == Never) leaveDue_ = now + .3;
     }
+    if (!hovering_) turn(now);  // for a button held on after the mouse had left
 }
 
 void Logic::openUp() {
@@ -573,13 +807,9 @@ void Logic::leave(double now) {
     menu_ = hovering_ = open_ = suppress_ = fromStrip_ = held_ = stay_ = anchored_ = false;
     leaveDue_ = restDue_ = Never;
     if (linger_ != 0) linger_ = std::max(linger_, now + 1);
-    for (auto& e : sessions_) {
+    for (auto& e : sessions_)
         if (e.takeUntil != 0) e.takeUntil = std::max(e.takeUntil, now + .3);
-        if (e.owed != 0) {
-            e.missed |= (off_ || onlyTheLine()) && e.latest.state == ClaudeState::Needs;  // its turn comes unseen
-            e.takeUntil = now + e.owed, e.owed = 0;
-        }
-    }
+    turn(now);
 }
 
 // The button under the mouse: what a click there would press. Only while the island is in use, and while one is held
@@ -589,7 +819,7 @@ void Logic::light(double now) {
     const bool held = pressed_ != Control::None, on = hovering_ && inside();
     const Control c = held ? pressed_ : on ? controlAt(px_, py_) : Control::None;
     // the bare island is no button, and nor is one while a click on it does nothing
-    if (c != Control::None && c != Control::Body && !dead(c, hasLyrics_, extras_)) lit_ = c, unlitAt_ = Never;
+    if (c != Control::None && c != Control::Body && !dead(c, hasLyrics_, extras_) && (!answers(c) || c == over_)) lit_ = c, unlitAt_ = Never;
     else if (lit_ != Control::None) {
         unlitAt_ = std::min(unlitAt_, now + .15);  // counted from where it left the button
         if (held || !on || now >= unlitAt_) lit_ = Control::None, unlitAt_ = Never;
@@ -614,17 +844,28 @@ bool Logic::anyNeeds() const {
     return std::any_of(sessions_.begin(), sessions_.end(), [](const Tracked& e) { return e.latest.state == ClaudeState::Needs; });
 }
 
+bool Logic::asked() const {
+    return std::any_of(sessions_.begin(), sessions_.end(), [](const Tracked& e) {
+        return e.latest.state == ClaudeState::Needs && e.revealAt == Never;
+    });
+}
+
+bool Logic::finished() const {
+    const auto s = shown();
+    return !s.empty() && s[0].state == ClaudeState::Done;
+}
+
 std::vector<Session> Logic::shown() const {
     std::vector<Session> out;
     for (const auto& e : sessions_)
         if (const Session* s = onScreen(e)) out.push_back(*s);
-    std::stable_sort(out.begin(), out.end(), [](const Session& a, const Session& b) {
+    stableSort(out, [](const Session& a, const Session& b) {
         if (rank(a.state) != rank(b.state)) return rank(a.state) < rank(b.state);
         return a.state == ClaudeState::Needs ? a.since < b.since : a.since > b.since;
     });
     // the open Claude card keeps the order it has, newcomers go to the end
     const auto place = [this](const Session& s) { return std::find(kept_.begin(), kept_.end(), s.id) - kept_.begin(); };
-    std::stable_sort(out.begin(), out.end(), [&](const Session& a, const Session& b) { return place(a) < place(b); });
+    stableSort(out, [&](const Session& a, const Session& b) { return place(a) < place(b); });
     if (out.size() > 5) out.resize(5);
     return out;
 }
@@ -633,45 +874,151 @@ void Logic::aim() {
     Target t;
     const bool claudeOn = anyShown();
     const bool expired = music_ == Music::Paused && linger_ == 0;
-    // a paused song stays beside Claude for as long as there is one; alone it leaves when the 30 s are over
-    const bool musicOn = music_ == Music::Playing || (music_ == Music::Paused && (linger_ != 0 || hovering_ || claudeOn));
-    const bool take = std::any_of(sessions_.begin(), sessions_.end(), [](const Tracked& e) { return e.takeUntil != 0; });
+    // What the mouse in use is on, on the slim island: a click there must not go to something else for WhatsApp's sake
+    const bool under = hovering_ && present_ && target_.look == Look::Slim;
+    // On a circle until the mouse has left that spot, also once the circle has gone from under it: the island then no longer
+    // counts the mouse as on it, and the next circle there would be WhatsApp's
+    const double ring = target_.left + target_.w - R + Gap;  // the circle's middle
+    if (under && target_.split > 0 && std::hypot(px_ - ring, py_ - (target_.y + R)) <= R) circleAt_ = ring;
+    else if (!present_ || std::hypot(px_ - circleAt_, py_ - (Top + R)) > R) circleAt_ = Never;
+    const bool onCircle = circleAt_ != Never;
+    const bool onPill = under && inBox(px_, py_, target_.left, target_.y, target_.w, target_.h, R);
+    // a paused song stays beside Claude for as long as there is one; alone it leaves when the 30 s are over. The mouse on
+    // WhatsApp's own pill does not bring it back.
+    const bool ownPill = target_.front == Front::Chat || (target_.front == Front::Note && target_.alone);
+    const bool musicOn = music_ == Music::Playing || (music_ == Music::Paused && (linger_ != 0 || (hovering_ && !ownPill) || claudeOn));
+    // opened, or only the spark: no pill of WhatsApp's own, and nothing late afterwards
+    if (!waiting_ || off_ || onlyTheLine()) chatAt_ = Never, chatUntil_ = 0;
+    if (off_ || onlyTheLine()) short_ = NoteKind::None;   // only the line there: nothing, and nothing late
+    // A question goes before a finish, in the pill and in time: while one is on screen only a question's takeover counts
+    const bool question = asked();
+    const bool take = std::any_of(sessions_.begin(), sessions_.end(), [question](const Tracked& e) {
+        return e.takeUntil != 0 && (!question || e.latest.state == ClaudeState::Needs);
+    });
     t.front = claudeOn && (take || !musicOn || expired) ? Front::Claude : musicOn ? Front::Music : Front::None;
     if (forced_ == Front::Claude && claudeOn) t.front = Front::Claude;
     if (forced_ == Front::Music && musicOn && !take) t.front = Front::Music;  // a new alert still has its turn
     // the open Claude card stays: a player in its place would take a click meant for a session
-    if (open_ && claudeOn && !kept_.empty()) t.front = Front::Claude;
+    const bool claudeCard = open_ && claudeOn && !kept_.empty();
+    if (claudeCard) t.front = Front::Claude;
     if (pressed_ == Control::Seek && musicOn) t.front = Front::Music;  // nor is the held time bar taken away
+    const Front behind = t.front;   // the song or Claude: the circle, while a note has been brought into the pill
+    const int notes = (timerTotal_ != 0) + has(NoteKind::Meeting) + has(NoteKind::Shot);   // two of them can change places alone
+    if (!has(chosen_) || (music_ == Music::None && !claudeOn && notes < 2)) chosen_ = NoteKind::None;
+    if (chosen_ != NoteKind::None && !take && !claudeCard) t.front = Front::Note, t.note = chosen_;
+    // A meeting has the pill for its 8 s, as a question does: not from under the mouse, from over a card or from a question
+    const bool meetingShown = target_.front == Front::Note && target_.note == NoteKind::Meeting;
+    if (meetingPill_ != 0 && t.front != Front::None && (meetingShown || (!open_ && !onPill && !onCircle && pressed_ == Control::None)) &&
+        !(t.front == Front::Claude && question))
+        t.front = Front::Note, t.note = NoteKind::Meeting;
+    // WhatsApp's own pill where there is nothing else: for 5 s after a message, and while it waits when the mouse moves
+    // onto the line (not when another pill ends under it)
+    const bool fromLine = hovering_ && (target_.look == Look::Strip || target_.front == Front::Chat);
+    if (t.front == Front::None && waiting_ && (chatUntil_ != 0 || fromLine)) t.front = Front::Chat;
+    // Nothing else on: the pill is a lasting note's. A meeting and a screenshot have it for their 8 seconds, and after
+    // that where the mouse brings them out of the line.
+    const auto out = [this](NoteKind k) { return hovering_ && (target_.look == Look::Strip || (target_.front == Front::Note && target_.note == k)); };
+    if (off_ || onlyTheLine()) meetingPill_ = shotPill_ = 0;   // only the line there: no pill late
+    if (t.front == Front::None) {
+        t.note = rings() ? NoteKind::Timer
+                 : has(NoteKind::Meeting) && (meetingPill_ != 0 || out(NoteKind::Meeting)) ? NoteKind::Meeting
+                 : has(NoteKind::Shot) && (shotPill_ != 0 || out(NoteKind::Shot)) ? NoteKind::Shot
+                 : timerTotal_ != 0 ? NoteKind::Timer : NoteKind::None;
+        if (t.note != NoteKind::None) t.front = Front::Note;
+    }
+    if (onPill && target_.front != Front::Chat && t.front == Front::Chat) t.front = Front::None;  // nor does it take another's place
+    if (onPill && target_.front != Front::Note && t.front == Front::Note && chosen_ == NoteKind::None) t.front = Front::None;
+    if (onPill && target_.front == Front::Chat) t.front = Front::Chat;                            // or lose its own
+    // nor does a note's pill, but to a new alert of Claude's or to a click on its circle; and its open card stays until it closes
+    if (target_.front == Front::Note && has(target_.note) &&
+        (((onPill || (onCircle && chosen_ == NoteKind::None)) && !take) || (open_ && target_.look == Look::Large)))
+        t.front = Front::Note, t.note = target_.note;
+    // A short note borrows the pill: at once if no mouse is on it or on its circle, no card or menu is open, no button is
+    // held and no question is in it; else it waits for that, and lapses when its time is over.
+    if (short_ != NoteKind::None && (shortOut() || (!open_ && !onPill && !onCircle && pressed_ == Control::None)) &&
+        !(t.front == Front::Claude && question))
+        t.front = Front::Note, t.note = short_;
     if (menu_) t.front = Front::Menu;  // over all of that: while it is open nothing else takes the island
+    if (t.front != Front::Note) t.note = NoteKind::None;
     if (t.front == Front::Claude && target_.front != Front::Claude) restDue_ = Never;  // taking the pill under a mouse is no move onto it
-    if (t.front == Front::None) open_ = false;  // nothing left to show: what comes later does not open by itself
-    const bool resting = onlyTheLine() || (!musicOn && !claudeOn);
+    // nothing left to open: what comes later does not open by itself
+    if (t.front == Front::None || t.front == Front::Chat || (t.front == Front::Note && !hasCard(t.note))) open_ = false;
+    const bool resting = onlyTheLine() || (!musicOn && !claudeOn && chatUntil_ == 0 && short_ == NoteKind::None && timerTotal_ == 0 &&
+                                           chosen_ == NoteKind::None && meetingPill_ == 0 && shotPill_ == 0);
     t.look = menu_ ? Look::Large : off_ ? Look::Strip : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
     // a hold on the time bar ends, without a jump, where the card loses the bar
     if (pressed_ == Control::Seek && !(t.look == Look::Large && t.front == Front::Music && seekable(extras_, dur_))) pressed_ = Control::None;
 
-    const double slim = t.front == Front::Claude ? metrics_.claudeSlim
-                        : t.front == Front::None ? 125
-                        : t.lyr ? std::clamp(std::ceil(metrics_.widestLine) + 42.8 + 8 + 122, 193.0, 420.0)
-                                : 193;
-    t.gap = musicOn && claudeOn ? Gap : 0;
+    // the dot of the microphone or the camera makes a slim pill 12 wider at its right end
+    const double extra = (mic_ || camera_) && !off_ ? 12 : 0;
+    const double slim = extra + (t.front == Front::Claude ? metrics_.claudeSlim
+                                 : t.front == Front::Chat ? kChatPill
+                                 : t.front == Front::None || t.note == NoteKind::Power ? 125
+                                 : t.lyr ? std::clamp(std::ceil(metrics_.widestLine) + 42.8 + 8 + 122, 193.0, 420.0)
+                                         : 193);
+    // a note with the song or Claude beside it as the circle: one brought in by a click, and a meeting in its 8 s
+    // And a paused song stays reachable beside a timer or a meeting, however long it has been paused.
+    t.alone = !musicOn && !claudeOn;
+    const bool paused = music_ == Music::Paused && hasCard(t.note);
+    const bool beside = t.front == Front::Note &&
+                        (paused || (!t.alone && (t.note == chosen_ || (t.note == NoteKind::Meeting && meetingPill_ != 0))));
+    const auto any = [this](ClaudeState state) {
+        return std::any_of(sessions_.begin(), sessions_.end(), [&](const Tracked& e) {
+            const Session* s = onScreen(e);
+            return s && s->state == state;
+        });
+    };
+    // The round lasts as long as what it began with: the paused song, Claude at work, the note.
+    if (music_ != Music::Paused || t.front == Front::Claude || !claudeOn || any(ClaudeState::Done) || !has(round_) || rings())
+        round_ = NoteKind::None;
+    // Beside a note it is the song's cover, and Claude's mark where Claude asks or has finished; under the mouse it stays.
+    t.cover = t.front == Front::Claude ||
+              (t.front == Front::Note && (beside && !(onCircle && target_.front == Front::Note)
+                                              ? (behind == Front::Music || paused) && !any(ClaudeState::Needs) && !any(ClaudeState::Done)
+                                              : target_.cover));
+    // The circle belongs to the first of: Claude asks, a timer that has ended, a meeting, WhatsApp, a screenshot, Claude
+    // has finished, a running timer, and else Claude at work or the song's cover. mark: it would show Claude's.
+    const bool mark = t.front == Front::Music || (t.front == Front::Note && !t.cover);
+    const bool timer = timerTotal_ != 0 && t.note != NoteKind::Timer && round_ != NoteKind::Timer;   // not while the pill shows it
+    t.sign = mark && any(ClaudeState::Needs) ? Sign::None
+           : timer && rings()                 ? Sign::Timer
+           : has(NoteKind::Meeting) && t.note != NoteKind::Meeting && round_ != NoteKind::Meeting ? Sign::Meeting
+           : waiting_ && (chatAt_ == Never || target_.sign == Sign::Chat) ? Sign::Chat   // where it gets its own pill, that comes first
+           : has(NoteKind::Shot) && t.note != NoteKind::Shot ? Sign::Shot
+           : mark && any(ClaudeState::Done)   ? Sign::None
+           : timer                            ? Sign::Timer
+                                              : Sign::None;
+    // under the mouse the circle does not change, nor does one come or go that would move the pill there
+    if (onCircle || (onPill && !(musicOn && claudeOn))) t.sign = target_.gap > 0 ? target_.sign : Sign::None;  // gap 0: there is none
+    // Beside a short note there is no circle. A lasting one with nothing else on has one for a second thing that waits.
+    const bool stays = (onPill || onCircle) && target_.gap > 0;    // and under the mouse none goes
+    const bool two = t.front == Front::Note
+                         ? !isShort(t.note) && (beside || (t.alone ? t.sign != Sign::None : stays))
+                         : t.front != Front::Chat && (musicOn || claudeOn) && ((musicOn && claudeOn) || t.sign != Sign::None);
+    t.gap = two ? Gap : 0;
     t.pillL = -(slim + t.gap) / 2;
     t.pillR = t.pillL + slim;
-    if (t.look == Look::Slim) t.w = slim, t.h = PillH, t.rTop = t.rBottom = R, t.y = Top;
+    if (t.look == Look::Slim) t.w = slim, t.extra = extra, t.h = PillH, t.rTop = t.rBottom = R, t.y = Top;
     if (t.look == Look::Strip) t.h = t.rBottom = 4 / size_;  // the line is 4 px high at every size
     if (t.look == Look::Large) {
         t.w = menu_ ? kMenuWidth : LargeW;
-        t.h = menu_ ? menuHeight(demo_) : t.front == Front::Claude ? metrics_.claudeLarge : 200.5 + (t.lyr ? 50 : 0);
+        t.h = menu_ ? menuHeight(demo_)
+              : t.front == Front::Note ? kNoteCard
+              : t.front == Front::Claude ? metrics_.claudeLarge : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
         t.y = Top;
     }
-    t.split = t.look == Look::Slim && musicOn && claudeOn ? 1 : 0;
+    t.split = t.look == Look::Slim && t.gap > 0 ? 1 : 0;
     t.p = t.look == Look::Large && t.front == Front::Music ? 1 : 0;
     if (t.split == 0) anchored_ = false;  // no circle, nothing to hold in place
-    const double offset = anchored_ ? anchorX_ + R - t.w / 2 - Gap * t.split / 2 : 0;  // keeps the circle at anchorX_
+    // Held in place, the circle stays at anchorX_. Else the dot's room goes to the right: everything keeps its distance
+    // from the pill's left end.
+    const double held = anchored_ ? anchorX_ + R - t.w / 2 - Gap * t.split / 2 : 0;
+    const double grown = anchored_ ? 0 : extra / 2;
+    const double offset = held + (t.look == Look::Slim ? grown : 0);
     t.left = -(t.w + Gap * t.split) / 2 + offset;
-    t.pillL += offset, t.pillR += offset;
+    t.pillL += held + grown, t.pillR += held + grown;
 
     // the feel is chosen when the size of the target changes
     const double area = t.w * t.h;
@@ -694,13 +1041,46 @@ void Logic::aim() {
     const double to[] = {t.w, t.h, t.rTop, t.rBottom, t.y, t.p, t.lyr ? 1.0 : 0, t.lyr ? 1.0 : 0, t.split, offset};
     for (int i = 0; i < Springs; ++i)
         if (i != Split) s_[i].to = to[i];
+    arm();
+}
+
+Logic::Buttons Logic::buttons() const {
+    if (target_.look != Look::Large || target_.front != Front::Claude) return {};
+    const auto list = shown();
+    if (list.empty()) return {};
+    const CardTop card = cardTop(list[0], metrics_.claudeLines);
+    // while a spark runs the card still has what was there before: never an answer to a request that has gone
+    const bool current = std::any_of(sessions_.begin(), sessions_.end(), [&](const Tracked& e) {
+        return e.latest.id == list[0].id && e.latest.request == list[0].request;
+    });
+    if (!card.deny || !current) return {};
+    return {list[0].request, list[0].ask, card.lines, card.allow};
+}
+
+// Buttons lie still from when the island has come to rest with them; a change of what they are, or of where, starts that
+// again, and with it the move they need.
+// And a held button belongs to what was under it as it went down: another request, text or place ends a press on Allow or
+// Deny, another conversation one on the arrow or a row.
+void Logic::arm() {
+    const Buttons b = buttons();
+    if (answers(pressed_) ? !(b == rested_) : sessionAt(pressed_) != pressedOn_) pressed_ = Control::None;
+    const bool still = b.request != 0 && !moving();
+    if (still && restedAt_ != Never && b == rested_) return;
+    rested_ = b;
+    restedAt_ = still ? t_ : Never;
+    over_ = Control::None;
 }
 
 // ---------------------------------------------------------------- time and motion
 
 double Logic::due() const {
-    double d = std::min({restDue_, leaveDue_, repeatAt_});
+    double d = std::min({restDue_, leaveDue_, repeatAt_, chatAt_, timerEnd_, meetingAt_});
+    if (!hovering_)   // nothing expires under the pointer
+        for (const double at : {meetingPill_, meetingUntil_, shotPill_, shotUntil_})
+            if (at != 0) d = std::min(d, at);
     if (!hovering_ && linger_ != 0) d = std::min(d, linger_);
+    if (!hovering_ && chatUntil_ != 0) d = std::min(d, chatUntil_);
+    if (short_ != NoteKind::None && !(hovering_ && shortOut())) d = std::min(d, shortUntil_);   // one that only waits lapses anyway
     for (const auto& e : sessions_) {
         d = std::min(d, e.revealAt);
         if (!hovering_ && e.takeUntil != 0) d = std::min(d, e.takeUntil);  // nothing expires under the pointer
@@ -712,6 +1092,27 @@ void Logic::fire(double now) {
     if (now >= restDue_) { restDue_ = Never; openUp(); }
     if (now >= leaveDue_) leave(now);
     if (!hovering_ && linger_ != 0 && now >= linger_) linger_ = 0;
+    if (now >= chatAt_) chatAt_ = Never, chatUntil_ = now + 5;
+    if (!hovering_ && chatUntil_ != 0 && now >= chatUntil_) chatUntil_ = 0;
+    if (short_ != NoteKind::None && now >= shortUntil_ && !(hovering_ && shortOut())) short_ = NoteKind::None;
+    if (now >= meetingAt_) {   // it appears, and again as it starts: a spark and its pill for 8 s
+        meetingAt_ = now < meetingStart_ ? meetingStart_ : Never;
+        round_ = NoteKind::None;
+        if (now < meetingStart_ + 300) {
+            meetingUntil_ = meetingStart_ + 300, meetingPill_ = now + 8;
+            if (!off_) sparkAt_ = now;
+        }
+    }
+    if (!hovering_) {
+        if (meetingPill_ != 0 && now >= meetingPill_) meetingPill_ = 0;
+        if (meetingUntil_ != 0 && now >= meetingUntil_) dropMeeting();
+        if (shotPill_ != 0 && now >= shotPill_) shotPill_ = 0;
+        if (shotUntil_ != 0 && now >= shotUntil_) dropShot(), actions_.push_back({Action::ShotGone});
+    }
+    if (now >= timerEnd_) {   // one sound, and the spark every 5 s as for a question, until it is clicked away
+        timerEnd_ = Never;
+        if (!off_) actions_.push_back({Action::Ring}), sparkAt_ = now, repeatAt_ = now + Again;
+    }
     if (now >= repeatAt_) sparkAt_ = repeatAt_, repeatAt_ += Again;  // only light: nothing else moves or restarts
     for (auto& e : sessions_) {
         if (now >= e.revealAt) reveal(e, now);
@@ -723,6 +1124,7 @@ void Logic::fire(double now) {
 void Logic::advance(double now) {
     // the PC slept or the loop was held up: one spark now and the rhythm from here, the missed ones stay missed
     if (now - repeatAt_ > Late) repeatAt_ = now;
+    if (now - timerEnd_ > Late) timerEnd_ = now;   // and a timer that ran out meanwhile ends now: its rhythm starts here too
     for (double d = due(); d <= now; d = due()) {
         integrate(d);
         fire(std::max(d, t_));
@@ -739,17 +1141,34 @@ bool Logic::wanted(int ramp) const {
         case Lg: return look == Look::Large && front == Front::Music;
         case Cg: return look == Look::Large && front == Front::Claude;
         case Mn: return look == Look::Large && front == Front::Menu;
+        case Sw: return look == Look::Slim && front == Front::Chat;
+        // WhatsApp's logo and ring on the circle. A circle on its way into the pill keeps them
+        case Cw: return target_.sign != Sign::None || (target_.split == 0 && s_[Split].x > .15 && ramp_[Cw] > 0);
         case Sm: return look == Look::Slim && front == Front::Music;
         case Cl: return look == Look::Slim && front == Front::Claude;
         case Sn: return look == Look::Slim && front == Front::None;
+        case Nt: return look == Look::Slim && front == Front::Note;
+        case Nl: return look == Look::Large && front == Front::Note;
+        case Dt: return (mic_ || camera_) && !off_;   // in every look, also on the line
         case Mu: return look != Look::Strip && front == Front::Music;
-        default: return front == Front::Claude;
+        default: return target_.cover;   // Ci
     }
 }
 
 bool Logic::waveVisible() const {
     return music_ == Music::Playing && target_.look != Look::Strip && target_.front == Front::Music &&
            !(target_.look == Look::Slim && target_.lyr);
+}
+
+// the dot, the word or the ring of a session at work is on screen
+bool Logic::blueSeen() const {
+    const auto list = shown();
+    const auto works = [](const Session& s) { return s.state == ClaudeState::Working; };
+    if (target_.look == Look::Strip || list.empty()) return false;
+    if (target_.look == Look::Large)  // the card has every session, the player and the menu none
+        return target_.front == Front::Claude && std::any_of(list.begin(), list.end(), works);
+    // slim: the word on Claude's pill, or the ring beside a song
+    return works(list[0]) && (target_.front == Front::Claude || (target_.split > 0 && target_.sign == Sign::None && !target_.cover));
 }
 
 bool Logic::moving() const {
@@ -833,6 +1252,7 @@ void Logic::substep(double dt, double t) {
         const RampRate r = reduced_ ? Reduced : Rates[i];
         const double ms = dt * 1000;
         ramp_[i] = wanted(i) ? std::min(r.full, ramp_[i] + ms) : std::max(0.0, ramp_[i] - ms * r.back * out);
+        if (i == Cw && s_[Split].x <= .15) ramp_[i] = wanted(i) ? r.full : 0;  // unseen, it changes at once
     }
 
     const bool playing = music_ == Music::Playing;  // no music draws like paused music
@@ -860,7 +1280,7 @@ double Logic::share() const {
 Layer Logic::layer(int ramp) const {
     const double r = ramp_[ramp];
     if (reduced_) return {static_cast<float>(std::min(1.0, r / Reduced.full)), 0};
-    if (ramp == Lg || ramp == Cg || ramp == Mn)
+    if (ramp == Lg || ramp == Cg || ramp == Mn || ramp == Nl)
         return {static_cast<float>(curve(r, {{200, 0}, {270, .8}, {370, .9}, {430, 1}})),
                 static_cast<float>(curve(r, {{200, 10}, {270, 3}, {330, 1.2}, {430, 0}}))};
     const double o = ramp == Mu ? std::min(1.0, r / Rates[Mu].full) : std::clamp((r - 130) / 100, 0.0, 1.0);
@@ -912,6 +1332,25 @@ const Frame& Logic::step(double now) {
     f.slimNone = layer(Sn);
     f.shared = layer(Mu);
     f.circleCover = static_cast<float>(std::min(1.0, ramp_[Ci] / (reduced_ ? Reduced : Rates[Ci]).full));
+    f.circleSign = static_cast<float>(std::min(1.0, ramp_[Cw] / (reduced_ ? Reduced : Rates[Cw]).full));
+    // it stays while anything of it is seen, so that it can fade out
+    if (target_.sign != Sign::None) f.sign = target_.sign;
+    else if (f.circleSign == 0) f.sign = Sign::None;
+    f.slimChat = layer(Sw);
+    f.slimNote = layer(Nt);
+    f.largeNote = layer(Nl);
+    f.dot = static_cast<float>(std::min(1.0, ramp_[Dt] / (reduced_ ? Reduced : Rates[Dt]).full));
+    if (mic_ || camera_) f.dotGreen = camera_;   // it keeps its colour while it goes
+    if (target_.note != NoteKind::None) f.note = target_.note;   // as sign: it stays while anything of it is seen
+    else if (f.slimNote.opacity == 0 && f.largeNote.opacity == 0) f.note = NoteKind::None;
+    if (timerTotal_ != 0) {   // they stay as they were while the note fades out
+        const double rest = timerEnd_ < Never ? std::max(0.0, timerEnd_ - now) : timerRest_;
+        f.timerLeft = rings() ? 0 : std::max(1, static_cast<int>(std::ceil(rest - 1e-7)));   // 0 only once it has rung
+        f.timerShare = static_cast<float>(f.timerLeft / timerTotal_);
+        f.timerPaused = timerRest_ != 0;
+        f.timerEnded = rings();
+    }
+    if (meetingUntil_ != 0) f.meetingIn = static_cast<int>(std::max(0.0, std::ceil((meetingStart_ - now - 1e-7) / 60)));
     const double spark = now - sparkAt_;
     f.spark = static_cast<float>(spark < .9 ? spark : 9);
     f.paused = static_cast<float>(paused_);
@@ -931,6 +1370,7 @@ const Frame& Logic::step(double now) {
     f.hover = lit_ == Control::Seek && seekable(extras_, dur_) ? timeAt(px_) : -1;
     f.dur = dur_;
     f.now = now;
+    f.pulse = reduced_ ? 1 : pulseAt(now);
     return f;
 }
 
@@ -939,11 +1379,19 @@ double Logic::nextWake(double now) const {
     if (dirty_ || animating || moving()) return 0;
     double d = std::min(due(), unlitAt_);  // not a timer of advance(): step() alone looks at it
     if (waveVisible()) d = std::min(d, now + 1.0 / 30);
+    if (!reduced_ && blueSeen()) d = std::min(d, now + 1.0 / 15);  // the pulse, which needs no more
     if (showing_ && metrics_.title > TitleRoom) {
         const double phase = std::fmod(now - marqueeFrom_, TitleWait + (metrics_.title + TitleGap) / TitleSpeed);
         if (phase >= TitleWait) return 0;
         d = std::min(d, now + TitleWait - phase);
     }
+    // a running timer counts its seconds while it is seen
+    if (target_.look != Look::Strip && timerEnd_ < Never && (target_.note == NoteKind::Timer || (target_.split > 0 && target_.sign == Sign::Timer)))
+        d = std::min(d, timerEnd_ - std::ceil(timerEnd_ - now - 1e-7) + 1);
+    // and a meeting its minutes
+    if (target_.look != Look::Strip && has(NoteKind::Meeting) && now < meetingStart_ &&
+        (target_.note == NoteKind::Meeting || (target_.split > 0 && target_.sign == Sign::Meeting)))
+        d = std::min(d, meetingStart_ - (std::ceil((meetingStart_ - now - 1e-7) / 60) - 1) * 60);
     // the large Claude look counts each session's seconds
     if (target_.look == Look::Large && target_.front == Front::Claude)
         for (const Session& s : shown()) d = std::min(d, s.since + std::floor(now - s.since) + 1);

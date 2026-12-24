@@ -77,6 +77,7 @@ struct File {
     DWORD pid = 0;
     double ago = 0;            // seconds since this status began
     long long since = 0, at = 0;   // milliseconds since 1970; 0: from `ago` and now
+    std::string answer, limits;    // limits: a JSON object
 };
 
 std::string quoted(const std::string& s) {
@@ -101,6 +102,8 @@ std::string json(const File& f) {
     if (!f.waitingFor.empty()) out += ",\"waitingFor\":" + quoted(f.waitingFor);
     if (!f.ask.empty()) out += ",\"ask\":" + quoted(f.ask);
     if (f.asks) out += ",\"asks\":" + std::to_string(f.asks);
+    if (!f.answer.empty()) out += ",\"answer\":" + quoted(f.answer);
+    if (!f.limits.empty()) out += ",\"limits\":" + f.limits;
     return out + "}";
 }
 
@@ -412,6 +415,80 @@ void texts() {
     check(s && s->state == ClaudeState::Working, "a menu the owner opened does not need them");
 }
 
+// what a finished session's card says
+void answers() {
+    empty();
+    Island island;
+    const auto finished = [&](std::string answer) {
+        put({});
+        island.until(shows("s1", ClaudeState::Working));
+        put({ .status = "idle", .finished = true, .ago = 5, .answer = std::move(answer) });
+        island.until(shows("s1", ClaudeState::Done));
+        const auto all = island.now();
+        return all.size() == 1 ? all[0].ask : L"?";
+    };
+    check(finished("Fixed the cart total.\nTwo tests added.\x07 \u202E") == L"Fixed the cart total. Two tests added.",
+          "a finished session carries the start of its answer, cleaned");
+    check(finished(std::string(500, 'a')) == std::wstring(299, L'a') + L"…", "cut at 300 characters");
+    check(finished("") == L"", "no answer, no words");
+    put({ .answer = "left over" });
+    island.until(shows("s1", ClaudeState::Working));
+    check(island.now().size() == 1 && island.now()[0].ask.empty(), "and only a finished one has them");
+}
+
+std::string reading(long long at, double hours, long long hoursEnd, double week, long long weekEnd) {
+    return "{\"at\":" + std::to_string(at) + ",\"hours\":" + num(hours) + ",\"hoursEnd\":" + std::to_string(hoursEnd) +
+           ",\"week\":" + num(week) + ",\"weekEnd\":" + std::to_string(weekEnd) + "}";
+}
+
+void limits() {
+    empty();
+    Island island;
+    const auto says = [&](float hours, float week, int ms = 1000) {
+        return island.until([&](const auto&) {
+            const Limits l = island.claude->limits();
+            return std::abs(l.hours - hours) < .01f && std::abs(l.week - week) < .01f;
+        }, ms);
+    };
+    check(says(-1, -1), "limits that nobody told of are not known");
+
+    const long long now = wallMs(), end = now + 3'600'000, later = now + 86'400'000;
+    put({});
+    island.until(shows("s1", ClaudeState::Working));
+    int before = island.count();
+    put({ .limits = reading(now, 23.5, end, 41.2, later) });
+    check(says(23.5f, 41.2f), "a session's reading is taken");
+    check(island.count() > before, "and news of it alone is told");
+    const time_t t = end / 1000;
+    tm local{};
+    localtime_s(&local, &t);
+    wchar_t want[8];
+    wcsftime(want, 8, L"%H:%M", &local);
+    check(island.claude->limits().until == want, "with the time of day the five hours end");
+
+    put({ .id = "s2", .limits = reading(now - 60'000, 90, end, 90, later) });
+    island.until(shows("s2", ClaudeState::Working));
+    check(says(23.5f, 41.2f), "an older reading of another session changes nothing");
+    put({ .id = "s2", .limits = reading(now + 1000, 55, end, 60, later) });
+    check(says(55, 60), "a newer one is taken");
+    DeleteFileW(path("s2").c_str());
+    island.until(gone("s2"));
+    check(says(55, 60), "and kept when its session is gone");
+
+    before = island.count();
+    put({ .limits = reading(now + 2000, 70, wallMs() + 600, 61, later) });
+    check(says(70, 61), "a window that ends soon");
+    check(says(-1, 61, 2000) && island.claude->limits().until.empty(), "is dropped when its end has passed, with no news of any file");
+
+    put({ .limits = reading(now + 3000, 12, now - 1000, 13, now + 40 * 86'400'000ll) });
+    check(says(-1, -1), "a window that has ended, or ends in more than 8 days, says nothing");
+    put({ .limits = "{\"at\":\"now\",\"hours\":[],\"week\":1e999}" });
+    pause(100);
+    check(says(-1, -1), "rubbish is nothing");
+    put({ .limits = reading(now + 4000, 150, end, 0, later) });
+    check(says(100, 0), "past 100 is 100, and 0 is a number");
+}
+
 // files that are half written, broken or not ours, beside a good one
 void bad_files() {
     empty();
@@ -611,10 +688,9 @@ void never_waits() {
     pause(100);   // the reader is in the middle of it
     const double from = seconds();
     const size_t n = island.now().size();
-    island.claude->inFront();
     island.claude->way("s1");
     const double took = seconds() - from;
-    check(reads == 1 && n == 1 && took < .05, "now, inFront and way do not wait for a slow disk: " + num(took * 1000) + " ms");
+    check(reads == 1 && n == 1 && took < .05, "now and way do not wait for a slow disk: " + num(took * 1000) + " ms");
     slow = 0;
     island.until(shows("s1", ClaudeState::Needs));
     pause(100);
@@ -714,9 +790,8 @@ void folder_deleted() {
     check(made && island.until(shows("later", ClaudeState::Needs)), "once it can be made again, it is, and watched");
 }
 
-// ---------- what Windows says is in front, or is the desktop, answered from here ----------
-HWND inFrontNow, desktopNow;
-HWND WINAPI frontStub() { return inFrontNow; }
+// ---------- what Windows says is the desktop, answered from here ----------
+HWND desktopNow;
 HWND WINAPI shellStub() { return desktopNow; }
 
 // a window of this program that nobody sees and that takes nothing: one pixel, far off the screen
@@ -732,14 +807,11 @@ void ways() {
     // on top of it, windows that are not where a session is held
     const HWND tool = window(WS_EX_TOOLWINDOW), owned = window(0, mine);
     const HWND hidden = CreateWindowExW(WS_EX_NOACTIVATE, L"STATIC", L"claude_test", WS_POPUP, -32000, -32000, 1, 1, nullptr, nullptr, nullptr, nullptr);
-    const auto realFront = reinterpret_cast<decltype(&GetForegroundWindow)>(redirect("GetForegroundWindow", reinterpret_cast<void*>(frontStub)));
     const auto realShell = reinterpret_cast<decltype(&GetShellWindow)>(redirect("GetShellWindow", reinterpret_cast<void*>(shellStub)));
     desktopNow = realShell ? realShell() : nullptr;
-    inFrontNow = mine;
 
     Island island;
     Program session;   // started by this test, with no window of its own
-    check(!island.claude->inFront(), "with no session nothing of Claude's is in front");
     const auto arrive = [&](File f) {
         put(f);
         return island.until([&](const auto& v) { return find(v, f.id) != nullptr; });
@@ -760,22 +832,16 @@ void ways() {
     w = island.claude->way("nobody");
     check(w.link.empty() && !w.window, "a session that is not there: nothing");
 
-    check(island.claude->inFront(), "a window up from a session's program is in front");
-    inFrontNow = desktopNow;
-    check(!island.claude->inFront(), "the desktop is not");
-    inFrontNow = nullptr;
-    check(!island.claude->inFront(), "nor is no window at all");
-
     // were this program the shell, its windows would be the desktop's and the way up would end below it
     Program other;
-    desktopNow = mine, inFrontNow = mine;
+    desktopNow = mine;
     empty();
     island.until([](const auto& v) { return v.empty(); });
     arrive({ .id = "from-desktop", .pid = other.pid() });
-    check(!island.claude->way("from-desktop").window && !island.claude->inFront(), "the shell's windows are never a session's");
+    check(!island.claude->way("from-desktop").window, "the shell's windows are never a session's");
 
-    check(!realFront || (realFront() != mine && realFront() != tool && realFront() != owned), "the test's windows never had the keyboard");
-    redirect("GetForegroundWindow", reinterpret_cast<void*>(realFront));
+    const HWND front = GetForegroundWindow();
+    check(front != mine && front != tool && front != owned, "the test's windows never had the keyboard");
     redirect("GetShellWindow", reinterpret_cast<void*>(realShell));
     DestroyWindow(hidden), DestroyWindow(owned), DestroyWindow(tool), DestroyWindow(mine);
 }
@@ -798,28 +864,23 @@ void desktop_without_pid() {
     const WNDCLASSW electron{ .lpfnWndProc = DefWindowProcW, .hInstance = GetModuleHandleW(nullptr), .lpszClassName = L"Chrome_WidgetWin_1" };
     RegisterClassW(&electron);
     const HWND app = window(0, nullptr, L"Chrome_WidgetWin_1"), console = window();
-    const auto realFront = reinterpret_cast<decltype(&GetForegroundWindow)>(redirect("GetForegroundWindow", reinterpret_cast<void*>(frontStub)));
     const auto realImage = redirect("QueryFullProcessImageNameW", reinterpret_cast<void*>(imageStub));
     appNow = GetCurrentProcessId();
-    inFrontNow = app;
 
     Island island;
     put({ .id = "terminal" });
     island.until(shows("terminal", ClaudeState::Working));
-    check(!island.claude->inFront(), "the Claude app in front says nothing about a terminal session");
     put({ .id = "desktop", .entry = "claude-desktop", .host = "local_9f" });
     island.until(shows("desktop", ClaudeState::Working));
-    check(island.claude->inFront(), "a desktop session without a pid is in front while the Claude app is");
     auto w = island.claude->way("desktop");
-    check(w.link == L"claude://code/continue?session=local_9f" && w.window == app, "and the app's window is what open() falls back to");
+    // the console's window, made after the app's, lies above it
+    check(w.link == L"claude://code/continue?session=local_9f" && w.window == app, "the app's window is what open() falls back to, not a console's of a claude.exe");
     check(!island.claude->way("terminal").window, "which is no window for a terminal session");
-    inFrontNow = console;
-    check(!island.claude->inFront(), "another window of a claude.exe, a console's, is not the app");
-    appNow = 0, inFrontNow = app;
-    check(!island.claude->inFront() && !island.claude->way("desktop").window, "nor is the same kind of window of another program");
+    appNow = 0;
+    check(!island.claude->way("desktop").window, "nor is the same kind of window of another program");
 
-    check(!realFront || (realFront() != app && realFront() != console), "these windows never had the keyboard either");
-    redirect("GetForegroundWindow", reinterpret_cast<void*>(realFront));
+    const HWND front = GetForegroundWindow();
+    check(front != app && front != console, "these windows never had the keyboard either");
     redirect("QueryFullProcessImageNameW", realImage);
     DestroyWindow(console), DestroyWindow(app);
 }
@@ -844,6 +905,8 @@ int wmain(int argc, wchar_t**) {
     done();
     restart();
     texts();
+    answers();
+    limits();
     bad_files();
     programs();
     leftovers();

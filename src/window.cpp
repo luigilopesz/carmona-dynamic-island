@@ -3,19 +3,24 @@
 #include <shellapi.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <wtsapi32.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "wtsapi32.lib")
 
 namespace {
 
 constexpr wchar_t kClass[] = L"CarmonaIsland";
 constexpr UINT_PTR kWatch = 1, kSettle = 2, kFade = 3;
+constexpr UINT kDarkSeen = WM_APP + 9;   // to the input window, wParam: is what lies beside the pill dark
 constexpr int kPatience = 10;   // seconds a window that is no menu may lie over the island
 constexpr float kPale = 51;     // the picture window's alpha while see-through: 20 %
 constexpr float kFadeMs = 120;
@@ -41,7 +46,41 @@ struct Polygons : ID2D1SimplifiedGeometrySink {
 };
 
 bool near_(float a, float b) { return std::fabs(a - b) < .05f; }
+
+// The two ends of a row of the screen, read on one of Windows' pool threads: reading the screen waits for the compositor,
+// 5 to 20 ms, and the thread that runs the motion must not. Only an answer other than `was` is posted to `to`: nothing
+// new, nothing to wake for.
+struct Peek { HWND to; int x, y, width; bool was; };
+std::atomic_flag peeking;   // one read at a time: a stalled one must not have another queued behind it every second
+void CALLBACK peek(PTP_CALLBACK_INSTANCE, void* context) {
+    const std::unique_ptr<Peek> p(static_cast<Peek*>(context));
+    const HDC screen = GetDC(nullptr), memory = CreateCompatibleDC(screen);
+    BITMAPINFO info{ { sizeof(BITMAPINFOHEADER), p->width, -1, 1, 32, BI_RGB } };
+    uint32_t* row = nullptr;
+    const HBITMAP bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void**)&row, nullptr, 0);
+    if (bitmap) {
+        const HGDIOBJ old = SelectObject(memory, bitmap);
+        if (BitBlt(memory, 0, 0, p->width, 1, screen, p->x, p->y, SRCCOPY)) {
+            GdiFlush();
+            auto black = [](uint32_t c) { return ((c >> 16 & 255) * 54 + (c >> 8 & 255) * 183 + (c & 255) * 19) / 256 < 64; };
+            const bool now = black(row[0]) && black(row[p->width - 1]);
+            if (now != p->was) PostMessageW(p->to, kDarkSeen, now, 0);
+        }
+        SelectObject(memory, old);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(memory);
+    ReleaseDC(nullptr, screen);
+    peeking.clear();
+}
 template <class F, class... A> void fire(const F& f, A... a) { if (f) f(a...); }
+
+// Whether the message being handled came from a mouse or pad itself. Windows calls what a program sends as input
+// injected, and says nothing of a source for what is posted or sent.
+bool fromHardware() {
+    INPUT_MESSAGE_SOURCE from{};
+    return GetCurrentInputMessageSource(&from) && from.originId == IMO_HARDWARE;
+}
 
 // A menu, drop-down or tooltip: a native menu, any window of a thread in menu mode, or a window that the one in front
 // owns, directly or through its owners (how Chrome, Edge and Windows 11 apps show theirs).
@@ -64,6 +103,10 @@ struct Window::Impl {
     int middle = 0;                  // screen x of the island's axis
     HWND picture = nullptr, input = nullptr;
     HWINEVENTHOOK hook = nullptr;
+    HPOWERNOTIFY waking = nullptr;   // without it a Modern Standby PC never says that it woke up
+    HPOWERNOTIFY display = nullptr;  // the console's display, off and on
+    bool blank = false;              // it is off
+    HWND dwm = nullptr;              // the screen process's own window, as last seen
     winrt::com_ptr<ID2D1Factory> d2f;
 
     Frame last;
@@ -76,6 +119,7 @@ struct Window::Impl {
     ULONGLONG shaped = 0;            // when the input region was last rebuilt
     bool full = false, dark = false, reduced = false, settling = false;
     bool through = false;            // see-through: pale, and no mouse
+    bool real = false;               // the move, press or release at hand is the mouse's own
     bool glowing = false;            // a spark runs: its glow reaches past the outline, and below the line
     float alpha = 255, fadeFrom = 255;   // of the picture window
     ULONGLONG fadeAt = 0;
@@ -132,26 +176,10 @@ struct Window::Impl {
         const int x0 = middle + (int)std::floor((last.left - out) * s);
         const int x1 = middle + (int)std::ceil((last.left + last.w + shape::kFar * last.split + out) * s);
         const int y = (int)((last.top + std::min(last.h, shape::kPill) / 2) * s), width = x1 - x0 + 1;
-        const HDC screen = GetDC(nullptr), memory = CreateCompatibleDC(screen);
-        BITMAPINFO info{ { sizeof(BITMAPINFOHEADER), width, -1, 1, 32, BI_RGB } };
-        uint32_t* row = nullptr;
-        const HBITMAP bitmap = CreateDIBSection(memory, &info, DIB_RGB_COLORS, (void**)&row, nullptr, 0);
-        if (bitmap) {
-            const HGDIOBJ old = SelectObject(memory, bitmap);
-            if (BitBlt(memory, 0, 0, width, 1, screen, x0, y, SRCCOPY)) {
-                GdiFlush();
-                auto black = [](uint32_t p) { return ((p >> 16 & 255) * 54 + (p >> 8 & 255) * 183 + (p & 255) * 19) / 256 < 64; };
-                const bool now = black(row[0]) && black(row[width - 1]);
-                if (now != dark) {
-                    dark = now;
-                    fire(ev.darkBehind, dark);
-                }
-            }
-            SelectObject(memory, old);
-            DeleteObject(bitmap);
-        }
-        DeleteDC(memory);
-        ReleaseDC(nullptr, screen);
+        auto p = std::make_unique<Peek>(Peek{ input, x0, y, width, dark });
+        if (peeking.test_and_set()) return;
+        if (TrySubmitThreadpoolCallback(peek, p.get(), nullptr)) p.release();
+        else peeking.clear();
     }
     void checkMotion() {
         BOOL animate = TRUE;
@@ -329,6 +357,7 @@ struct Window::Impl {
         if (h != input) return DefWindowProcW(h, m, w, l);
         switch (m) {
         case WM_MOUSEMOVE: {
+            real = fromHardware();
             if (!tracking) {
                 TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, h, 0 };
                 tracking = TrackMouseEvent(&t) != 0;
@@ -350,10 +379,12 @@ struct Window::Impl {
             fire(ev.leave);
             return 0;
         case WM_LBUTTONDOWN:
+            real = fromHardware();
             SetCapture(h);
             at(ev.press);
             return 0;
         case WM_LBUTTONUP:
+            real = fromHardware();
             at(ev.release);
             ReleaseCapture();
             return 0;
@@ -380,20 +411,41 @@ struct Window::Impl {
             else if (w == kFade) fade();
             else if (w == kWatch) {
                 keepOnTop();   // a window can be put over us without any event: only looking finds it
-                // full screen and the dark line: only while something beyond the strip shows, or to see full screen end
-                if (full || (have && last.look != Look::Strip)) {
-                    checkFullScreen();
-                    checkDark();
+                // also while only the line shows: F11 or a player's button changes no window in front, and the big pointer
+                // is off by what is heard here
+                checkFullScreen();
+                checkDark();   // the dark line: it looks only while something beyond the strip shows
+                // A new dwm.exe has nothing of what only swap chains held, and says nothing: its own window is another one.
+                if (const HWND now = FindWindowW(L"Dwm", nullptr); now && now != dwm) {
+                    if (dwm) fire(ev.redraw, s);
+                    dwm = now;
                 }
+            }
+            return 0;
+        case kDarkSeen:
+            if ((w != 0) != dark) {
+                dark = w != 0;
+                fire(ev.darkBehind, dark);
             }
             return 0;
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
             refresh();
             return 0;
+        // The screen may keep nothing of what only swap chains hold, and it does not say. So after
+        // the display was off and after a lock all is drawn again, as after a resume or a display change.
         case WM_POWERBROADCAST:
-            if (w == PBT_APMRESUMEAUTOMATIC) refresh();
+            if (w == PBT_APMRESUMEAUTOMATIC) refresh(), fire(ev.resumed);
+            else if (w == PBT_POWERSETTINGCHANGE) {   // the display's alone is asked for: 0 off, 1 on, 2 dimmed
+                const bool off = !reinterpret_cast<const POWERBROADCAST_SETTING*>(l)->Data[0];
+                if (blank && !off) fire(ev.redraw, s);
+                blank = off;
+            }
             return TRUE;
+        case WM_WTSSESSION_CHANGE:
+            // unlocked, or this session is the screen's again: another user's turn over, a remote desktop taken up
+            if (w == WTS_SESSION_UNLOCK || w == WTS_CONSOLE_CONNECT || w == WTS_REMOTE_CONNECT) fire(ev.redraw, s);
+            return 0;
         case WM_SETTINGCHANGE:
             checkMotion();
             return 0;
@@ -439,6 +491,10 @@ Window::Window(Events events, float islandSize) : d(std::make_unique<Impl>()) {
     d->input = make(WS_EX_LAYERED, L"island input");
     SetLayeredWindowAttributes(d->input, 0, 1, LWA_ALPHA);   // invisible to the eye, but it takes the mouse
 
+    d->waking = RegisterSuspendResumeNotification(d->input, DEVICE_NOTIFY_WINDOW_HANDLE);
+    d->display = RegisterPowerSettingNotification(d->input, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+    WTSRegisterSessionNotification(d->input, NOTIFY_FOR_THIS_SESSION);
+
     d->metrics();
     d->topmost();
     Impl::only = d.get();
@@ -458,6 +514,9 @@ Window::Window(Events events, float islandSize) : d(std::make_unique<Impl>()) {
 
 Window::~Window() {
     if (d->hook) UnhookWinEvent(d->hook);
+    if (d->waking) UnregisterSuspendResumeNotification(d->waking);
+    if (d->display) UnregisterPowerSettingNotification(d->display);
+    WTSUnRegisterSessionNotification(d->input);
     Impl::only = nullptr;
     const HWND input = d->input, picture = d->picture;
     d->input = nullptr;
@@ -469,6 +528,7 @@ Window::~Window() {
 HWND Window::picture() const { return d->picture; }
 HWND Window::input() const { return d->input; }
 float Window::pxPerDip() const { return d->s; }
+bool Window::real() const { return d->real; }
 void Window::resize(float islandSize) {
     d->islandSize = islandSize;
     d->shaped = 0;   // the new shape takes the clicks at once

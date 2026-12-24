@@ -1,5 +1,6 @@
 """The pictures of the README, written next to this file: what build\\readme_shots.exe read back from the island's
-renderer, laid on our own backdrop, with a pointer drawn on the hero.
+renderer, laid on our own backdrop, with a pointer drawn on the hero. Also the picture GitHub shows where the link
+is shared (social.png).
 
     test\\build_readme.cmd, then build\\readme_shots.exe build\\readme, then python docs\\readme\\make.py
 """
@@ -7,18 +8,22 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).resolve().parent
 SHOTS = HERE.parents[1] / "build" / "readme"
+FONT = HERE.parents[1] / "assets" / "fonts" / "Inter-slim.ttf"
 MIDDLE = 520  # the screen's middle on the island's stage, at 200 %
 
 # deep blue to violet: top left, top right, bottom left, bottom right; and the warm light, low on the left
 CORNERS = ((19, 31, 72), (37, 29, 90), (17, 22, 60), (58, 30, 101))
 WARM = (255, 128, 92)
 ROUND = 28  # the picture's corners, px
-STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu")
-SLIM = ("slim", "lyrics", "both", "needs-you")  # only a pill: a lower picture
+STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu",
+          "whatsapp", "timer", "meeting", "headphones", "limits")
+SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones")  # only a pill, or little of it: a lower picture
+
+INK, SOFT = (255, 255, 255), (214, 210, 240)  # text: white, and a quieter one
 
 # 8 x 8 ordered noise: as fine as random noise against banding, and a PNG of it is a third the size
 BAYER = [[0]]
@@ -155,11 +160,29 @@ def lay_split(i):
     return out
 
 
+def inter(size, weight):
+    font = ImageFont.truetype(FONT, size)
+    font.set_variation_by_axes([min(size, 32), weight])  # optical size, weight
+    return font
+
+
+def social():
+    """The open card at the top edge, as on a screen, and the name under it. A full rectangle: GitHub rounds it itself."""
+    w, h = 1280, 640
+    out = lay(w, h, shot("still", "card.png"), "social").convert("RGB")
+    draw = ImageDraw.Draw(out)
+    draw.text((w / 2, 516), "Dynamic Island for Windows", font=inter(56, 700), fill=INK, anchor="mm")
+    draw.text((w / 2, 576), "Your music and your Claude Code sessions in one living black pill.", font=inter(29, 400),
+              fill=SOFT, anchor="mm")
+    out.save(HERE / "social.png", optimize=True)
+
+
 def main():
     for name in STILLS:
         lay(960, 240 if name in SLIM else 600, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
     hero()
     split()
+    social()
     sizes = {p.name: p.stat().st_size for p in sorted(HERE.glob("*.[pw]*[gp]"))}
     for name, size in sizes.items():
         w, h = Image.open(HERE / name).size
@@ -169,6 +192,7 @@ def main():
     assert sizes["hero.webp"] < 5 * 2**20, "hero.webp is over 5 MB"
     assert sizes["split.webp"] < 1.5 * 2**20, "split.webp is over 1.5 MB"
     assert total < 9 * 2**20, "the pictures are over 9 MB together"
+    assert sizes["social.png"] < 2**20, "social.png is over 1 MB, more than GitHub takes"
 
 
 if __name__ == "__main__":

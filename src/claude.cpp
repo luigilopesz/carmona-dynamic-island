@@ -1,4 +1,5 @@
 #include "claude.h"
+#include "files.h"
 #include <ntsecapi.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -9,6 +10,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <limits>
 #include <map>
 #include <mutex>
@@ -25,10 +27,16 @@
 namespace {
 
 namespace json = winrt::Windows::Data::Json;
-constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+struct Reading {               // Claude's limits, as one session heard them: percent used, and when each window ends
+    long long at = 0;          // milliseconds since 1970, as the ends are; 0: none
+    double hours = -1, week = -1;
+    long long hoursEnd = 0, weekEnd = 0;
+};
 
 struct File {                  // what one of them says
-    std::wstring status, project, ask, host;
+    std::wstring status, project, ask, host, answer;   // answer: the start of a finished turn's last words
+    Reading limits;
     bool finished = false, desktop = false;
     int asks = 0;              // how many questions wait at once
     DWORD pid = 0;             // the program that writes it; 0: not said
@@ -67,20 +75,6 @@ long long signedInAt() {
 long long writtenAt(const std::filesystem::path& path) {
     WIN32_FILE_ATTRIBUTE_DATA a;
     return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) ? ms1970(a.ftLastWriteTime) : 0;
-}
-
-// The whole of a file, or nothing if it cannot be had or is larger than `limit`. Shared in every way, delete too, so a
-// writer can go on writing, or rename over it, while we read.
-std::optional<std::string> slurp(const std::filesystem::path& path, DWORD limit) {
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return {};
-    std::string text(limit + 1, '\0');
-    DWORD n = 0;
-    const bool ok = ReadFile(h, text.data(), limit + 1, &n, nullptr) && n <= limit;
-    CloseHandle(h);
-    if (!ok) return {};
-    text.resize(n);
-    return text;
 }
 
 // Text from a file is data: its first paragraph on one line, without control characters, at most `most` long. A mark
@@ -142,6 +136,7 @@ std::optional<File> read(const std::filesystem::path& path, const std::wstring& 
         f.host.clear();
     f.project = clean(text(L"project"), 100);
     f.ask = clean(text(L"ask"), 400);
+    f.answer = clean(text(L"answer"), 300);
     const double asks = number(L"asks");
     f.asks = asks >= 2 && asks <= 999 ? static_cast<int>(asks) : 1;
     const auto finished = o.TryLookup(L"finished");
@@ -153,6 +148,22 @@ std::optional<File> read(const std::filesystem::path& path, const std::wstring& 
     const double at = number(L"at"), pid = number(L"pid");
     f.at = at > since && at < wall + 60e3 ? static_cast<long long>(at) : f.since;
     f.pid = pid >= 1 && pid <= MAXDWORD ? static_cast<DWORD>(pid) : 0;
+    try {   // no limits, or a value of another kind among them, throws: none are taken
+        const auto l = o.GetNamedObject(L"limits");
+        const auto percent = [&](const wchar_t* name) {
+            const double v = l.GetNamedNumber(name, -1);
+            return v >= 0 ? std::min(v, 100.0) : -1;
+        };
+        // no window Claude has is more than a week long
+        const auto end = [&](const wchar_t* name) {
+            const double v = l.GetNamedNumber(name, 0);
+            return v > 0 && v < wall + 8 * 864e5 ? static_cast<long long>(v) : 0;
+        };
+        const double read = l.GetNamedNumber(L"at", 0);
+        if (read > 0 && read < wall + 60e3)
+            f.limits = { static_cast<long long>(read), percent(L"hours"), percent(L"week"), end(L"hoursEnd"), end(L"weekEnd") };
+    } catch (const winrt::hresult_error&) {
+    }
     return f;
 }
 
@@ -226,11 +237,23 @@ HWND topWindow(const std::function<bool(HWND)>& wanted) {
 
 bool same(const std::vector<Session>& a, const std::vector<Session>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const Session& x, const Session& y) {
-        return x.id == y.id && x.project == y.project && x.ask == y.ask && x.state == y.state && x.since == y.since;
+        return x.id == y.id && x.project == y.project && x.ask == y.ask && x.state == y.state && x.since == y.since &&
+               x.request == y.request && x.canAllow == y.canAllow;
     });
 }
 
 }  // namespace
+
+std::wstring timeOfDay(long long ms) {
+    const long long ticks = ms * 10000 + 116444736000000000;
+    const FILETIME t{ static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32) };
+    SYSTEMTIME utc{}, local{};
+    FileTimeToSystemTime(&t, &utc);
+    SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
+    wchar_t text[8];
+    swprintf_s(text, L"%02u:%02u", local.wHour, local.wMinute);
+    return text;
+}
 
 struct ClaudeSessions::Impl {
     struct Known {             // a session whose file is there
@@ -262,6 +285,8 @@ struct ClaudeSessions::Impl {
     mutable std::mutex mutex;              // over what follows; never held while the disk is used
     std::vector<Session> sessions;
     std::map<std::string, Place> places;
+    Limits limits;
+    Reading heard;                         // the newest reading of any session; the worker's alone
 
     std::thread worker;
 
@@ -370,6 +395,7 @@ struct ClaudeSessions::Impl {
                 continue;
             }
             if (!there) continue;
+            if (k.file.limits.at > heard.at) heard = k.file.limits;
             tell(id, k, due);
             if (k.shown) out.push_back(k.session);
             next.emplace(id, std::move(k));
@@ -385,11 +411,21 @@ struct ClaudeSessions::Impl {
             const auto p = programs.find(k.file.pid);
             where[winrt::to_string(id)] = { k.file.desktop, k.file.host, p == programs.end() ? std::vector<DWORD>() : p->second.line };
         }
+        // a window whose end has passed says nothing any more; the folder is read again when one does
+        const long long wall = wallMs();
+        const auto current = [&](double percent, long long end) {
+            if (percent < 0 || end <= wall) return -1.f;
+            due = std::min(due, clock() + (end - wall) / 1000.0);
+            return static_cast<float>(percent);
+        };
+        Limits used{ current(heard.hours, heard.hoursEnd), current(heard.week, heard.weekEnd), {} };
+        if (used.hours >= 0) used.until = timeOfDay(heard.hoursEnd);
         {
             std::lock_guard lock(mutex);
             places = std::move(where);
-            if (same(sessions, out)) return due;
+            if (same(sessions, out) && used.hours == limits.hours && used.week == limits.week && used.until == limits.until) return due;
             sessions = std::move(out);
+            limits = std::move(used);
         }
         changed();
         return due;
@@ -417,6 +453,7 @@ struct ClaudeSessions::Impl {
         k.session.state = state;
         k.session.project = f.project;
         k.session.ask.clear();
+        if (state == ClaudeState::Done) k.session.ask = f.answer;
         if (state != ClaudeState::Needs) return;
         if (f.asks < 2) k.session.ask = f.ask;
         else k.session.ask = std::to_wstring(f.asks) + L" questions are waiting." + (f.ask.empty() ? L"" : L" First: " + f.ask);
@@ -430,6 +467,11 @@ ClaudeSessions::~ClaudeSessions() = default;
 std::vector<Session> ClaudeSessions::now() const {
     std::lock_guard lock(d->mutex);
     return d->sessions;
+}
+
+Limits ClaudeSessions::limits() const {
+    std::lock_guard lock(d->mutex);
+    return d->limits;
 }
 
 ClaudeSessions::Way ClaudeSessions::way(const std::string& id) const {
@@ -468,15 +510,4 @@ void ClaudeSessions::open(const std::string& id) {
             SetForegroundWindow(to.window);
         }
     }).detach();
-}
-
-bool ClaudeSessions::inFront() const {
-    const HWND front = GetForegroundWindow();
-    const DWORD pid = programOf(front);
-    const bool app = claudeApp(front);
-    std::lock_guard lock(d->mutex);
-    return std::any_of(d->places.begin(), d->places.end(), [&](const auto& p) {
-        // a desktop session is in the app, whether or not its program is known
-        return (app && p.second.desktop) || std::find(p.second.line.begin(), p.second.line.end(), pid) != p.second.line.end();
-    });
 }

@@ -1,14 +1,21 @@
 // Plays hand-made frames (there is no logic here).
 //   render_demo --check            the outline against the mockup's own paths; then the mouse on every button, drawn over
 //                                  our own black sheet at 100, 125 and 150 % (about 30 s on screen); then the second circle's
-//                                  middle over a white one, and the spark, both measured
+//                                  middle over a white one, and the spark, both measured; then --full
 //   render_demo --shots <folder>   every case on our own backdrop, one PNG of just that area each
 //   render_demo --spark <png>      no window: the spark's light measured in memory, one picture of it, what it costs
 //   render_demo --centre <png>     no window: ring, logo and cover measured in the second circle's middle, and a picture
+//   render_demo --chat <png>       no window: WhatsApp on the circle and its own pill, enlarged, beside Claude's
+//   render_demo --notes <png>      nothing shows: every pill, circle and card of the notes, the dot and the menu, as the
+//                                  logic and the renderer make them on a window that is never shown
+//   render_demo --blue <png>       no window: what pulsates in blue, counted in the renderer itself, and a picture
+//   render_demo --quiet            no window: when the drawing's caches are emptied and when its device goes (80 s of waiting)
+//   render_demo --card <png>       no window: Claude's card with Deny and Allow, an answer and the limits, checked, and a picture
 //   render_demo --split <png>      no window: how the circle comes out of the pill, and how the large player takes it in,
 //                                  frame by frame, in four pictures; and the outline check
 //   render_demo --signs            only shuffle, loop, the "+", the microphone and the time bar: every state, and the
 //                                  mouse on each button (part of --check)
+//   render_demo --full             no window shows: that full screen is heard of while only the line is there
 //   render_demo --hit              which window Windows finds beside and inside the shape; callbacks; keyboard focus;
 //                                  when the island goes back on top of other windows
 //   render_demo --demo <seconds>   every look in turn: memory, frame times, keyboard focus, graphics adapters
@@ -20,12 +27,19 @@
 #include "../src/window.h"
 #include <d2d1_3.h>
 #include <d2d1svg.h>
+#include <d3d11.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Graphics.Capture.h>
+#include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
+#include <winrt/Windows.UI.Composition.h>
 #include <dwmapi.h>
 #include <dwrite.h>
 #include <dxgi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <algorithm>
@@ -782,7 +796,13 @@ namespace onCircle {   // from src/render.cpp: what paints them, here into memor
 struct Patch { float left, top; int width, height; D2D1_MATRIX_3X2_F place; };
 Patch patch(float s, float across, float down, float side, float z);
 void ring(ID2D1DeviceContext* dc, uint32_t colour);
+void band(ID2D1DeviceContext* dc, uint32_t colour, float a);
+void logo(ID2D1DeviceContext* dc);
 void cover(ID2D1DeviceContext* dc, ID2D1Factory* d2f, const std::vector<uint32_t>& bgra, D2D1_SIZE_U size, float at, float side, float radius);
+extern const float kChatLogo;
+void chatRing(ID2D1DeviceContext* dc);
+void chatLogo(ID2D1DeviceContext* dc, float side);
+void chat(ID2D1DeviceContext* dc, float side);
 }
 
 // Where the middle of the weight lies, px, of the pixels nearer to (x, y) than `to` and no nearer than `from`.
@@ -817,19 +837,21 @@ template <class F> static std::vector<uint32_t> inMemory(ID2D1Factory* d2f, IWIC
 // The logo painted very large: how far the middle of its ink's box lies from the ring's middle, and how far the middle of
 // its weight lies from the box's, both DIP. With the second the box is found from a small picture to a hundredth of a px.
 struct Logo { double offX, offY, leanX, leanY; };
-static Logo logoInk(ID2D1Factory* d2f, IWICImagingFactory* wic) {
+static Logo logoInk(ID2D1Factory* d2f, IWICImagingFactory* wic, bool chat = false) {
     constexpr float k = 32, mid = shape::kPill / 2 * k;
     const int n = (int)std::ceil(shape::kPill * k);
     const auto px = inMemory(d2f, wic, n, n, [&](ID2D1DeviceContext* dc) {
         dc->SetTransform(D2D1::Matrix3x2F::Scale(k, k));
-        onCircle::ring(dc, 0x848484);
+        if (chat) onCircle::chatLogo(dc, onCircle::kChatLogo);
+        else onCircle::ring(dc, 0x848484);
     });
+    const double cut = chat ? 17 : 9.3;   // Claude's logo is painted with its ring
     int left = n, top = n, right = 0, bottom = 0;
     for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++)
-            if (px[(size_t)y * n + x] >> 24 >= 128 && std::hypot(x + .5 - mid, y + .5 - mid) < 9.3 * k)
+            if (px[(size_t)y * n + x] >> 24 >= 128 && std::hypot(x + .5 - mid, y + .5 - mid) < cut * k)
                 left = std::min(left, x), top = std::min(top, y), right = std::max(right, x + 1), bottom = std::max(bottom, y + 1);
-    const Middle weight = middleOf(n, n, mid, mid, 0, 9.3 * k, [&](int x, int y) { return (double)(px[(size_t)y * n + x] >> 24); });
+    const Middle weight = middleOf(n, n, mid, mid, 0, cut * k, [&](int x, int y) { return (double)(px[(size_t)y * n + x] >> 24); });
     const double bx = (left + right) / 2., by = (top + bottom) / 2.;
     return { (bx - mid) / k, (by - mid) / k, (weight.x - bx) / k, (weight.y - by) / k };
 }
@@ -865,11 +887,12 @@ struct Off {
 // One circle: its black disc, and the ring with the logo or the cover on it, as pixels of one n x n square.
 struct Circle {
     int n, left, top;                    // left, top: of the square, in the stage's px
-    std::vector<uint32_t> disc, on[2];   // on: ring and logo; the cover
+    std::vector<uint32_t> disc, on[2];   // on: ring and logo; the cover. With chat: WhatsApp's ring; its logo
 };
 // The pictures as render.cpp has them at rest: its node on a whole pixel and what is left over painted into them.
 // before: as up to 20c42fa, the node rounded to a whole pixel and nothing painted in sideways, the cover not up or down either.
-static Circle circleAt(ID2D1Factory* d2f, IWICImagingFactory* wic, float s, float w, float z, bool before) {
+// fine: what is on the circle painted that many times as fine and averaged down, its alpha only.
+static Circle circleAt(ID2D1Factory* d2f, IWICImagingFactory* wic, float s, float w, float z, bool before, bool chat = false, int fine = 1) {
     const Frame f = circleFrame(w);
     const float x = std::ceil(260 * s) + (f.left + f.w - shape::kPill + shape::kFar) * s, top = f.top * s;
     const float node = before ? std::round(x) : std::floor(x), across = x - node, y = std::floor(top), down = top - y;
@@ -884,9 +907,11 @@ static Circle circleAt(ID2D1Factory* d2f, IWICImagingFactory* wic, float s, floa
         dc->FillGeometry(outline.get(), black.get());
     });
     const std::vector<uint32_t> flat(64 * 64, 0xffc0c0c0);
-    for (int what = 0; what < 2; what++)
-        out.on[what] = inMemory(d2f, wic, n, n, [&](ID2D1DeviceContext* dc) {
-            onCircle::Patch p = onCircle::patch(s, before ? 0 : across, down, what ? 22 : shape::kPill, z);
+    for (int what = 0; what < 2; what++) {
+        out.on[what] = inMemory(d2f, wic, n * fine, n * fine, [&](ID2D1DeviceContext* dc) {
+            const D2D1::Matrix3x2F up = D2D1::Matrix3x2F::Scale((float)fine, (float)fine);
+            dc->SetTransform(up);
+            onCircle::Patch p = onCircle::patch(s, before ? 0 : across, down, what && !chat ? 22 : shape::kPill, z);
             float at = 7.35f;   // the cover's corner in the circle's box
             if (before && what) {   // its surface's corner rounded down, grown rounded, and drawn from (0, 0)
                 const float grown = z > 1 ? std::round(-22 * (z - 1) * s / 2) : 0;
@@ -896,12 +921,23 @@ static Circle circleAt(ID2D1Factory* d2f, IWICImagingFactory* wic, float s, floa
             }
             const float px = node + p.left - cornerX, py = y + p.top - cornerY;
             dc->PushAxisAlignedClip({ px, py, px + p.width, py + p.height }, D2D1_ANTIALIAS_MODE_ALIASED);   // the surface's edges
-            dc->SetTransform(*static_cast<D2D1::Matrix3x2F*>(&p.place) * D2D1::Matrix3x2F::Translation(px, py));
-            if (what) onCircle::cover(dc, d2f, flat, { 64, 64 }, at, 22, 5.5f);
+            dc->SetTransform(*static_cast<D2D1::Matrix3x2F*>(&p.place) * D2D1::Matrix3x2F::Translation(px, py) * up);
+            if (chat) what ? onCircle::chatLogo(dc, onCircle::kChatLogo) : onCircle::chatRing(dc);
+            else if (what) onCircle::cover(dc, d2f, flat, { 64, 64 }, at, 22, 5.5f);
             else onCircle::ring(dc, 0x848484);
             dc->SetTransform(D2D1::Matrix3x2F::Identity());
             dc->PopAxisAlignedClip();
         });
+        if (fine == 1) continue;
+        std::vector<uint32_t> averaged((size_t)n * n);
+        for (size_t i = 0; i < averaged.size(); i++) {
+            unsigned sum = 0;
+            for (int v = 0; v < fine; v++)
+                for (int u = 0; u < fine; u++) sum += out.on[what][(i / n * fine + v) * n * fine + i % n * fine + u] >> 24;
+            averaged[i] = sum / (fine * fine) << 24;
+        }
+        out.on[what] = std::move(averaged);
+    }
     return out;
 }
 
@@ -1004,8 +1040,38 @@ static int centre(const wchar_t* path) {
         }
     all[0].print("before, the worst of 120");
     const bool ok = all[1].print("now, the worst of 120");
+    const Logo theirs = logoInk(d2f.get(), wic.get(), true);
+    const bool drawn = std::max(std::fabs(theirs.offX), std::fabs(theirs.offY)) * 1.25 <= .1;
+    printf("%-4s WhatsApp's ink box off the ring's middle: %.3f, %.3f DIP\n", drawn ? "ok" : "FAIL", theirs.offX, theirs.offY);
+    // Its ring as Claude's. Its logo's place is judged with it painted 8 times as fine: at the screen's own pixels
+    // Direct2D's smoothing of strokes this thin moves their weight by up to .13 px wherever they lie.
+    Off chat;
+    double rough = 0;
+    for (float size : { .8f, .9f, 1.f, 1.1f })
+        for (float scale : { 1.f, 1.25f, 1.5f })
+            for (float w : kWidths)
+                for (float z : { 1.f, 1.1f }) {
+                    const Circle c = circleAt(d2f.get(), wic.get(), size * scale, w, z, false, true);
+                    const float s = size * scale;
+                    const auto middle = [&](const std::vector<uint32_t>& v, Middle about, double to) {
+                        return middleOf(c.n, c.n, about.x, about.y, 0, to * s, [&](int i, int j) { return (double)(v[(size_t)j * c.n + i] >> 24); });
+                    };
+                    const Middle disc = middle(c.disc, { c.n / 2., c.n / 2. }, 20.35);
+                    const auto box = [&](const std::vector<uint32_t>& v) {
+                        const Middle weight = middle(v, disc, 17);
+                        return Middle{ weight.x - theirs.leanX * z * s, weight.y - theirs.leanY * z * s };
+                    };
+                    chat.add(0, middle(c.on[0], disc, 17), disc);
+                    chat.add(1, box(circleAt(d2f.get(), wic.get(), s, w, z, false, true, 8).on[1]), disc);
+                    const Middle seen = box(c.on[1]);
+                    rough = std::max({ rough, std::fabs(seen.x - disc.x), std::fabs(seen.y - disc.y) });
+                }
+    const bool green = std::max({ chat.v[0][0], chat.v[0][1], chat.v[1][0], chat.v[1][1] }) <= .1;
+    printf("%-4s %-34s off the circle's middle, sideways / up-down px: ring %.3f / %.3f, logo %.3f / %.3f\n", green ? "ok" : "FAIL",
+        "WhatsApp's, the worst of 120", chat.v[0][0], chat.v[0][1], chat.v[1][0], chat.v[1][1]);
+    printf("     %-34s the logo read at the screen's own pixels: %.3f px\n", "", rough);
     centrePicture(d2f.get(), wic.get(), path, logo);
-    return ok && inked ? 0 : 1;
+    return ok && inked && green && drawn ? 0 : 1;
 }
 
 // The same from the screen, part of --check: over our own white sheet the bare circle, then with ring and logo on it, then
@@ -1079,6 +1145,947 @@ static bool centreOnScreen() {
     }
     DestroyWindow(backdrop);
     return all;
+}
+
+// ---------- WhatsApp: its logo on the circle, its own pill, and the way from Claude's logo to its own ----------
+// The music pill with its circle's black disc, 4 DIP into the picture: the cover and a hint of the wave. The circle's
+// own content is the caller's, drawn after at (4 + 193 - kPill + kFar, 4).
+static void songPill(ID2D1DeviceContext* dc, ID2D1Factory* d2f, const std::vector<uint32_t>& art, float s) {
+    const auto ink = [&](uint32_t colour) {
+        com_ptr<ID2D1SolidColorBrush> b;
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(colour), b.put()));
+        return b;
+    };
+    const Frame f = circleFrame(193);
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(4 - f.left, 4 - f.top) * D2D1::Matrix3x2F::Scale(s, s));
+    dc->FillGeometry(shape::geometry(d2f, shape::outline(f)).get(), ink(0).get());
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(13.4f, 10.65f) * D2D1::Matrix3x2F::Scale(s, s));
+    onCircle::cover(dc, d2f, art, { 64, 64 }, 0, 23.4f, 5.7f);
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s));
+    const float high[6] = { 11, 7, 15, 10, 8, 3 };
+    for (int i = 0; i < 6; i++) {
+        const float x = 4 + 193 - 9.7f - 5 * 3.667f - 2.33f + i * 3.667f;
+        dc->FillRoundedRectangle({ { x, 22.35f - high[i] / 2, x + 2.33f, 22.35f + high[i] / 2 }, 1.16f, 1.16f }, ink(0x9ab0ff).get());
+    }
+    dc->SetTransform(D2D1::Matrix3x2F::Translation(4 + 193 - shape::kPill + shape::kFar, 4) * D2D1::Matrix3x2F::Scale(s, s));
+}
+
+static std::vector<uint32_t> madeUpCover() {   // 64 x 64
+    std::vector<uint32_t> art(64 * 64);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) art[(size_t)y * 64 + x] = 0xff000000u | (40 + 3 * x) << 16 | (30 + 2 * y) << 8 | (200 - 2 * x);
+    return art;
+}
+
+// render_demo --chat <png>: painted in memory by the program's own code, then enlarged with whole pixels.
+static int chatSheet(const wchar_t* path) {
+    com_ptr<ID2D1Factory> d2f;
+    com_ptr<IWICImagingFactory> wic;
+    com_ptr<IDWriteFactory> dw;
+    com_ptr<IDWriteTextFormat> words;
+    winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    winrt::check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put())));
+    winrt::check_hresult(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, 16, L"en", words.put()));
+
+    struct Tile { int w, h; std::vector<uint32_t> px; };
+    const auto tile = [&](int w, int h, auto draw) { return Tile{ w, h, inMemory(d2f.get(), wic.get(), w, h, draw) }; };
+    const auto ink = [](ID2D1DeviceContext* dc, uint32_t colour) {
+        com_ptr<ID2D1SolidColorBrush> b;
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(colour), b.put()));
+        return b;
+    };
+    const std::vector<uint32_t> art = madeUpCover();
+
+    // what sits on the circle, over its black disc or bare, at s px per DIP
+    const auto on = [&](float s, bool disc, auto draw) {
+        const int n = (int)std::ceil(shape::kPill * s);
+        return tile(n, n, [&](ID2D1DeviceContext* dc) {
+            dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s));
+            if (disc) dc->FillEllipse({ { 18.35f, 18.35f }, 18.35f, 18.35f }, ink(dc, 0).get());
+            draw(dc);
+        });
+    };
+    const auto claude = [](uint32_t ring) { return [ring](ID2D1DeviceContext* dc) { onCircle::ring(dc, ring); }; };
+    const auto cover = [&](ID2D1DeviceContext* dc) { onCircle::cover(dc, d2f.get(), art, { 64, 64 }, 7.35f, 22, 5.5f); };
+    const float mine = onCircle::kChatLogo, sizes[3] = { mine - 1.5f, mine, mine + 1.5f };
+    const auto whatsapp = [](float side) { return [side](ID2D1DeviceContext* dc) { onCircle::chat(dc, side); }; };
+
+    constexpr float s = 1.25f;
+    // the music pill with its circle; its own content is only hinted at
+    const Tile pill = tile((int)std::ceil((193 + shape::kFar + 8) * s), (int)std::ceil(46 * s), [&](ID2D1DeviceContext* dc) {
+        songPill(dc, d2f.get(), art, s);
+        onCircle::chat(dc, mine);
+    });
+    const auto slim = [&](float width, const Session* who) {
+        return tile((int)std::ceil((width + 8) * s), (int)std::ceil(46 * s), [&](ID2D1DeviceContext* dc) {
+            const D2D1::Matrix3x2F place = D2D1::Matrix3x2F::Translation(4, 4) * D2D1::Matrix3x2F::Scale(s, s);
+            dc->SetTransform(place);
+            dc->FillRoundedRectangle({ { 0, 0, width, shape::kPill }, 18.35f, 18.35f }, ink(dc, 0).get());
+            Renderer::paintSlim(dc, width, who);
+        });
+    };
+    const Session asks{ "a", kProjects[0], L"", ClaudeState::Needs, 0 };
+    const Tile theirs = slim(kChatPill, nullptr), claudes = slim(250, &asks);
+
+    // its words fit: the name ends well before "New message" begins, which ends 14 from the pill's end
+    int nameEnd = 0, newsStart = theirs.w, newsEnd = 0;
+    for (int y = 0; y < theirs.h; y++)
+        for (int x = (int)(42 * s); x < theirs.w; x++) {
+            const uint32_t v = theirs.px[(size_t)y * theirs.w + x];
+            const int r = v >> 16 & 255, g = v >> 8 & 255, b = v & 255;
+            if (r > 128 && g > 128 && b > 128) nameEnd = std::max(nameEnd, x + 1);
+            if (g > 100 && g > r + 60) newsStart = std::min(newsStart, x), newsEnd = std::max(newsEnd, x + 1);
+        }
+    const float between = (newsStart - nameEnd) / s, after = kChatPill - (newsEnd / s - 4);
+    const bool fits = between >= 20 && between <= 30 && after >= 13 && after <= 16;
+    printf("%-4s WhatsApp's pill, %.0f wide: %.1f DIP between the name and the news, %.1f after them\n", fits ? "ok" : "FAIL",
+        kChatPill, between, after);
+
+    // the logo at 256 px, by the program's own code (the pill's 20 DIP mark, enlarged) and from the file in assets
+    const Tile code = tile(256, 256, [&](ID2D1DeviceContext* dc) {
+        dc->SetTransform(D2D1::Matrix3x2F::Translation(-10, -8.35f) * D2D1::Matrix3x2F::Scale(12.8f, 12.8f));
+        Renderer::paintSlim(dc, kChatPill, nullptr);
+    });
+    const Tile file = tile(256, 256, [&](ID2D1DeviceContext* dc) {
+        com_ptr<IStream> stream;
+        com_ptr<ID2D1SvgDocument> doc;
+        com_ptr<ID2D1DeviceContext5> dc5;
+        winrt::check_hresult(SHCreateStreamOnFileW(L"assets/whatsapp-logo.svg", STGM_READ, stream.put()));
+        winrt::check_hresult(dc->QueryInterface(dc5.put()));
+        winrt::check_hresult(dc5->CreateSvgDocument(stream.get(), { 256, 256 }, doc.put()));
+        dc5->DrawSvgDocument(doc.get());
+    });
+    int apart = 0;
+    for (size_t i = 0; i < code.px.size(); i++) apart += std::abs((int)(code.px[i] >> 24) - (int)(file.px[i] >> 24)) > 16;
+    printf("%-4s the logo in the program and in assets/whatsapp-logo.svg: %d of 65536 pixels differ\n", apart ? "FAIL" : "ok", apart);
+
+    // the sheet
+    constexpr int width = 1900, gap = 24, head = 26;
+    int logoAt = 0;
+    std::vector<uint32_t> sheet = inMemory(d2f.get(), wic.get(), width, 2300, [&](ID2D1DeviceContext* dc) {
+        dc->Clear(D2D1::ColorF(0xc8c8c8));
+        const auto say = [&](const std::wstring& what, int x, int y) {
+            dc->DrawText(what.c_str(), (UINT32)what.size(), words.get(), D2D1::RectF((float)x, (float)y, (float)width, (float)y + head),
+                ink(dc, 0).get());
+        };
+        const auto lay = [&](const Tile& t, int x, int y, int k, float opacity = 1) {
+            com_ptr<ID2D1Bitmap> b;
+            winrt::check_hresult(dc->CreateBitmap({ (UINT32)t.w, (UINT32)t.h }, t.px.data(), t.w * 4,
+                D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), b.put()));
+            dc->DrawBitmap(b.get(), D2D1::RectF((float)x, (float)y, (float)(x + t.w * k), (float)(y + t.h * k)), opacity,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        };
+        int y = gap;
+        for (float scale : { 1.25f, 1.f }) {
+            const int k = scale > 1 ? 6 : 7;
+            say(scale > 1 ? L"on the circle at 125 %: Claude done, Claude needs you, the cover; WhatsApp's logo 1.5 DIP smaller, AS BUILT, 1.5 larger"
+                          : L"the same at 100 %", gap, y);
+            const Tile row[6] = { on(scale, true, claude(0x30d158)), on(scale, true, claude(0xff9f0a)), on(scale, true, cover),
+                on(scale, true, whatsapp(sizes[0])), on(scale, true, whatsapp(sizes[1])), on(scale, true, whatsapp(sizes[2])) };
+            for (int i = 0; i < 6; i++) lay(row[i], gap + i * (row[i].w * k + gap) + (i > 2 ? gap : 0), y + head, k);
+            y += head + row[0].h * k + gap;
+        }
+        say(L"the music pill with WhatsApp's circle, 125 % (the pill's own content only hinted at)", gap, y);
+        lay(pill, gap, y + head, 4);
+        y += head + pill.h * 4 + gap;
+        say(L"WhatsApp's own pill, and Claude's", gap, y);
+        lay(theirs, gap, y + head, 4);
+        y += head + theirs.h * 4 + 8;
+        lay(claudes, gap, y, 4);
+        y += claudes.h * 4 + gap;
+        say(L"from Claude's logo to WhatsApp's in five steps, as the two sprites' opacities cross", gap, y);
+        const Tile from = on(s, false, claude(0x848484)), to = on(s, false, whatsapp(mine)), disc = on(s, true, [](ID2D1DeviceContext*) {});
+        for (int i = 0; i < 5; i++) {
+            const int x = gap + i * (disc.w * 6 + gap);
+            const float t = i / 4.f;
+            lay(disc, x, y + head, 6);
+            lay(from, x, y + head, 6, 1 - t);
+            lay(to, x, y + head, 6, t);
+        }
+        y += head + disc.h * 6 + gap;
+        say(L"the logo at 256 px, as the program draws it", gap, y);
+        logoAt = y + head;
+        lay(code, gap, logoAt, 1);
+    });
+
+    const int height = logoAt + 256 + gap;
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, width * 4,
+        (UINT)(width * height * 4), (BYTE*)sheet.data(), bitmap.put()));
+    savePng(wic.get(), bitmap.get(), path);
+    printf("the logo at 256 px is at %d, %d in the picture\n", gap, logoAt);
+    return fits && !apart ? 0 : 1;
+}
+
+// ---------- what is blue at work and pulsates ----------
+// The logic, the content and the program's own renderer as App::frame has them, made for no window: nothing is shown.
+struct NoWindow {
+    Renderer& renderer;   // one for all scenes: a thread takes only one
+    static inline unsigned version = 0;
+    Logic logic;
+    Content content;
+    Frame f;
+    double t = 0;
+
+    void step() {
+        f = logic.step(t);
+        const std::vector<Session> shown = logic.shown();
+        const auto alike = [](const Session& a, const Session& b) { return a.id == b.id && a.state == b.state; };
+        if (!std::equal(shown.begin(), shown.end(), content.sessions.begin(), content.sessions.end(), alike)) {
+            content.sessions = shown;
+            content.version = ++version;
+            logic.metrics(renderer.measure(content));
+            f = logic.step(t);
+        }
+        renderer.draw(f, content);
+        MSG msg;   // what was drawn is committed
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+    }
+    void to(double when) {
+        while (t + 1.0 / 60 < when) t += 1.0 / 60, step();
+        t = when, step();
+    }
+    void wait(double seconds) { to(t + seconds); }
+    void tell(const std::vector<Session>& s) { logic.sessions(s, t), step(); }
+    // how many pictures are seen at the pulse's lowest, drawn at that
+    int faded() {
+        Frame low = f;
+        low.pulse = .72f;
+        renderer.draw(low, content);
+        return renderer.seenAt(.72f);
+    }
+    // 3 s at the logic's own wakes: how often it woke and what was drawn, in all and on wakes where no second turned
+    struct Steps { int wakes = 0, draws = 0, between = 0; };
+    Steps three() {
+        step();
+        Steps n;
+        for (const double end = t + 3;;) {
+            const double wake = logic.nextWake(t), next = wake > t ? wake : t + 1.0 / 60;
+            if (next > end) return n;
+            const bool turned = std::floor(next) != std::floor(t);   // every `since` here is a whole second
+            const unsigned before = renderer.draws();
+            t = next, step();
+            const int drew = (int)(renderer.draws() - before);
+            n.wakes++;
+            n.draws += drew;
+            if (!turned) n.between += drew;
+        }
+    }
+};
+
+static Session at(int which, ClaudeState state, double since) {
+    return { std::string(1, (char)('a' + which)), kProjects[which], L"", state, since };
+}
+
+static int pulsing() {
+    const auto W = ClaudeState::Working, N = ClaudeState::Needs, D = ClaudeState::Done;
+    int bad = 0;
+    const auto is = [&](const char* what, int got, int want) {
+        printf("%-4s %s: %d pictures pulsate, %d wanted\n", got == want ? "ok" : "FAIL", what, got, want);
+        bad += got != want;
+    };
+    const auto quiet = [&](const char* what, NoWindow::Steps n, int wakes, bool card) {
+        const bool ok = n.wakes >= wakes && n.wakes <= wakes + 6 && (card ? n.between : n.draws) == 0;
+        printf("%-4s %s, 3 s: woken %d times, %d surfaces drawn, %d of them between the card's seconds\n", ok ? "ok" : "FAIL",
+            what, n.wakes, n.draws, n.between);
+        bad += !ok;
+    };
+
+    Renderer renderer(nullptr, 1.25f);
+    NoWindow pill{ renderer };
+    pill.tell({ at(0, W, 0) });
+    pill.to(10.5);
+    is("the slim pill, working", pill.faded(), 1);
+    quiet("the slim pill", pill.three(), 44, false);
+    pill.tell({ at(0, D, 14) });
+    pill.wait(8);
+    is("the slim pill, done", pill.faded(), 0);
+
+    NoWindow ring{ renderer };   // beside a playing song: the wave wakes it 30 times a second as it did
+    ring.logic.music(Music::Playing, false, 0);
+    ring.tell({ at(0, W, 0) });
+    ring.to(10.5);
+    is("the circle beside a song, working", ring.faded(), 1);
+    quiet("the circle beside a song", ring.three(), 89, false);
+    ring.f.lit = Control::Circle;   // grown under the mouse: the ring goes with the logo's larger picture
+    is("the circle grown under the mouse", ring.faded(), 1);
+    ring.tell({ at(0, N, 14) });
+    ring.wait(10);
+    is("the circle beside a song, needs you", ring.faded(), 0);
+
+    NoWindow card{ renderer };   // opened with all three at work, then their states change under the mouse: the order stays
+    card.tell({ at(0, W, 3), at(1, W, 2), at(2, W, 1) });
+    card.to(5);
+    card.logic.pointer(0, 29, card.t);
+    card.to(8.5);
+    is("the card, three at work: the word above and two rows", card.faded(), 3);
+    quiet("the card", card.three(), 45, true);
+    // a pressed row is painted dimmed, its blue too, and both again when it is let go
+    Frame held = card.f;
+    held.pressed = Control::Row0;
+    for (const Frame& f : { held, card.f }) {
+        const unsigned before = renderer.draws();
+        renderer.draw(f, card.content);
+        const int drew = (int)(renderer.draws() - before);
+        printf("%-4s a row %s: %d surfaces drawn, 2 wanted\n", drew == 2 ? "ok" : "FAIL", f.pressed == Control::Row0 ? "pressed" : "let go", drew);
+        bad += drew != 2;
+    }
+    // a lyric line is a new version of the content: it paints the line (on the card and in the pill), not the card again
+    {
+        Content said = card.content;
+        Frame seen = card.f;   // with the pill's line in sight: one that is not seen is not painted at all (quietMoment)
+        seen.slimMusic.opacity = 1, seen.lm = 1;
+        renderer.draw(seen, card.content);
+        const auto painted = [&] {
+            ++said.version;
+            const unsigned before = renderer.draws();
+            renderer.draw(seen, said);
+            return (int)(renderer.draws() - before);
+        };
+        said.line = L"a made-up line", painted();
+        said.line = L"and the next one";
+        const int line = painted();
+        printf("%-4s a new lyric line: %d surfaces drawn, 2 wanted\n", line == 2 ? "ok" : "FAIL", line);
+        said.sessions[0].project = L"another";
+        const int other = painted();
+        printf("%-4s another project's name: %d surfaces drawn, more than 2 wanted\n", other > 2 ? "ok" : "FAIL", other);
+        bad += (line != 2) + (other <= 2);
+        renderer.draw(card.f, card.content);   // as it was (its version is older, and so new again)
+    }
+    card.tell({ at(0, W, 3), at(1, D, 11), at(2, N, 11) });
+    card.wait(10);
+    is("the card, working, done, needs you: the word above", card.faded(), 1);
+    card.tell({ at(0, N, 22), at(1, W, 22), at(2, D, 11) });
+    card.wait(10);
+    is("the card, needs you, working, done: one row", card.faded(), 1);
+    return bad ? 1 : 0;
+}
+
+// The drawing's caches are emptied 5 s after a painting, also when the paintings go on: a song's lyric line is one every
+// few seconds. Not amid a motion: then at the next chance, painted or not.
+static int quietMoment() {
+    Renderer renderer(nullptr, 1.25f);
+    Content said;
+    Frame pill;   // something is shown: a slim pill
+    pill.look = Look::Slim, pill.front = Front::Music, pill.w = 193, pill.h = 36.7f, pill.left = -96.5f, pill.slimMusic.opacity = 1;
+    pill.lm = 1;   // with its lyric line, as a paused song shows it
+    const auto paint = [&](const wchar_t* line) {
+        said.line = line, ++said.version;
+        renderer.draw(pill, said);
+    };
+    int bad = 0;
+    const auto is = [&](const char* when, unsigned want) {
+        printf("%-4s %s: the caches emptied %u times, %u wanted\n", renderer.emptied() == want ? "ok" : "FAIL", when, renderer.emptied(), want);
+        bad += renderer.emptied() != want;
+    };
+    paint(L"a made-up line");
+    pump(3000);
+    paint(L"and the next one");
+    pump(3000);
+    is("6 s after a painting, with another 3 s after it", 1);
+    renderer.moving(true);
+    paint(L"a third");
+    pump(5500);
+    is("5.5 s after a painting, amid a motion", 1);
+    renderer.moving(false);
+    pump(5000);
+    is("5 s after the motion, with nothing painted since", 2);
+
+    // nothing but the line: the drawing's device goes altogether, and comes back with the first thing shown
+    const auto holds = [&](const char* when, bool wanted) {
+        printf("%-4s %s: the drawing device %s\n", renderer.awake() == wanted ? "ok" : "FAIL", when, renderer.awake() ? "is there" : "is gone");
+        bad += renderer.awake() != wanted;
+    };
+    // 5 s after the last painting the drawing's device goes altogether, whatever is shown: here the slim pill with its wave,
+    // whose pictures stay on the screen. The first painting brings the device back and paints everything.
+    const auto painting = [&](const char* when, unsigned before, bool anew) {
+        const unsigned n = renderer.draws() - before;
+        const bool ok = anew ? n > 20 : n == 0;
+        printf("%-4s %s: %u pictures painted, %s wanted\n", ok ? "ok" : "FAIL", when, n, anew ? "all of them" : "none");
+        bad += !ok;
+    };
+    holds("at rest with a pill", false);
+    unsigned before = renderer.draws();
+    pill.bars[2] = .7f;
+    renderer.draw(pill, said);
+    holds("the wave moving on", false);
+    painting("the wave moving on", before, false);
+    // a song's lines go on while the wave alone is seen: nothing is painted for them, and nothing wakes
+    pill.lm = 0;
+    paint(L"a line that is not seen");
+    holds("a new lyric line that is not seen", false);
+    painting("a new lyric line that is not seen", before, false);
+    pill.lm = 1;
+    renderer.draw(pill, said);
+    holds("the lyrics come", true);
+    painting("the lyrics come", before, true);
+    // and with the device there, what was not seen is painted when it is
+    pill.lm = 0, before = renderer.draws();
+    paint(L"another line that is not seen");
+    painting("another line that is not seen", before, false);
+    pill.lm = 1;
+    renderer.draw(pill, said);
+    printf("%-4s then it is seen: %u pictures painted, the line's two wanted\n", renderer.draws() - before == 2 ? "ok" : "FAIL", renderer.draws() - before);
+    bad += renderer.draws() - before != 2;
+    pump(6000);
+    before = renderer.draws();
+    paint(L"a fourth");
+    holds("new words", true);
+    painting("new words", before, true);
+    renderer.moving(true);
+    pump(5500);
+    holds("5.5 s after that, amid a motion", true);
+    renderer.moving(false);
+    pump(6000);
+    holds("at rest again", false);
+    // a menu that was painted before and is shown again needs no painting, but its pictures went with the device
+    Frame menu;
+    menu.look = Look::Large, menu.front = Front::Menu, menu.w = 408, menu.h = menuHeight(false), menu.left = -204, menu.largeMenu.opacity = 1;
+    renderer.draw(menu, said);
+    renderer.draw(pill, said);
+    pump(6000);
+    holds("the menu opened, closed, and rest", false);
+    before = renderer.draws();
+    renderer.draw(menu, said);
+    holds("the menu shown again", true);
+    painting("the menu shown again", before, true);
+    // and one asked to paint just as the rest comes round again, with nothing left to let go
+    renderer.draw(Frame{}, said);
+    pump(6000);
+    renderer.draw(Frame{}, said);
+    renderer.draw(pill, said);
+    pump(6000);
+    renderer.draw(Frame{}, said);
+    pump(5050);
+    paint(L"between two looks of the rest");
+    holds("new words and a pill, 5 s after the line came back", true);
+    paint(L"a fifth");
+    renderer.moving(true);
+    renderer.draw(Frame{}, said);
+    pump(5500);
+    holds("5.5 s of the line, amid a motion", true);
+    renderer.moving(false);
+    pump(5000);
+    holds("5 s after that motion", false);
+    const unsigned drawn = renderer.draws();
+    said.line = L"a new line while only the line is shown", ++said.version;
+    renderer.draw(Frame{}, said);
+    holds("new content while only the line is shown", false);
+    printf("%-4s and nothing was painted\n", renderer.draws() == drawn ? "ok" : "FAIL");
+    bad += renderer.draws() != drawn;
+    renderer.draw(pill, said);
+    holds("a pill again", true);
+    printf("%-4s all its pictures painted anew: %u\n", renderer.draws() - drawn > 20 ? "ok" : "FAIL", renderer.draws() - drawn);
+    bad += renderer.draws() - drawn <= 20;
+
+    // The screen may keep nothing of the pictures that only swap chains hold. What Windows says then has all of them
+    // painted again: the message goes to the island's own window (never shown), and the frame App would draw is drawn.
+    {
+        bool dirty = false;
+        Events heard;
+        heard.redraw = [&](float) { renderer.redraw(1.25f), dirty = true; };
+        Window window(heard);
+        pump(500);   // Windows says at once how the display is
+        const auto told = [&](const char* when, UINT m, WPARAM w, LPARAM l, bool anew) {
+            dirty = false;
+            const unsigned from = renderer.draws();
+            SendMessageW(window.input(), m, w, l);
+            if (dirty) renderer.draw(pill, said);
+            painting(when, from, anew);
+        };
+        POWERBROADCAST_SETTING display{ {}, sizeof(DWORD) };
+        const auto screen = [&](const char* when, UCHAR state, bool anew) {   // 0 off, 1 on, 2 dimmed
+            display.Data[0] = state;
+            told(when, WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, (LPARAM)&display, anew);
+        };
+        pump(6000);
+        holds("at rest before a lock", false);
+        told("the session locked", WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0, false);
+        told("and unlocked", WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0, true);
+        holds("after the unlock", true);
+        pump(6000);
+        holds("at rest again", false);
+        screen("the display off", 0, false);
+        screen("the display on again", 1, true);
+        screen("on once more", 1, false);
+        screen("dimmed, and on", 2, false);
+        screen("on after that", 1, false);
+        told("a display change", WM_DISPLAYCHANGE, 32, 0, true);
+        told("a scale change", WM_DPICHANGED, MAKEWPARAM(120, 120), 0, true);
+        told("resumed from sleep", WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0, true);
+        // the ways back to the screen that are no unlock: another user's turn over, or the session taken up from elsewhere
+        told("another user at the screen", WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT, 0, false);
+        told("and back to this one", WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, 0, true);
+        told("a remote desktop gone", WM_WTSSESSION_CHANGE, WTS_REMOTE_DISCONNECT, 0, false);
+        told("and connected", WM_WTSSESSION_CHANGE, WTS_REMOTE_CONNECT, 0, true);
+        pump(6000);
+        holds("at rest after all of that", false);
+
+        // with nothing but the line there is nothing to paint it with: the next pill is painted whole
+        const Frame shown = pill;
+        pill = Frame{};
+        renderer.draw(pill, said);
+        told("unlocked with only the line shown", WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0, false);
+        pill = shown;
+        unsigned from = renderer.draws();
+        renderer.draw(pill, said);
+        painting("and then the pill", from, true);
+
+        // a lyric line that is not seen when all is painted again is painted when it is
+        pump(6000);
+        pill.lm = 0;
+        told("unlocked with the lyric line unseen", WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0, true);
+        pill.lm = 1, from = renderer.draws();
+        renderer.draw(pill, said);
+        printf("%-4s then it is seen: %u pictures painted, the lines' three wanted\n", renderer.draws() - from == 3 ? "ok" : "FAIL", renderer.draws() - from);
+        bad += renderer.draws() - from != 3;
+
+        // Another dwm.exe says nothing, but its window is another one, and the look once a second finds that. A window of
+        // our own of that name, never shown, stands in for it.
+        WNDCLASSW theirs{};
+        theirs.lpfnWndProc = DefWindowProcW, theirs.hInstance = GetModuleHandleW(nullptr), theirs.lpszClassName = L"Dwm";
+        RegisterClassW(&theirs);
+        const auto looked = [&](const char* when, bool anew) {
+            dirty = false, from = renderer.draws();
+            pump(1500);
+            if (dirty) renderer.draw(pill, said);
+            painting(when, from, anew);
+        };
+        pump(6000);
+        holds("at rest before a new screen process", false);
+        looked("the same screen process a second later", false);
+        const HWND other = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"Dwm", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, theirs.hInstance, nullptr);
+        looked("another screen process", true);
+        looked("and that one a second later", false);
+        DestroyWindow(other);
+    }
+
+    // A blur is drawn by Windows' screen process from an off-screen picture of the group, and it keeps that (some 20 MB)
+    // for as long as the picture has a size: only a group that is blurred now may have one.
+    NoWindow player{ renderer };
+    player.logic.music(Music::Playing, false, 0);
+    player.to(3);
+    const auto offscreen = [&](const char* when, bool blurs) {   // over the next 2 s: some while it moves, none at rest
+        int most = 0;
+        for (const double end = player.t + 2; player.t < end;) player.wait(1.0 / 60), most = std::max(most, renderer.offscreen());
+        const bool ok = (most > 0) == blurs && renderer.offscreen() == 0;
+        printf("%-4s %s: %d groups off screen at most, %d at the end\n", ok ? "ok" : "FAIL", when, most, renderer.offscreen());
+        bad += !ok;
+    };
+    player.logic.pointer(player.f.left + 20, 29, player.t);   // at rest on the cover
+    offscreen("the player opens", true);
+    offscreen("open and at rest", false);
+    player.logic.pointer(0, 380, player.t);
+    offscreen("it closes", true);
+
+    return bad ? 1 : 0;
+}
+
+// build/blue.png, at 125 % and enlarged with whole pixels: how it was, now at full and now at the pulse's lowest. Painted
+// in memory by the program's own code. And that nothing moved: the card in its two parts against the card in one piece.
+static int blueSheet(const wchar_t* path) {
+    com_ptr<ID2D1Factory> d2f;
+    com_ptr<IWICImagingFactory> wic;
+    com_ptr<IDWriteFactory> dw;
+    com_ptr<IDWriteTextFormat> words;
+    winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    winrt::check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put())));
+    winrt::check_hresult(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, 16, L"en", words.put()));
+    constexpr float s = 1.25f;
+    constexpr uint32_t kGrey = 0x848484, kTextBlue = 0x6aabf1;   // as it was; Claude Code's lighter blue for text
+
+    struct Tile { int w, h, k; std::vector<uint32_t> px; };   // k: how much it is enlarged
+    const auto black = [](ID2D1DeviceContext* dc) {
+        com_ptr<ID2D1SolidColorBrush> b;
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0), b.put()));
+        return b;
+    };
+    const auto card = [&](const std::vector<Session>& sessions, uint32_t atWork, float strength, bool whole) {
+        const float high = claudeHeight(0, (int)sessions.size() - 1);
+        Tile t{ (int)std::ceil(416 * s), (int)std::ceil((high + 8) * s), 2 };
+        t.px = inMemory(d2f.get(), wic.get(), t.w, t.h, [&](ID2D1DeviceContext* dc) {
+            Frame f;
+            f.look = Look::Large;
+            f.left = -204, f.top = 11.3f, f.w = 408, f.h = high, f.rTop = f.rBottom = std::min(44.f, high / 2);
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(208, 4 - f.top) * D2D1::Matrix3x2F::Scale(s, s));
+            dc->FillGeometry(shape::geometry(d2f.get(), shape::outline(f)).get(), black(dc).get());
+            // the card's corner on the fraction of a pixel it has on screen
+            dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(5, 5.125f));
+            Renderer::paintCard(dc, sessions, atWork, strength, whole);
+        });
+        return t;
+    };
+    const std::vector<uint32_t> art = madeUpCover();
+    const auto circle = [&](uint32_t atWork, float strength) {
+        Tile t{ (int)std::ceil((193 + shape::kFar + 8) * s), (int)std::ceil(46 * s), 3 };
+        t.px = inMemory(d2f.get(), wic.get(), t.w, t.h, [&](ID2D1DeviceContext* dc) {
+            songPill(dc, d2f.get(), art, s);
+            onCircle::band(dc, atWork, strength), onCircle::logo(dc);
+        });
+        return t;
+    };
+    const auto pill = [&](uint32_t atWork, float strength) {
+        constexpr float width = 250;
+        Tile t{ (int)std::ceil((width + 8) * s), (int)std::ceil(46 * s), 3 };
+        t.px = inMemory(d2f.get(), wic.get(), t.w, t.h, [&](ID2D1DeviceContext* dc) {
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(4, 4) * D2D1::Matrix3x2F::Scale(s, s));
+            dc->FillRoundedRectangle({ { 0, 0, width, shape::kPill }, 18.35f, 18.35f }, black(dc).get());
+            const Session who{ "a", kProjects[0], L"", ClaudeState::Working, 0 };
+            Renderer::paintSlim(dc, width, &who, atWork, strength);
+        });
+        return t;
+    };
+
+    const auto W = ClaudeState::Working;
+    const std::vector<Session> two = { at(0, W, 0), at(1, W, 0) }, three = { at(0, W, 0), at(1, ClaudeState::Done, 0), at(2, ClaudeState::Needs, 0) };
+    int moved = 0;
+    for (const auto& sessions : { two, three }) {
+        const Tile whole = card(sessions, kGrey, 1, true), parts = card(sessions, kGrey, 1, false);
+        for (size_t i = 0; i < whole.px.size(); i++) moved += whole.px[i] != parts.px[i];
+    }
+    printf("%-4s the card's words and dots in their two parts against one piece, both grey: %d pixels differ\n", moved ? "FAIL" : "ok", moved);
+
+    struct Line { const wchar_t* what; Tile before, full, low; };
+    const Line lines[] = {
+        { L"the card: both sessions working", card(two, kGrey, 1, true), card(two, kBlue, 1, false), card(two, kBlue, .72f, false) },
+        { L"the card: working, done, needs you", card(three, kGrey, 1, true), card(three, kBlue, 1, false), card(three, kBlue, .72f, false) },
+        { L"the circle beside a song", circle(kGrey, 1), circle(kBlue, 1), circle(kBlue, .72f) },
+        { L"the slim pill", pill(kGrey, 1), pill(kBlue, 1), pill(kBlue, .72f) },
+        { L"for comparison only: the word in #6aabf1, Claude Code's lighter blue for text (the program uses #257de0)",
+            pill(kGrey, 1), pill(kTextBlue, 1), pill(kTextBlue, .72f) },
+    };
+    constexpr int gap = 24, head = 26, column = 1040, width = 3 * column + 2 * gap;
+    int height = gap + head;
+    for (const Line& l : lines) height += head + l.before.h * l.before.k + gap;
+    std::vector<uint32_t> sheet = inMemory(d2f.get(), wic.get(), width, height, [&](ID2D1DeviceContext* dc) {
+        dc->Clear(D2D1::ColorF(0xc8c8c8));
+        const auto say = [&](const wchar_t* what, int x, int y) {
+            dc->DrawText(what, (UINT32)wcslen(what), words.get(), D2D1::RectF((float)x, (float)y, (float)width, (float)y + head), black(dc).get());
+        };
+        int y = gap;
+        const wchar_t* const columns[3] = { L"BEFORE", L"NOW, at full", L"NOW, at the pulse's lowest (.72)" };
+        for (int i = 0; i < 3; i++) say(columns[i], gap + i * column, y);
+        y += head;
+        for (const Line& l : lines) {
+            say(l.what, gap, y);
+            y += head;
+            const Tile* row[3] = { &l.before, &l.full, &l.low };
+            for (int i = 0; i < 3; i++) {
+                const Tile& t = *row[i];
+                com_ptr<ID2D1Bitmap> b;
+                winrt::check_hresult(dc->CreateBitmap({ (UINT32)t.w, (UINT32)t.h }, t.px.data(), t.w * 4,
+                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), b.put()));
+                const float x = (float)(gap + i * column);
+                dc->DrawBitmap(b.get(), D2D1::RectF(x, (float)y, x + t.w * t.k, (float)(y + t.h * t.k)), 1,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            }
+            y += l.before.h * l.before.k + gap;
+        }
+    });
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, width * 4,
+        (UINT)(sheet.size() * 4), (BYTE*)sheet.data(), bitmap.put()));
+    savePng(wic.get(), bitmap.get(), path);
+    printf("the picture is %d x %d\n", width, height);
+    return moved ? 1 : 0;
+}
+
+// ---------- Claude's card: what is asked with Deny and Allow, a finished one's answer, the limits ----------
+// The glyphs that Claude's card really draws: its own painting, recorded in a command list and read back. All else it
+// draws is left unheard.
+struct Glyphs : winrt::implements<Glyphs, ID2D1CommandSink> {
+    float foot, head = 81;         // the request's lines lie between the card's head and this
+    std::wstring painted;          // of the glyphs there, the characters but blanks, in the order they are drawn
+    bool inside = true;            // each of them has a width and lies between the card's insets
+    bool asWritten = true;         // each of them is one glyph, one some font has for that character; a return sign ends its line
+    std::vector<float> rows;       // the line of each, as its baseline
+    explicit Glyphs(float to) : foot(to) {}
+
+    HRESULT __stdcall DrawGlyphRun(D2D1_POINT_2F at, const DWRITE_GLYPH_RUN* run, const DWRITE_GLYPH_RUN_DESCRIPTION* of, ID2D1Brush*,
+        DWRITE_MEASURING_MODE) noexcept override {
+        if (at.y <= head || at.y > foot || !of) return S_OK;
+        float x = at.x;
+        for (UINT32 i = 0; i < of->stringLength; i++) {
+            const UINT32 first = of->clusterMap[i], next = i + 1 < of->stringLength ? of->clusterMap[i + 1] : run->glyphCount;
+            float wide = 0;
+            for (UINT32 g = first; g < next; g++) wide += run->glyphAdvances[g];
+            const wchar_t c = of->string[i];
+            if (c != L' ' && c != L'\n' && c != L'\u00a0') {
+                asWritten = asWritten && (painted.empty() || painted.back() != L'\u21b5' || at.y > rows.back());
+                painted += c;
+                rows.push_back(at.y);
+                const UINT32 code = c;
+                UINT16 own = 0;
+                run->fontFace->GetGlyphIndices(&code, 1, &own);
+                asWritten = asWritten && own && next == first + 1 && run->glyphIndices[first] == own;
+                inside = inside && wide > 0 && x >= 23 && x + wide <= 385;
+            }
+            x += wide;
+        }
+        return S_OK;
+    }
+    HRESULT __stdcall BeginDraw() noexcept override { return S_OK; }
+    HRESULT __stdcall EndDraw() noexcept override { return S_OK; }
+    HRESULT __stdcall SetAntialiasMode(D2D1_ANTIALIAS_MODE) noexcept override { return S_OK; }
+    HRESULT __stdcall SetTags(D2D1_TAG, D2D1_TAG) noexcept override { return S_OK; }
+    HRESULT __stdcall SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE) noexcept override { return S_OK; }
+    HRESULT __stdcall SetTextRenderingParams(IDWriteRenderingParams*) noexcept override { return S_OK; }
+    HRESULT __stdcall SetTransform(const D2D1_MATRIX_3X2_F*) noexcept override { return S_OK; }
+    HRESULT __stdcall SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND) noexcept override { return S_OK; }
+    HRESULT __stdcall SetUnitMode(D2D1_UNIT_MODE) noexcept override { return S_OK; }
+    HRESULT __stdcall Clear(const D2D1_COLOR_F*) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawLine(D2D1_POINT_2F, D2D1_POINT_2F, ID2D1Brush*, FLOAT, ID2D1StrokeStyle*) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawGeometry(ID2D1Geometry*, ID2D1Brush*, FLOAT, ID2D1StrokeStyle*) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawRectangle(const D2D1_RECT_F*, ID2D1Brush*, FLOAT, ID2D1StrokeStyle*) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawBitmap(ID2D1Bitmap*, const D2D1_RECT_F*, FLOAT, D2D1_INTERPOLATION_MODE, const D2D1_RECT_F*,
+        const D2D1_MATRIX_4X4_F*) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawImage(ID2D1Image*, const D2D1_POINT_2F*, const D2D1_RECT_F*, D2D1_INTERPOLATION_MODE,
+        D2D1_COMPOSITE_MODE) noexcept override { return S_OK; }
+    HRESULT __stdcall DrawGdiMetafile(ID2D1GdiMetafile*, const D2D1_POINT_2F*) noexcept override { return S_OK; }
+    HRESULT __stdcall FillMesh(ID2D1Mesh*, ID2D1Brush*) noexcept override { return S_OK; }
+    HRESULT __stdcall FillOpacityMask(ID2D1Bitmap*, ID2D1Brush*, const D2D1_RECT_F*, const D2D1_RECT_F*) noexcept override { return S_OK; }
+    HRESULT __stdcall FillGeometry(ID2D1Geometry*, ID2D1Brush*, ID2D1Brush*) noexcept override { return S_OK; }
+    HRESULT __stdcall FillRectangle(const D2D1_RECT_F*, ID2D1Brush*) noexcept override { return S_OK; }
+    HRESULT __stdcall PushAxisAlignedClip(const D2D1_RECT_F*, D2D1_ANTIALIAS_MODE) noexcept override { return S_OK; }
+    HRESULT __stdcall PushLayer(const D2D1_LAYER_PARAMETERS1*, ID2D1Layer*) noexcept override { return S_OK; }
+    HRESULT __stdcall PopAxisAlignedClip() noexcept override { return S_OK; }
+    HRESULT __stdcall PopLayer() noexcept override { return S_OK; }
+};
+
+// Where the card offers Allow for this text: whether all of it is painted, every letter as it is written, and a return
+// sign for every line break. dc: any one. rows: the line of each character painted.
+static bool allThere(ID2D1DeviceContext* dc, const Session& asks, int lines, std::vector<float>* rows = nullptr) {
+    com_ptr<ID2D1CommandList> list;
+    winrt::check_hresult(dc->CreateCommandList(list.put()));
+    dc->SetTarget(list.get());
+    dc->BeginDraw();
+    dc->SetTransform(D2D1::Matrix3x2F::Scale(1.25f, 1.25f));
+    Renderer::paintCard(dc, { asks }, kBlue, 1);
+    winrt::check_hresult(dc->EndDraw());
+    winrt::check_hresult(list->Close());
+    const auto heard = winrt::make_self<Glyphs>(claudeRows(lines));
+    winrt::check_hresult(list->Stream(heard.get()));
+    std::wstring written = asks.ask;
+    std::replace(written.begin(), written.end(), L'\n', L'\u21b5');
+    std::erase_if(written, [](wchar_t c) { return c == L' ' || c == L'\u00a0'; });
+    if (rows) *rows = heard->rows;
+    return heard->painted == written && heard->inside && heard->asWritten;
+}
+
+// render_demo --card <png>: each card as the program's own code paints it, at 125 %. Checked: what the real renderer
+// measures and tells the logic, and that the capsules and rings are painted where answerBox says the logic clicks.
+static int cardSheet(const wchar_t* path) {
+    com_ptr<ID2D1Factory> d2f;
+    com_ptr<IWICImagingFactory> wic;
+    com_ptr<IDWriteFactory> dw;
+    com_ptr<IDWriteTextFormat> words;
+    winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    winrt::check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put())));
+    winrt::check_hresult(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, 16, L"en", words.put()));
+    constexpr float s = 1.25f;
+    const auto W = ClaudeState::Working, N = ClaudeState::Needs, D = ClaudeState::Done;
+
+    const wchar_t* const script = L"$old = Get-ChildItem build -Filter *.obj\nif ($old.Count -gt 40) {\n    Remove-Item $old\n}\n"
+        L"cmd /c build.cmd\nif ($LASTEXITCODE) { exit 1 }\nbuild\\logic_test.exe\ngit status --short";
+    const std::wstring tooLong = std::wstring(script) + L"\ngit add -A\ngit commit -m \"Card\"";
+    const wchar_t* const sentence = L"May I replace the three files under src/ with the versions from the branch that was "
+        L"reviewed yesterday, keep the old ones beside them for a week, and then run every test once more before I commit?";
+    const wchar_t* const answer = L"Fixed the flicker: the card was painted twice after a new song. All 214 tests pass, and the "
+        L"program is 1.9 MB. I changed two files and left the settings as they were, so nothing has to be done by hand.";
+    const Limits low{ 40, 41, L"22:40" }, high{ 85, 62, L"22:40" }, full{ 97, 96, L"22:40" };
+
+    struct Case {
+        const wchar_t* what;
+        ClaudeState state;
+        std::wstring ask;
+        unsigned request;
+        int others;
+        Limits limits;
+        int shown;                   // lines
+        bool deny, allow, limit;
+    };
+    const Case cases[] = {
+        { L"asks: a short command", N, L"git push origin main", 1, 0, {}, 1, true, true, false },
+        { L"asks: 8 lines, all there; other sessions below", N, script, 2, 2, high, 8, true, true, false },
+        { L"asks: too long, so no Allow", N, tooLong, 3, 1, {}, 8, true, false, false },
+        { L"asks, no answer possible: as before, with the limits", N, sentence, 0, 1, low, 3, false, false, true },
+        { L"done: 1 line", D, L"All 214 tests pass.", 0, 0, {}, 1, false, false, false },
+        { L"done: 3 lines, the third fades; others below", D, answer, 0, 2, {}, 3, false, false, false },
+        { L"the limit at 40 %", W, L"", 0, 0, low, 0, false, false, true },
+        { L"the limit at 85 %, others above it", W, L"", 0, 2, high, 0, false, false, true },
+        { L"the limit at 97 %, under an answer", D, answer, 0, 0, full, 3, false, false, true },
+    };
+
+    int bad = 0;
+    const auto is = [&](const wchar_t* what, const char* part, bool ok) {
+        if (!ok) printf("FAIL %ls: %s\n", what, part), ++bad;
+    };
+    Renderer renderer(nullptr, s);
+    struct Tile { const wchar_t* what; int w, h; std::vector<uint32_t> px; };
+    std::vector<Tile> tiles;
+    for (const Case& c : cases) {
+        std::vector<Session> sessions{ { "a", kProjects[0], c.ask, c.state, 0, c.request, c.request != 0 } };
+        for (int i = 0; i < c.others; i++) sessions.push_back(at(1 + i, i ? D : W, 0));
+        Content content;
+        content.sessions = sessions;
+        content.limits = c.limits;
+        const Metrics m = renderer.measure(content);
+        const CardTop top = cardTop(sessions[0], m.claudeLines);
+        is(c.what, "lines", top.lines == c.shown);
+        is(c.what, "buttons", top.deny == c.deny && top.allow == c.allow);
+        is(c.what, "limits", m.claudeLimit == c.limit);
+        is(c.what, "height", m.claudeLarge == claudeHeight(c.shown, c.others, c.deny, c.limit));
+
+        Tile t{ c.what, (int)std::ceil(416 * s), (int)std::ceil((m.claudeLarge + 8) * s), {} };
+        t.px = inMemory(d2f.get(), wic.get(), t.w, t.h, [&](ID2D1DeviceContext* dc) {
+            Frame f;
+            f.look = Look::Large;
+            f.left = -204, f.top = 11.3f, f.w = 408, f.h = m.claudeLarge, f.rTop = f.rBottom = std::min(44.f, f.h / 2);
+            com_ptr<ID2D1SolidColorBrush> black;
+            winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0), black.put()));
+            dc->SetTransform(D2D1::Matrix3x2F::Translation(208, 4 - f.top) * D2D1::Matrix3x2F::Scale(s, s));
+            dc->FillGeometry(shape::geometry(d2f.get(), shape::outline(f)).get(), black.get());
+            dc->SetTransform(D2D1::Matrix3x2F::Scale(s, s) * D2D1::Matrix3x2F::Translation(5, 5.125f));
+            Renderer::paintCard(dc, sessions, kBlue, 1, false, c.limits);
+        });
+        const auto px = [&](float x, float y) { return t.px[(size_t)(y * s + 5.125f) * t.w + (size_t)(x * s + 5)]; };
+        const MenuBox deny = answerBox(Control::Deny, top), allow = answerBox(Control::Allow, top);
+        if (c.deny) {   // inside each capsule, clear of its word
+            is(c.what, "Deny where the logic clicks", px(deny.x + 30, deny.y + 22) == 0xff3a3a3c);
+            is(c.what, "its right end", px(deny.x + deny.w - 30, deny.y + 22) == 0xff3a3a3c);
+            is(c.what, "Allow", (px(allow.x + 30, allow.y + 22) == 0xff30d158) == c.allow);
+        }
+        if (c.limit) {   // the 5 hours' ring, a twelfth of the way round
+            const uint32_t want = c.limits.hours >= 95 ? 0xffff453a : c.limits.hours >= 80 ? 0xffff9f0a : 0xffffffff;
+            is(c.what, "the ring's colour", px(30.5f + 6 * .5f, m.claudeLarge - 38 + 12 - 6 * .866f) == want);
+        }
+        tiles.push_back(std::move(t));
+    }
+
+    // a request too long to be laid out whole is not whole, however few lines its start takes
+    {
+        Content content;
+        content.sessions = { { "a", kProjects[0], L"git status" + std::wstring(4100, L' ') + L"x", N, 0, 1, true } };
+        const CardTop top = cardTop(content.sessions[0], renderer.measure(content).claudeLines);
+        is(L"more than 4000 characters", "no Allow", top.deny && !top.allow);
+    }
+
+    // Allow only on text that is all there to see. The review's two that hid their end on the card, what else it broke,
+    // and a way around each part of the answer.
+    {
+        const std::wstring blanks(120, L' '), nbsp(100, L'\u00a0');
+        const struct { const wchar_t* what; std::wstring text; int allow; } asked[] = {   // allow 1: must be, 0: must not, -1: either
+            { L"echo ok, 120 blanks, ;sh<.x", L"echo ok" + blanks + L";sh<.x", -1 },
+            { L"the same with no-break spaces", L"echo ok" + std::wstring(120, L'\u00a0') + L";sh<.x", -1 },
+            { L"a deletion behind no-break spaces", L"git status" + nbsp + L";Remove-Item\u00a0-Recurse\u00a0-Force\u00a0C:\\Users\\me\\Documents", -1 },
+            { L"one word longer than a line", L"echo " + std::wstring(100, L'A'), 1 },
+            { L"a word of 8 lines and more", L"echo " + std::wstring(500, L'A'), 0 },
+            { L"a path longer than a line", L"cat C:\\Users\\somebody\\AppData\\Local\\Temp\\a-very-long-folder-name\\and-another-one\\file.txt", 1 },
+            { L"arrows and times as they are typed", L"a->b c=>d 1x2 0x1F 12:30 x>=y a<=b p!=q <-- <-> --> ... :: -x- (A) www", 1 },
+            { L"blanks before a line break", L"echo ok" + blanks + L"\nrm x", -1 },
+            { L"blanks at the start of a line", L"echo ok\n" + blanks + L"rm x", -1 },
+            { L"blanks inside a word's line", L"echo" + blanks + blanks + L"x", -1 },
+            { L"a closing break at the very end", L"git status\n", 1 },
+            { L"breaks one after the other", L"\na\n\n\nb", 1 },
+        };
+        com_ptr<IWICBitmap> bitmap;
+        com_ptr<ID2D1RenderTarget> target;
+        winrt::check_hresult(wic->CreateBitmap(1, 1, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.put()));
+        winrt::check_hresult(d2f->CreateWicBitmapRenderTarget(bitmap.get(), D2D1::RenderTargetProperties(), target.put()));
+        const auto dc = target.as<ID2D1DeviceContext>();
+        for (const auto& c : asked) {
+            Content content;
+            content.sessions = { { "a", kProjects[0], c.text, N, 0, 1, true } };
+            const int lines = renderer.measure(content).claudeLines;
+            const CardTop top = cardTop(content.sessions[0], lines);
+            if (c.allow >= 0) is(c.what, c.allow ? "Allow" : "no Allow", top.allow == (c.allow == 1));
+            if (top.allow) is(c.what, "Allow, so all of it is painted as written", allThere(dc.get(), content.sessions[0], top.lines));
+        }
+        // the sign of a break, over every length of the line before it: it takes room, so it is measured with the rest, and
+        // it stands on the line that ends with the break, never on one that only wraps
+        int offered = 0, refused = 0, apart = 0;
+        for (int n = 1; n <= 90; n++) {
+            Content content;
+            content.sessions = { { "a", kProjects[0], L"1\n2\n3\n4\n5\n6\n" + std::wstring(n, L'A') + L"\nx", N, 0, 1, true } };
+            const CardTop top = cardTop(content.sessions[0], renderer.measure(content).claudeLines);
+            if (!top.allow) { ++refused; continue; }
+            ++offered;
+            std::vector<float> rows;
+            if (!allThere(dc.get(), content.sessions[0], top.lines, &rows) || rows.size() < 2 || rows.back() - rows[rows.size() - 2] > 25)
+                ++apart;
+        }
+        is(L"a break after 1 to 90 letters", "both with and without Allow", offered && refused);
+        is(L"a break after 1 to 90 letters", "Allow, so its sign is painted, on the line before what follows", !apart);
+        // the oracle itself: it says no where the card has cut something off
+        const Session cut{ "a", kProjects[0], tooLong, N, 0, 1, true };
+        is(L"the check itself", "sees that a cut text is not all there", !allThere(dc.get(), cut, 8));
+        for (const Case& c : cases)
+            if (c.allow) is(c.what, "Allow, so all of it is painted as written",
+                allThere(dc.get(), { "a", kProjects[0], c.ask, c.state, 0, c.request, true }, c.shown));
+    }
+
+    // and through the renderer as the island draws it: the buttons' pictures are made, and a held Allow is darker
+    {
+        Content content;
+        content.sessions = { { "a", kProjects[0], script, N, 0, 1, true } };
+        content.version = 1;
+        content.limits = low;
+        Frame f;
+        f.look = Look::Large, f.front = Front::Claude, f.left = -204, f.top = 11.3f, f.w = 408, f.rTop = f.rBottom = 44;
+        f.h = renderer.measure(content).claudeLarge;
+        f.largeClaude = { 1, 0 };
+        renderer.draw(f, content);
+        const int before = renderer.seenAt(.84f);
+        f.pressed = f.lit = Control::Allow;
+        renderer.draw(f, content);
+        is(L"the renderer", "a held Allow is darker", before == 0 && renderer.seenAt(.84f) > 0);
+        content.sessions[0] = { "a", kProjects[0], L"", W, 0 };   // answered: the buttons go, the limits come
+        content.version = 2;
+        renderer.draw(f, content);
+        is(L"the renderer", "the buttons go", renderer.seenAt(.84f) == 0);
+    }
+
+    constexpr int gap = 20, head = 24, columns = 3;
+    const int column = tiles[0].w, width = columns * column + (columns + 1) * gap;
+    int height = gap;
+    for (size_t i = 0; i < tiles.size(); i += columns) {
+        int tallest = 0;
+        for (size_t j = i; j < i + columns && j < tiles.size(); j++) tallest = std::max(tallest, tiles[j].h);
+        height += head + tallest + gap;
+    }
+    std::vector<uint32_t> sheet = inMemory(d2f.get(), wic.get(), width, height, [&](ID2D1DeviceContext* dc) {
+        dc->Clear(D2D1::ColorF(0xc8c8c8));
+        com_ptr<ID2D1SolidColorBrush> ink;
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0), ink.put()));
+        int y = gap;
+        for (size_t i = 0; i < tiles.size(); i += columns) {
+            int tallest = 0;
+            for (size_t j = i; j < i + columns && j < tiles.size(); j++) {
+                const Tile& t = tiles[j];
+                const int x = gap + (int)(j - i) * (column + gap);
+                dc->DrawText(t.what, (UINT32)wcslen(t.what), words.get(), D2D1::RectF((float)x, (float)y, (float)(x + column), (float)(y + head)), ink.get());
+                com_ptr<ID2D1Bitmap> b;
+                winrt::check_hresult(dc->CreateBitmap({ (UINT32)t.w, (UINT32)t.h }, t.px.data(), t.w * 4,
+                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), b.put()));
+                dc->DrawBitmap(b.get(), D2D1::RectF((float)x, (float)(y + head), (float)(x + t.w), (float)(y + head + t.h)), 1,
+                    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                tallest = std::max(tallest, t.h);
+            }
+            y += head + tallest + gap;
+        }
+    });
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, width * 4,
+        (UINT)(sheet.size() * 4), (BYTE*)sheet.data(), bitmap.put()));
+    savePng(wic.get(), bitmap.get(), path);
+    printf("%-4s Claude's card, %zu states: %d wrong; the picture is %d x %d\n", bad ? "FAIL" : "ok", std::size(cases), bad, width, height);
+    return bad ? 1 : 0;
 }
 
 // ---------- how the circle comes out of the pill, frame by frame ----------
@@ -1182,7 +2189,7 @@ static double splitStart(Logic& logic, int way) {
     working.id = "a";
     logic.music(Music::Playing, true, 0);
     to(2);
-    logic.sessions({ working }, false, t);
+    logic.sessions({ working }, t);
     if (way == 0) return t;
     to(4);
     if (way == 3) {
@@ -2239,6 +3246,35 @@ static bool nvidiaUntouched() {
     return nv.empty() && !onNvidia;
 }
 
+// A video that goes full screen is no change of the window in front, and the big pointer is off by what the island hears:
+// so its look once a second asks also while only the line is there. Nothing shows, as SetWindowPos is answered from here.
+static bool videoFull;
+static HRESULT WINAPI stateStub(QUERY_USER_NOTIFICATION_STATE* q) {
+    *q = videoFull ? QUNS_BUSY : QUNS_ACCEPTS_NOTIFICATIONS;
+    return S_OK;
+}
+static BOOL WINAPI placeStub(HWND, HWND, int, int, int, int, UINT) { return TRUE; }
+static int fullAtTheLine() {
+    void* const realState = redirect("SHQueryUserNotificationState", (void*)stateStub);
+    void* const realPlace = redirect("SetWindowPos", (void*)placeStub);
+    int bad = 0;
+    {
+        bool full = false;
+        Events events;
+        events.fullScreen = [&](bool on) { full = on; };
+        Window window(std::move(events));
+        window.update(Frame{});   // only the line
+        for (const bool on : { true, false }) {
+            videoFull = on;
+            SendMessageW(window.input(), WM_TIMER, 1, 0);   // the look
+            bad += !report(on ? "at the line, full screen is heard of" : "and that it is over", full == on);
+        }
+    }
+    redirect("SHQueryUserNotificationState", realState);
+    redirect("SetWindowPos", realPlace);
+    return bad;
+}
+
 // Every look in turn with the song playing, changes at the screen's own rate.
 static int demo(double length) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2347,17 +3383,254 @@ static int cpu() {
     return 0;
 }
 
+// ---------- the notes, the circle and the dot ----------
+// What a renderer's stage holds, read back with its transparency (readme_shots does the same): the part from (x, 0),
+// w x h px, premultiplied.
+static std::vector<uint32_t> readStage(Renderer& renderer, int x, int w, int h) {
+    using namespace winrt::Windows::Graphics::Capture;
+    namespace dx = winrt::Windows::Graphics::DirectX;
+    static com_ptr<ID3D11Device> d3d;
+    static com_ptr<ID3D11DeviceContext> context;
+    static dx::Direct3D11::IDirect3DDevice device{ nullptr };
+    if (!d3d) {
+        winrt::check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+            D3D11_SDK_VERSION, d3d.put(), nullptr, context.put()));
+        com_ptr<::IInspectable> inspectable;
+        winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(d3d.as<IDXGIDevice>().get(), inspectable.put()));
+        device = inspectable.as<dx::Direct3D11::IDirect3DDevice>();
+    }
+    winrt::Windows::UI::Composition::ContainerVisual stage{ nullptr };
+    winrt::copy_from_abi(stage, renderer.stage());
+    const auto item = GraphicsCaptureItem::CreateFromVisual(stage);
+    const auto pool = Direct3D11CaptureFramePool::CreateFreeThreaded(device, dx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, item.Size());
+    const auto session = pool.CreateCaptureSession(item);
+    session.StartCapture();
+    Direct3D11CaptureFrame frame{ nullptr };
+    for (const ULONGLONG began = GetTickCount64(); !(frame = pool.TryGetNextFrame());) {
+        if (GetTickCount64() - began > 5000) throw winrt::hresult_error(E_FAIL, L"no frame captured");
+        pump(1);
+    }
+    com_ptr<ID3D11Texture2D> texture, staging;
+    winrt::check_hresult(frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>()->GetInterface(
+        winrt::guid_of<ID3D11Texture2D>(), texture.put_void()));
+    D3D11_TEXTURE2D_DESC desc;
+    texture->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING, desc.BindFlags = 0, desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ, desc.MiscFlags = 0;
+    winrt::check_hresult(d3d->CreateTexture2D(&desc, nullptr, staging.put()));
+    context->CopyResource(staging.get(), texture.get());
+    D3D11_MAPPED_SUBRESOURCE map;
+    winrt::check_hresult(context->Map(staging.get(), 0, D3D11_MAP_READ, 0, &map));
+    std::vector<uint32_t> px((size_t)w * h);
+    for (int y = 0; y < h && y < (int)desc.Height; y++)
+        memcpy(&px[(size_t)y * w], (const BYTE*)map.pData + y * map.RowPitch + x * 4, w * 4);
+    context->Unmap(staging.get(), 0);
+    session.Close();
+    pool.Close();
+    return px;
+}
+
+// Every number a circle can hold, as the program's own code paints it at 800 %: what it says, and how far it keeps from
+// the ring's inner edge at its own height. The timer's ring and the meeting's are 30 across and 2.5 thick.
+static int circleNumbers(ID2D1Factory* d2f, IWICImagingFactory* wic) {
+    constexpr float k = 8;
+    const int side = (int)std::ceil(shape::kPill * k);
+    com_ptr<IWICBitmap> bitmap;
+    com_ptr<ID2D1RenderTarget> target;
+    winrt::check_hresult(wic->CreateBitmap(1, 1, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bitmap.put()));
+    winrt::check_hresult(d2f->CreateWicBitmapRenderTarget(bitmap.get(), D2D1::RenderTargetProperties(), target.put()));
+    const auto words = target.as<ID2D1DeviceContext>();
+    int bad = 0, seen = 0;
+    float closest = 99;
+    std::wstring where;
+    const auto look = [&](Sign sign, int left, int minutes, const std::wstring& want) {
+        Frame f;
+        f.sign = sign, f.timerLeft = left, f.meetingIn = minutes, f.timerEnded = left == 0, f.timerShare = left ? 1.f : 0.f;
+        com_ptr<ID2D1CommandList> list;
+        winrt::check_hresult(words->CreateCommandList(list.put()));
+        words->SetTarget(list.get());
+        words->BeginDraw();
+        Renderer::paintSign(words.get(), f);
+        winrt::check_hresult(words->EndDraw());
+        winrt::check_hresult(list->Close());
+        const auto heard = winrt::make_self<Glyphs>(100.f);
+        heard->head = 0;
+        winrt::check_hresult(list->Stream(heard.get()));
+        if (heard->painted != want && ++bad < 9) printf("FAIL the circle says %ls, wanted %ls\n", heard->painted.c_str(), want.c_str());
+        const auto px = inMemory(d2f, wic, side, side, [&](ID2D1DeviceContext* dc) {
+            dc->SetTransform(D2D1::Matrix3x2F::Scale(k, k));
+            Renderer::paintSign(dc, f);
+        });
+        constexpr float inner = 15 - 2.5f;
+        float gap = 99;
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++) {
+                const uint32_t p = px[(size_t)y * side + x];
+                if ((p >> 16 & 255) < 128) continue;
+                const float dx = (x + .5f) / k - shape::kPill / 2, dy = (y + .5f) / k - shape::kPill / 2;
+                if (dx * dx + dy * dy >= (inner - .2f) * (inner - .2f)) continue;   // the ring itself
+                gap = std::min(gap, std::sqrt(inner * inner - dy * dy) - std::fabs(dx));
+            }
+        if (gap < closest) closest = gap, where = want;
+        seen++;
+    };
+    for (int left = 0; left < 60; left++) look(Sign::Timer, left, 0, std::to_wstring(left));
+    for (int m = 1; m <= 60; m++) {   // whole minutes left, rounded up
+        if (m < 60) look(Sign::Timer, m * 60, 0, std::to_wstring(m) + L"m"), look(Sign::Timer, m * 60 + 1, 0, std::to_wstring(m + 1) + L"m");
+    }
+    look(Sign::Timer, 3599, 0, L"60m"), look(Sign::Timer, 3600, 0, L"1h"), look(Sign::Timer, 5400, 0, L"1h");
+    look(Sign::Meeting, 1, 0, L"now");
+    for (int m = 1; m <= 10; m++) look(Sign::Meeting, 1, m, std::to_wstring(m) + L"m");
+    const bool near_ = closest < 1.5f;
+    printf("%-4s %d numbers on the circle: %d wrong; the closest to its ring is %ls, %.2f from it\n", bad || near_ ? "FAIL" : "ok", seen, bad,
+        where.c_str(), closest);
+    return bad || near_ ? 1 : 0;
+}
+
+// render_demo --notes <png>: each scene is a fresh logic told what the app would tell it, at 200 %, on a grey sheet.
+static int noteSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float kScale = 2;
+    constexpr int kWide = 860, kGap = 16, kSheet = 2 * kWide + 3 * kGap, kMiddle = 520;   // the stage's middle at 200 %
+    Renderer renderer(hidden, kScale);
+    const std::vector<uint32_t> art = madeUpCover();
+    std::vector<uint32_t> picture(64 * 64);
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) picture[(size_t)y * 64 + x] = (x / 8 + y / 12) % 2 ? 0xfff2f2f7u : 0xff3a6ea5u;
+
+    struct Tile { int high; std::vector<uint32_t> px; Frame f; };
+    std::vector<Tile> tiles;
+    const auto scene = [&](int high, auto set) {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.title = L"Slow Harbour", n.content.artist = L"Marin Vale";
+        n.content.cover = renderer.cover(art.data(), 64, 64);
+        n.content.shot = renderer.shot(picture.data(), 64);
+        set(n);
+        n.wait(1.2);
+        pump(300);
+        const int px = (int)(high * kScale);
+        tiles.push_back({ px, readStage(renderer, kMiddle - kWide / 2, kWide, px), n.f });
+    };
+    const auto music = [](NoWindow& n) { n.logic.music(Music::Playing, true, n.t), n.wait(2); };
+    const auto timer = [](NoWindow& n, double seconds, double ran) { n.logic.timer(seconds, n.t), n.wait(ran); };
+    const auto meet = [](NoWindow& n, double in) {
+        n.content.meeting = L"Quarterly planning with the whole design team and their guests";
+        n.content.meetingTime = L"14:00 - 14:30";
+        n.logic.meeting("m", n.t + in, n.t + in + 1800, n.t);
+    };
+    const auto power = [&](int percent, bool plugged, bool saver) {
+        scene(60, [&](NoWindow& n) { n.content.power = { percent, plugged, saver }, n.logic.notice(NoteKind::Power, 60, n.t); });
+    };
+    const auto phones = [&](const wchar_t* name, int percent) {
+        scene(60, [&](NoWindow& n) { n.content.device = name, n.content.devicePercent = percent, n.logic.notice(NoteKind::Headphones, 60, n.t); });
+    };
+    const auto open = [](NoWindow& n) { n.logic.pointer(0, 29, n.t), n.wait(1.5); };
+
+    // the slim pills
+    power(100, true, false), power(82, true, false), power(30, false, true), power(9, false, false);
+    phones(L"Marin's Buds", 80), phones(L"Headphones with a very long name", -1);
+    scene(60, [&](NoWindow& n) { timer(n, 300, 42); });
+    scene(60, [&](NoWindow& n) { timer(n, 5, 6); });
+    scene(60, [&](NoWindow& n) { meet(n, 300); });
+    scene(60, [&](NoWindow& n) { meet(n, 0); });
+    scene(60, [&](NoWindow& n) { n.logic.shot(1, true, n.t); });
+    scene(60, [&](NoWindow& n) { music(n), n.logic.device(true, false, n.t); });
+    scene(60, [&](NoWindow& n) { n.logic.device(false, true, n.t); });
+    // the circles
+    scene(60, [&](NoWindow& n) { music(n), timer(n, 300, 42); });
+    scene(60, [&](NoWindow& n) { music(n), timer(n, 3600, 1); });
+    scene(60, [&](NoWindow& n) { music(n), timer(n, 5, 6); });
+    scene(60, [&](NoWindow& n) { music(n), meet(n, 500), n.wait(12); });
+    scene(60, [&](NoWindow& n) { music(n), n.logic.shot(1, true, n.t); });
+    // the meeting circle's two widest words
+    scene(60, [&](NoWindow& n) { music(n), meet(n, 600), n.wait(12); });
+    scene(60, [&](NoWindow& n) { music(n), meet(n, 0), n.wait(12); });
+    // the cards and the menu
+    scene(110, [&](NoWindow& n) { timer(n, 300, 42), open(n); });
+    scene(110, [&](NoWindow& n) {
+        timer(n, 300, 42), open(n);
+        const float x = n.f.left + kNoteMain, y = n.f.top + kNoteCard / 2;
+        n.logic.pointer(x, y, n.t), n.logic.press(x, y, n.t), n.logic.release(x, y, n.t), n.logic.pointer(x, y + 1, n.t);
+    });
+    scene(110, [&](NoWindow& n) { timer(n, 5, 6), open(n); });
+    scene(110, [&](NoWindow& n) { meet(n, 500), open(n); });
+    scene(260, [&](NoWindow& n) { music(n), n.logic.device(true, false, n.t), n.logic.pointer(-70, 29, n.t), n.wait(1.5); });   // on the cover
+    scene(260, [&](NoWindow& n) { n.logic.rightClick(0, 2, false, n.t), n.wait(.5); });
+
+    // two columns, each picture under the shorter one
+    int y[2] = { kGap, kGap };
+    struct Place { int x, y; };
+    std::vector<Place> places;
+    for (const Tile& t : tiles) {
+        const int column = y[1] < y[0];
+        places.push_back({ kGap + column * (kWide + kGap), y[column] });
+        y[column] += t.high + kGap;
+    }
+    const int height = std::max(y[0], y[1]);
+    std::vector<uint32_t> sheet((size_t)kSheet * height, 0xff5e6070);
+    for (size_t i = 0; i < tiles.size(); i++)
+        for (int row = 0; row < tiles[i].high; row++)
+            for (int x = 0; x < kWide; x++) {
+                const uint32_t p = tiles[i].px[(size_t)row * kWide + x], keep = 255 - (p >> 24);
+                uint32_t& under = sheet[(size_t)(places[i].y + row) * kSheet + places[i].x + x];
+                uint32_t out = 0xff000000;
+                for (int bits : { 0, 8, 16 }) out |= std::min(255u, (p >> bits & 255) + ((under >> bits & 255) * keep + 127) / 255) << bits;
+                under = out;
+            }
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(kSheet, height, GUID_WICPixelFormat32bppPBGRA, kSheet * 4,
+        (UINT)(kSheet * height * 4), (BYTE*)sheet.data(), bitmap.put()));
+    savePng(wic.get(), bitmap.get(), path);
+    DestroyWindow(hidden);
+    printf("%d pictures, %d x %d\n", (int)tiles.size(), kSheet, height);
+
+    // the first four are the battery pill's: its number and its battery sit in the middle of its height
+    float off[2] = {};
+    for (int i = 0; i < 4; i++) {
+        const Tile& t = tiles[i];
+        // the middle between the first and the last row with a pixel that passes, from `from` to `to` DIP across the pill
+        const auto middle = [&](float from, float to, auto passes) {
+            const auto column = [&](float dip) { return kWide / 2 + (int)std::lround((t.f.left + dip) * kScale); };
+            int first = t.high, last = -1;
+            for (int row = 0; row < t.high; row++)
+                for (int x = column(from); x < column(to); x++)
+                    if (passes(t.px[(size_t)row * kWide + x])) first = std::min(first, row), last = row;
+            return (first + last + 1) / 2.f;
+        };
+        const float pill = middle(64.5f, 65.5f, [](uint32_t p) { return p >> 24 > 127; });   // between the two
+        const float number = middle(30, 64, [](uint32_t p) { return (p >> 8 & 255) > 127 && (p & 255) > 127; });   // white
+        const float battery = middle(67.5f, 68.5f, [](uint32_t p) { return (p >> 16 & 255) > 127 || (p >> 8 & 255) > 127; });
+        if (std::fabs(number - pill) > std::fabs(off[0])) off[0] = number - pill;
+        if (std::fabs(battery - pill) > std::fabs(off[1])) off[1] = battery - pill;
+    }
+    const bool high = std::fabs(off[0]) > .5f || std::fabs(off[1]) > .5f;
+    printf("%-4s the battery pill: from the middle of its height the number is %+.1f px, the battery %+.1f px\n", high ? "FAIL" : "ok", off[0], off[1]);
+    com_ptr<ID2D1Factory> d2f;
+    winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
+    return circleNumbers(d2f.get(), wic.get()) | (int)high;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc > 6 && !wcscmp(argv[1], L"--other")) return other(argv[2], { _wtoi(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]), _wtoi(argv[6]) });
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     if (argc > 1 && !wcscmp(argv[1], L"--check")) {
         const int shapes = check();
-        return sparkCheck() && !shapes ? 0 : 1;
+        const bool spark = sparkCheck();
+        return !fullAtTheLine() && spark && !shapes ? 0 : 1;
     }
+    if (argc > 1 && !wcscmp(argv[1], L"--full")) return fullAtTheLine();
     if (argc > 1 && !wcscmp(argv[1], L"--signs")) return signs();
     if (argc > 2 && !wcscmp(argv[1], L"--shots")) return shots(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--spark")) return spark(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--centre")) return centre(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--chat")) return chatSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--notes")) return noteSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--blue")) return pulsing() | blueSheet(argv[2]);
+    if (argc > 1 && !wcscmp(argv[1], L"--quiet")) return quietMoment();
+    if (argc > 2 && !wcscmp(argv[1], L"--card")) return cardSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--split")) return split(argv[2]);
     if (argc > 1 && !wcscmp(argv[1], L"--hit")) {
         const int probes = hits();
@@ -2365,6 +3638,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --signs | --shots <folder> | --spark <png> | --centre <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --quiet | --card <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

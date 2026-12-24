@@ -8,5 +8,6 @@ if not defined VS (echo Visual C++ build tools not found & exit /b 1)
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 if not exist build\live mkdir build\live
 rc /nologo /fo build\live\island.res src\island.rc || exit /b 1
-cl /nologo /std:c++20 /EHsc /MT /O2 /W4 /WX /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fobuild\live\ /Febuild\live_test.exe src\app.cpp src\claude.cpp src\demo.cpp src\library.cpp src\logic.cpp src\lyrics.cpp src\render.cpp src\shape.cpp src\sound.cpp src\spotify.cpp src\window.cpp test\live_test.cpp /link /MANIFEST:NO build\live\island.res || exit /b 1
+set /p LINK=<src\link.txt
+cl @src\cl.rsp /Fobuild\live\ /Febuild\live_test.exe src\app.cpp src\asks.cpp src\claude.cpp src\demo.cpp src\library.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\render.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\whatsapp.cpp src\window.cpp test\live_test.cpp /link build\live\island.res || exit /b 1
 build\live_test.exe %*

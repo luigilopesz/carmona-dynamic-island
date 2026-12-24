@@ -46,6 +46,35 @@ struct Report {
     bool operator==(const Report&) const = default;
 };
 
+// Status, buttons and timeline, as a session had them when it was asked.
+struct Heard {
+    Status status{};
+    bool canShuffle = false, canLoop = false, canSeek = false, shuffle = false;
+    Repeat loop = Repeat::Off;
+    winrt::Windows::Foundation::TimeSpan start{};   // where the player's timeline starts
+    Report report;
+};
+
+// Windows keeps both inside the session object and replaces them there at every update from the player, on a thread of its
+// own and with no lock: a Get... beside that takes hold of a freed object, and the heap dies of it (0xc0000374). The
+// updates of one session object run one after another, their handlers with them. So this is called in a handler of that
+// object's, and from anywhere else only when the object has had nothing to say for a while (follow).
+std::optional<Heard> listen(const Source& session) {
+    const auto info = session.GetPlaybackInfo();
+    const auto line = session.GetTimelineProperties();
+    if (!info || !line) return {};
+    const auto can = info.Controls();
+    const auto shuffling = info.IsShuffleActive();   // both are absent for a player that has not said
+    const auto repeating = info.AutoRepeatMode();
+    const Mode mode = repeating ? repeating.Value() : Mode::None;
+    return Heard{ info.PlaybackStatus(),
+                  can && can.IsShuffleEnabled(), can && can.IsRepeatEnabled(), can && can.IsPlaybackPositionEnabled(),
+                  shuffling && shuffling.Value(),
+                  mode == Mode::List ? Repeat::All : mode == Mode::Track ? Repeat::One : Repeat::Off,
+                  line.StartTime(),
+                  { line.Position() - line.StartTime(), line.EndTime() - line.StartTime(), line.LastUpdatedTime() } };
+}
+
 struct Rgb {
     double r = 0, g = 0, b = 0;   // 0..255
 };
@@ -193,6 +222,8 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
         std::wstring title, artist, album, albumArtist;
         double pos = 0, at = 0, dur = 0;
         std::optional<Report> seen;                  // none: even a report of zeros is news
+        std::optional<Heard> heard;                  // the last brought by the session's handlers, or asked for
+        steady::time_point quietAt = never;          // a session just taken is asked then, if it has brought nothing
         std::shared_ptr<const Cover> cover, before;  // before: the last picture believed, to know it when it lingers
         steady::time_point doubtUntil{};             // until then a picture equal to `before` is the previous song's, still there
         steady::time_point coverAt = never;          // when to look at such a picture once more
@@ -201,6 +232,7 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
         Repeat loop = Repeat::Off;
     } s;
     unsigned song = 0, reading = 0, fetched = 0;   // reading: how often title and cover were wanted; fetched: at the last read made
+    unsigned taken = 0;                            // session objects taken hold of
     steady::time_point busyUntil{};   // one read at a time, unless one takes until then
 
     // from any thread
@@ -226,7 +258,7 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
             std::vector<Job> jobs;
             {
                 std::unique_lock lock(m);
-                const auto due = std::min({ askAt, s.holdUntil, s.coverAt, readAt() });
+                const auto due = std::min({ askAt, s.holdUntil, s.coverAt, s.quietAt, readAt() });
                 const auto woken = [this] { return stop || !inbox.empty(); };
                 if (due == never) wake.wait(lock, woken);
                 else wake.wait_until(lock, due, woken);
@@ -245,6 +277,10 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
     void timers() {
         const auto t = steady::now();
         if (t >= askAt) attempt([this] { ask(); });
+        if (t >= s.quietAt) {
+            s.quietAt = never;
+            attempt([this] { if (const auto heard = listen(session)) take(*heard); });
+        }
         if (t >= s.holdUntil) {
             attempt([this] { refresh(); });
             if (s.holdUntil <= t) s.holdUntil = never;   // whatever Windows answered: not again
@@ -295,26 +331,36 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
             }
         if (found == session) return false;
         session = found;
+        ++taken;   // what the object before still has on its way here is dropped
         if (!session) {
             s = {};
             return false;
         }
         const std::weak_ptr<Impl> weak = weak_from_this();
         mediaChanged = session.MediaPropertiesChanged(winrt::auto_revoke, [weak](const auto&, const auto&) { post(weak, [](Impl& d) { d.read(); }); });
-        playbackChanged = session.PlaybackInfoChanged(winrt::auto_revoke, [weak](const auto&, const auto&) { post(weak, [](Impl& d) { d.refresh(); }); });
-        timelineChanged = session.TimelinePropertiesChanged(winrt::auto_revoke, [weak](const auto&, const auto&) { post(weak, [](Impl& d) { d.refresh(); }); });
-        refresh();
+        // Read on Windows' thread, inside the handler (listen): the worker only gets what was found there.
+        const auto told = [weak, of = taken](const Source& from, const auto&) {
+            if (const auto heard = listen(from)) post(weak, [of, heard = *heard](Impl& d) { if (of == d.taken) d.take(heard); });
+        };
+        playbackChanged = session.PlaybackInfoChanged(winrt::auto_revoke, told);
+        timelineChanged = session.TimelinePropertiesChanged(winrt::auto_revoke, told);
+        // A quiet player, a paused one, brings nothing by itself: it is asked after a moment without a word. One that is talking,
+        // as one that has just appeared may be, is so never asked beside its own updates.
+        s.quietAt = steady::now() + 100ms;
         read();
         return true;
     }
 
-    // Status and position: cheap, and asked at every playback and timeline event. Title and cover are not.
+    void take(const Heard& heard) {
+        s.heard = heard;
+        s.quietAt = never;
+        refresh();
+    }
+
+    // Status and position: cheap, and brought at every playback and timeline event. Title and cover are not.
     void refresh() {
-        if (!session) return;
-        const auto info = session.GetPlaybackInfo();
-        const auto line = session.GetTimelineProperties();
-        if (!info || !line) return;
-        const Status status = info.PlaybackStatus();
+        if (!s.heard) return;
+        const Status status = s.heard->status;
         const Music to = status == Status::Playing ? Music::Playing
                        : status == Status::Paused ? Music::Paused
                        : status == Status::Changing ? s.music   // as before
@@ -324,15 +370,9 @@ struct Spotify::Impl : std::enable_shared_from_this<Impl> {
             s.pos = running(t), s.at = t;
             s.music = to;
         }
-        const auto can = info.Controls();
-        s.canShuffle = can && can.IsShuffleEnabled(), s.canLoop = can && can.IsRepeatEnabled();
-        s.canSeek = can && can.IsPlaybackPositionEnabled();
-        const auto shuffling = info.IsShuffleActive();   // both are absent for a player that has not said
-        s.shuffle = shuffling && shuffling.Value();
-        const auto repeating = info.AutoRepeatMode();
-        const Mode mode = repeating ? repeating.Value() : Mode::None;
-        s.loop = mode == Mode::List ? Repeat::All : mode == Mode::Track ? Repeat::One : Repeat::Off;
-        report({ line.Position() - line.StartTime(), line.EndTime() - line.StartTime(), line.LastUpdatedTime() });
+        s.canShuffle = s.heard->canShuffle, s.canLoop = s.heard->canLoop, s.canSeek = s.heard->canSeek;
+        s.shuffle = s.heard->shuffle, s.loop = s.heard->loop;
+        report(s.heard->report);
     }
 
     double running(double t) const {
@@ -491,11 +531,9 @@ void Spotify::loop(Repeat to) {
 // Windows counts in units of 100 ns, from where the player's timeline starts.
 void Spotify::seek(double seconds) {
     Impl::post(d, [seconds](Impl& i) {
-        if (!i.session) return;
-        const auto line = i.session.GetTimelineProperties();
-        if (!line) return;
+        if (!i.s.heard) return;   // none without a session
         const auto along = std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(std::chrono::duration<double>(seconds));
-        i.session.TryChangePlaybackPositionAsync((line.StartTime() + along).count());
+        i.session.TryChangePlaybackPositionAsync((i.s.heard->start + along).count());
     });
 }
 

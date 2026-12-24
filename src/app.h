@@ -1,15 +1,22 @@
-// The island: its two windows, the logic, the renderer, what it shows (Spotify with its sound, lyrics and "+", and the
-// Claude sessions, or with --demo the made-up ones), what the right-click menu does and the loop. It joins them; what to
-// show and when is the logic's business.
+// The island: its two windows, the logic, the renderer, what it shows (Spotify with its sound, lyrics and "+", the
+// Claude sessions and their questions, WhatsApp's news, the charger, headphones, microphone and camera, screenshots and
+// meetings, or with --demo the made-up ones), the big pointer, what the right-click menu does and the loop. It joins them;
+// what to show and when is the logic's business.
 #pragma once
+#include "asks.h"
 #include "claude.h"
 #include "demo.h"
 #include "library.h"
 #include "logic.h"
 #include "lyrics.h"
+#include "meetings.h"
+#include "pointer.h"
 #include "render.h"
+#include "shots.h"
+#include "signals.h"
 #include "sound.h"
 #include "spotify.h"
+#include "whatsapp.h"
 #include "window.h"
 #include <windows.h>
 #include <filesystem>
@@ -49,9 +56,16 @@ struct App {
     Logic logic;
     Demo demo{ seconds() };         // not used with the real sources
     Extras extras{ false, true, Repeat::Off, true, Saved::No, true };   // the made-up player's shuffle, loop, "+" and time bar
-    // The two clicks that take the focus. The live test puts its own here, and never calls the real ones.
+    // The three clicks that take the focus. The live test puts its own here, and never calls the real ones.
     std::function<void()> openSpotify = [] { Spotify::open(); };
     std::function<void(const std::string&)> openSession;
+    std::function<void()> openWhatsApp;
+    // the notes' and the card's: the same for the live test, which puts its own here
+    std::function<void()> ring;                              // a timer has ended: one sound of Windows
+    std::function<void()> openShot, dragShot;                // dragShot returns when the drag is over
+    std::function<void(const std::string&)> openMeeting;
+    std::function<std::vector<Asks::Request>()> requests;    // Claude's questions that wait for Allow or Deny
+    std::function<void(unsigned, bool)> answer;              // the owner's click on one
     Content content;                 // what is drawn
     Metrics metrics;                 // what the logic was last told about it
     // Whether Windows starts the island, and the only way it is changed: the owner's click. The live test puts its own
@@ -70,6 +84,8 @@ struct App {
     bool pointing = false, islandPaused = false;
     bool lyrics = false;             // the wave/lyrics choice: the logic only says that it was changed
     double drawAt = 0, pollAt = 0;
+    std::vector<Session> told;       // the sessions as the logic was last told of them
+    unsigned plugged = 0, low = 0, connected = 0, shots = 0;   // the sources' counters as last read
     POINT polled{};
     int song = -1, line = -1;        // what the content shows
     float widest = 0;                // the widest lyric line of that song
@@ -88,7 +104,15 @@ struct App {
     std::unique_ptr<ClaudeSessions> claude;
     std::unique_ptr<Library> library;   // the "+"
     std::unique_ptr<Sound> sound;       // the player's own sound, for the wave
-    std::unique_ptr<Lyrics> texts;      // only for Spotify.exe: a made-up song never goes to the service
+    // only for Spotify.exe: a made-up song never goes to the service, and a test neither hears of the owner's messages,
+    // screenshots, meetings, devices or questions nor touches their pointer
+    std::unique_ptr<Lyrics> texts;
+    std::unique_ptr<WhatsApp> whatsapp;
+    std::unique_ptr<BigPointer> pointer;   // the big one, when the mouse is shaken
+    std::unique_ptr<Signals> signals;
+    std::unique_ptr<Shots> screenshots;
+    std::unique_ptr<Meetings> meetings;
+    std::unique_ptr<Asks> asks;
 
 private:
     Events events();

@@ -1,17 +1,27 @@
 #pragma once
 #include "library.h"   // Saved: the state of the "+"
+#include <algorithm>
 #include <string>
 #include <vector>
 
 enum class Look { Strip, Slim, Large };
-enum class Front { None, Music, Claude, Menu };   // Menu: the right-click menu is open
+enum class Front { None, Music, Claude, Menu, Chat, Note };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's
+enum class Sign { None, Chat, Shot, Meeting, Timer };                    // on the circle
+enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer };   // in the pill, with Front::Note
 enum class ClaudeState { Working, Needs, Done };
 enum class Music { None, Paused, Playing };
 enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
-    // the right-click menu's, kept together: the four sizes, its three rows, and from Demo on the made-up player's choices
-    Size80, Size90, Size100, Size110, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
+    Allow, Deny,          // on Claude's card
+    NoteMain, NoteStop,   // the two round buttons of a note's card
+    // the right-click menu's, kept together: the four sizes, the timer's four, its three rows, and from Demo on the
+    // made-up player's choices
+    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
+constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
+
+// WhatsApp's own slim pill: its words are always the same, and so is its width.
+constexpr float kChatPill = 246;
 
 // A closing island this low has closed: moving back no longer reopens it, and the second circle comes out of it.
 constexpr float kClosed = 45;
@@ -42,35 +52,63 @@ constexpr float kBarLeft = 60.5f, kBarRight = 343, kBarY = 112.95f;
 constexpr double kSquishPill = 6, kSquishCard = 12, kSquishMost = 1.3, kSquishResponse = .4, kSquishDamping = .44;
 
 // The Claude card. Its top part is 83 high, with the logo, the two lines and the arrow in the middle of it; below come a
-// question's lines (0: none), then the other sessions, 30 each. Under the last line of text there is about as much room as
-// at the sides (23.5): a row brings most of it along and takes 14 more, a question takes 9.
-inline float claudeRows(int lines) { return lines ? 81 + 19.f * lines + 10 : 83; }   // where the sessions' rows start
-inline float claudeHeight(int lines, int others) { return claudeRows(lines) + (others ? 30.f * others + 14 : lines ? 9 : 0); }
+// question's lines or those of a finished one's answer (0: none), Deny and Allow where a request can be answered, the
+// other sessions, 30 each, and Claude's limits. Under the last line of text there is about as much room as at the sides
+// (23.5): a row brings most of it along and takes 14 more, a question takes 9. The buttons take 56, the limits 30.
+inline float claudeRows(int lines, bool buttons = false) { return (lines ? 81 + 19.f * lines + 10 : 83) + (buttons ? 56 : 0); }   // where the sessions' rows start
+inline float claudeHeight(int lines, int others, bool buttons = false, bool limit = false) {
+    return claudeRows(lines, buttons) + (others ? 30.f * others + 14 : lines || buttons ? 9 : 0) + (limit ? 30 : 0);
+}
 
 // The right-click menu is a card 300 wide. Here is where each choice is on it: the logic clicks there, the renderer draws there.
 struct MenuBox { float x, y, w, h; };
 constexpr float kMenuWidth = 300;
 inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::DemoEnd; }
-inline float menuHeight(bool demo) { return demo ? 304.f : 192.f; }
+inline float menuHeight(bool demo) { return demo ? 344.f : 232.f; }
 inline MenuBox menuBox(Control c) {
     // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
     if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
-    if (c <= Control::Quit) return { 0, 56.f + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
+    if (c < Control::Pause) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Timer5)), 62, 46, 28 };   // under the sizes
+    if (c <= Control::Quit) return { 0, 96.f + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
     const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
-    return { 16 + 268 / 3.f * (i % 3), 176 + 28.f * (i / 3), 268 / 3.f, 28 };
+    return { 16 + 268 / 3.f * (i % 3), 216 + 28.f * (i / 3), 268 / 3.f, 28 };
 }
+
+// A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
+constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 
 // What the menu says.
 struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; };
 
 struct Layer { float opacity = 0, blur = 0; };
 
+// The battery, for the charger's note and the low one's.
+struct Power { int percent = -1; bool plugged = false, saver = false; };   // percent below 0: not known
+// Claude's limits, percent used; below 0: not known. until: when the 5 hours end, as the card says it.
+struct Limits { float hours = -1, week = -1; std::wstring until; bool operator==(const Limits&) const = default; };
+
 struct Session {
     std::string id;
-    std::wstring project, ask;            // ask: the question or command, only for Needs
+    std::wstring project, ask;            // ask: the question or command for Needs, the answer's start for Done
     ClaudeState state = ClaudeState::Working;
     double since = 0;                     // when it entered this state, same clock as step()
+    unsigned request = 0;                 // the one the card's buttons answer; 0: no buttons
+    bool canAllow = false;                // Allow too, not only Deny
+    bool operator==(const Session&) const = default;
 };
+
+// What the card shows of the session on top, whose text takes `lines` lines (all of them, as measured): how many of them
+// (a request's up to 8, any other up to 3), and whether Deny and Allow are below. Allow only where the whole text is.
+struct CardTop { int lines = 0; bool deny = false, allow = false; };
+inline CardTop cardTop(const Session& s, int lines) {
+    const bool asks = s.state == ClaudeState::Needs && s.request != 0;
+    return { std::min(lines, asks ? 8 : 3), asks, asks && s.canAllow && lines >= 1 && lines <= 8 };
+}
+// Where Deny and Allow are on the card: two capsules side by side under the text, inset 23.5 as the rows. Deny alone has
+// the whole width.
+inline MenuBox answerBox(Control c, const CardTop& top) {
+    return { c == Control::Allow ? 208.f : 23.5f, claudeRows(top.lines), top.allow ? 176.5f : 361.f, 44 };
+}
 
 // Changes rarely. The renderer redraws text only when `version` changes.
 struct Content {
@@ -80,10 +118,17 @@ struct Content {
     unsigned cover = 0;                           // renderer's handle of the current cover
     MenuText menu;                                // drawn when it differs, whatever the version says
     float waveTop[3] = {1, 1, 1}, waveFoot[3] = {1, 1, 1};   // r g b, 0..1
+    Power power;
+    std::wstring device;                          // the headphones' name
+    int devicePercent = -1;                       // their battery; below 0: Windows has no number
+    unsigned shot = 0;                            // renderer's handle of the screenshot
+    std::wstring meeting, meetingTime;            // the next one's title, and the time below it
+    Limits limits;
 };
 
 // What the renderer measured, fed back to the logic whenever Content changes.
-struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; };
+// claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
+struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; };
 
 // Everything that moves, for one frame.
 struct Frame {
@@ -98,6 +143,17 @@ struct Frame {
     Layer largeMusic, largeClaude, slimMusic, slimClaude, slimNone, shared;
     Layer largeMenu;                              // the right-click menu
     float circleCover = 0;                        // 0 Claude glyph, 1 cover
+    Sign sign = Sign::None;                       // what lies on the circle over either, while anything of it is seen
+    float circleSign = 0;                         // how much of it
+    Layer slimChat;                               // WhatsApp's own pill
+    NoteKind note = NoteKind::None;               // what the pill and the card show with Front::Note
+    Layer slimNote, largeNote;
+    int timerLeft = 0;                            // seconds
+    float timerShare = 0;                         // of the timer still to run, 1..0
+    bool timerPaused = false, timerEnded = false;
+    int meetingIn = 0;                            // minutes to the meeting's start; 0: now
+    float dot = 0;                                // microphone or camera: how much of the dot is seen
+    bool dotGreen = false;                        // the camera
     float paused = 0, amp = 1, bars[6] = {};
     float marquee = 0;                            // seconds the large look has been showing this title
     float spark = 9;                              // seconds since it started, 0.9 and more = none
@@ -111,4 +167,5 @@ struct Frame {
     Extras extras;
     float saveAge = 9;                            // seconds since the song was saved or removed: "+" and check swap
     float squish = 0;                             // DIP the picture is lower by for a moment, and wider; below 0: the bounce
+    float pulse = 1;                              // how strong what is blue is, the signs of a session at work: 1 to .72
 };

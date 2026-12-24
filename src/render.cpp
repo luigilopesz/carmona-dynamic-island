@@ -50,6 +50,10 @@ using D2D1::Matrix3x2F;
 
 namespace {
 
+using namespace std::chrono_literals;
+
+constexpr auto kRest = 5s;        // after the last painting the drawing's device goes
+constexpr auto kTaken = 100ms;    // some refreshes: the screen process has surely taken a swap chain's frame by then
 constexpr float kLW = 408;                    // large width
 constexpr float kVis = kLW - 106 - 105.3f;    // title and artist column: it ends before the "+"
 constexpr float kRestTop = 11.3f;             // where every slim and large look rests
@@ -59,16 +63,18 @@ float clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
 float lerp(float a, float b, float t) { return a + (b - a) * t; }
 winrt::Windows::UI::Color rgba(uint32_t c, float a = 1) { return { (uint8_t)std::lround(a * 255), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c }; }
 
-uint32_t stateColour(ClaudeState s) { return s == ClaudeState::Needs ? 0xff9f0a : s == ClaudeState::Done ? 0x30d158 : 0x848484; }
+uint32_t stateColour(ClaudeState s) { return s == ClaudeState::Needs ? 0xff9f0a : s == ClaudeState::Done ? 0x30d158 : kBlue; }
 const wchar_t* stateWord(ClaudeState s) { return s == ClaudeState::Needs ? L"Needs you" : s == ClaudeState::Done ? L"Done" : L"Working"; }
 const wchar_t* stateLine(ClaudeState s) { return s == ClaudeState::Needs ? L"Claude needs you" : s == ClaudeState::Done ? L"Claude is done" : L"Claude is working"; }
 
-// Line breaks become spaces (as the mockup's HTML does), and no text is endless.
-std::wstring oneLine(std::wstring s) {
+// Line breaks become spaces (as the mockup's HTML does), and no text is endless. breaks: they stay.
+std::wstring oneLine(std::wstring s, bool breaks = false) {
     if (s.size() > 4000) s.resize(4000);
-    for (wchar_t& c : s) if (c < 0x20) c = L' ';
+    for (wchar_t& c : s) if (c < 0x20 && !(breaks && (c == L'\n' || c == L'\r'))) c = L' ';
     return s;
 }
+// The Claude card ends in the limits: only where a number is known and there are no buttons
+bool limited(const CardTop& top, const Limits& used) { return !top.deny && (used.hours >= 0 || used.week >= 0); }
 std::wstring minSec(double t) {
     const int s = std::max(0, (int)t);
     return std::to_wstring(s / 60) + (s % 60 < 10 ? L":0" : L":") + std::to_wstring(s % 60);
@@ -89,7 +95,7 @@ const char* const kTri = "M0 2.11A2.11 2.11 0 0 1 3.186 .295L15.971 7.88A2.11 2.
 std::string skip() { return std::string("<path d='") + kTri + "'/><path d='" + kTri + "' transform='translate(17 0)'/>"; }
 const char* const kPause = "<rect width='9' height='30.4' rx='2.13'/><rect x='13.7' width='9' height='30.4' rx='2.13'/>";
 const char* const kPlay = "<path d='M0 3A3 3 0 0 1 4.489 .395L24.489 11.825A3 3 0 0 1 24.489 17.035L4.489 28.465A3 3 0 0 1 0 25.86Z'/>";
-// The drawing's line icons (docs/research/final-buttons.txt), in their 24 x 24 box.
+// The drawing's line icons, in their 24 x 24 box.
 const char* const kMic = "<circle cx='17' cy='7' r='5'/><path d='M18 11.9L7.25 20.85A2.9 2.9 0 0 1 3.15 16.75L12.1 6'/>";
 const char* const kShuffle = "<path d='M2.5 17.5h2.4c2.4 0 3.8-1.1 5.1-3.1l3.6-5.2c1.4-2 2.9-2.7 5.1-2.7H21M18.2 3.7L21 6.5l-2.8 2.8"
     "M2.5 6.5h2.4c2 0 3.4.8 4.6 2.4M13.9 15.1c1.2 1.6 2.6 2.4 4.8 2.4H21M18.2 14.7l2.8 2.8-2.8 2.8'/>";
@@ -103,9 +109,28 @@ std::string sign(const std::string& shapes, float width = 2, bool dot = false) {
     return "<g transform='translate(0 4)'><g fill='none' stroke='#fff' stroke-width='" + std::to_string(width) +
         "' stroke-linecap='round' stroke-linejoin='round'>" + shapes + "</g>" + (dot ? "<circle cx='12' cy='26' r='2'/>" : "") + "</g>";
 }
+// The notes' signs, in a 24 x 24 box.
+const char* const kCalendar = "<g fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+    "<rect x='3' y='5' width='18' height='16' rx='3'/><path d='M3 10.5h18M8 3v4M16 3v4'/></g>";
+const char* const kHeadphones = "<path d='M4 16v-4a8 8 0 0 1 16 0v4' fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round'/>"
+    "<rect x='2.5' y='13.5' width='4.5' height='7.5' rx='2'/><rect x='17' y='13.5' width='4.5' height='7.5' rx='2'/>";
+// The round buttons of a note's card, in a 48 x 48 box: a disc and what lies on it.
+std::string disc(const char* colour, const char* share, const std::string& on) {
+    return std::string("<circle cx='24' cy='24' r='24' fill='") + colour + "' fill-opacity='" + share + "'/>" + on;
+}
+const char* const kCross = "<path d='M18 18l12 12M30 18L18 30' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round'/>";
+const char* const kArrowOut = "<path transform='translate(13 15)' d='M2 9h17M12 2l7 7-7 7' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>";
+const char* const kAgain = "<path d='M31 24a7 7 0 1 1-2.05-4.95M29.2 15.5v3.8h-3.8' fill='none' stroke='#ff9f0a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/>";
+constexpr uint32_t kOrange = 0xff9f0a, kGreen = 0x30d158, kYellow = 0xffd60a, kRed = 0xff453a;
+
 // Claude's logo: the path of assets/claude-logo.svg as it is there, its 248 box scaled into the 20 units of the places.
 const char* burst() {
     return "<path transform='scale(.08064516)' fill='#d97757' d='M52.4285 162.873L98.7844 136.879L99.5485 134.602L98.7844 133.334H96.4921L88.7237 132.862L62.2346 132.153L39.3113 131.207L17.0249 130.026L11.4214 128.844L6.2 121.873L6.7094 118.447L11.4214 115.257L18.171 115.847L33.0711 116.911L55.485 118.447L71.6586 119.392L95.728 121.873H99.5485L100.058 120.337L98.7844 119.392L97.7656 118.447L74.5877 102.732L49.4995 86.1905L36.3823 76.62L29.3779 71.7757L25.8121 67.2858L24.2839 57.3608L30.6515 50.2716L39.3113 50.8623L41.4763 51.4531L50.2636 58.1879L68.9842 72.7209L93.4357 90.6804L97.0015 93.6343L98.4374 92.6652L98.6571 91.9801L97.0015 89.2625L83.757 65.2772L69.621 40.8192L63.2534 30.6579L61.5978 24.632C60.9565 22.1032 60.579 20.0111 60.579 17.4246L67.8381 7.49965L71.9133 6.19995L81.7193 7.49965L85.7946 11.0443L91.9074 24.9865L101.714 46.8451L116.996 76.62L121.453 85.4816L123.873 93.6343L124.764 96.1155H126.292V94.6976L127.566 77.9197L129.858 57.3608L132.15 30.8942L132.915 23.4505L136.608 14.4708L143.994 9.62643L149.725 12.344L154.437 19.0788L153.8 23.4505L150.998 41.6463L145.522 70.1215L141.957 89.2625H143.994L146.414 86.7813L156.093 74.0206L172.266 53.698L179.398 45.6635L187.803 36.802L193.152 32.5484H203.34L210.726 43.6549L207.415 55.1159L196.972 68.3492L188.312 79.5739L175.896 96.2095L168.191 109.585L168.882 110.689L170.738 110.53L198.755 104.504L213.91 101.787L231.994 98.7149L240.144 102.496L241.036 106.395L237.852 114.311L218.495 119.037L195.826 123.645L162.07 131.592L161.696 131.893L162.137 132.547L177.36 133.925L183.855 134.279H199.774L229.447 136.524L237.215 141.605L241.8 147.867L241.036 152.711L229.065 158.737L213.019 154.956L175.45 145.977L162.587 142.787H160.805V143.85L171.502 154.366L191.242 172.089L215.82 195.011L217.094 200.682L213.91 205.172L210.599 204.699L188.949 188.394L180.544 181.069L161.696 165.118H160.422V166.772L164.752 173.152L187.803 207.771L188.949 218.405L187.294 221.832L181.308 223.959L174.813 222.777L161.187 203.754L147.305 182.486L136.098 163.345L134.745 164.2L128.075 235.42L125.019 239.082L117.887 241.8L111.902 237.31L108.718 229.984L111.902 215.452L115.722 196.547L118.779 181.541L121.58 162.873L123.291 156.636L123.14 156.219L121.773 156.449L107.699 175.752L86.304 204.699L69.3663 222.777L65.291 224.431L58.2867 220.768L58.9235 214.27L62.8713 208.48L86.304 178.705L100.44 160.155L109.551 149.507L109.462 147.967L108.959 147.924L46.6977 188.512L35.6182 189.93L30.7788 185.44L31.4156 178.115L33.7079 175.752L52.4285 162.873Z'/>";
+}
+// WhatsApp's: the path of assets/whatsapp-logo.svg as it is there, its 256 box scaled into the 20 units of the places.
+constexpr uint32_t kChatGreen = 0x25d366;
+const char* whatsapp() {
+    return "<path transform='scale(.078125)' fill='#25d366' d='M14 186.1A128 128 0 1 1 69.9 242L0 256ZM73.8 216.2A103.5 103.5 0 1 0 39.8 182.2L31.3 224.7ZM83.5 67.2L91.5 67.3C94.6 67.9 96.5 70.5 97.5 73.4L107.4 96.9C109.3 101 107.4 104.1 105.5 107.2L100.3 113.5C98.3 115.4 96.5 117.6 98.5 120.1C104.2 129.8 111.6 138.4 120.4 145.3C126.8 150.3 134.1 153.9 141.5 157C143.3 158.3 145.5 158.1 146.9 156.5L157.4 143.6C158.7 140.7 162.1 141 164.8 141.8L190.4 154C193.1 155.3 194.6 157.5 194.1 160.5C193.9 167.6 192 175.1 186.5 179.4C180.2 184.8 173.2 188.3 164.1 188.8C148.8 188.9 132.3 181.4 118.3 173.7C100.6 162.4 85.3 146.1 73.6 128.5C67.1 118.9 62.3 108 62.9 96.5C63.2 89.9 64.9 84 68.5 78.6C72.3 73.2 76.5 67.4 83.5 67.2Z'/>";
 }
 
 com_ptr<ID2D1SolidColorBrush> solid(ID2D1DeviceContext* dc, uint32_t colour, float a = 1) {
@@ -202,12 +227,18 @@ struct Group {
     CompositionVisualSurface source{ nullptr };
     CompositionEffectBrush brush{ nullptr };
     bool isSoft = false;
+    bool on = false, was = false;   // seen: now, and when a freeze on its way began
+    bool lost = false;              // a picture of it went with the device, unfrozen
 };
 
 struct Style {
     com_ptr<IDWriteTextFormat3> format;
     float size = 0, spacing = 0, baseline = 0;   // baseline: below the top of its CSS line box
 };
+
+// The blue of a session at work pulsates, so on the card it has pictures of its own, painted by the same calls as the rest:
+// Rest leaves it out, Blue is it alone, and nothing moves. All: in one piece, as it was (render_demo --blue)
+enum class Part { Rest, Blue, All };
 
 }
 
@@ -225,10 +256,16 @@ Patch patch(float s, float across, float down, float side, float z) {
     return { ox, oy, (int)(std::ceil(hi * s + across) - ox), (int)(std::ceil(hi * s + down) - oy),
         Matrix3x2F::Scale(z, z, { kMid, kMid }) * Matrix3x2F::Scale(s, s) * Matrix3x2F::Translation(across - ox, down - oy) };
 }
-void ring(ID2D1DeviceContext* dc, uint32_t colour) {
-    dc->DrawEllipse({ { 18.35f, 18.35f }, 11.6f, 11.6f }, solid(dc, colour).get(), 2.5f);
-    svg(dc, 10.35f, 10.35f, 16, 16, "20 20", burst());   // wider than the ring needs: its rays are fine
-}
+// Claude's: the ring, which says the state, and the logo. Apart, as a working ring pulsates and the logo does not
+void band(ID2D1DeviceContext* dc, uint32_t colour, float a = 1) { dc->DrawEllipse({ { 18.35f, 18.35f }, 11.6f, 11.6f }, solid(dc, colour, a).get(), 2.5f); }
+void logo(ID2D1DeviceContext* dc) { svg(dc, 10.35f, 10.35f, 16, 16, "20 20", burst()); }   // wider than the ring needs: its rays are fine
+void ring(ID2D1DeviceContext* dc, uint32_t colour) { band(dc, colour), logo(dc); }
+// WhatsApp's: its green ring, and its logo `side` DIP wide. The logo is a ring itself: much wider and its tail runs into
+// the green one. Two calls, so that render_demo can measure each.
+extern const float kChatLogo = 14;
+void chatRing(ID2D1DeviceContext* dc) { dc->DrawEllipse({ { 18.35f, 18.35f }, 11.6f, 11.6f }, solid(dc, kChatGreen).get(), 2.5f); }
+void chatLogo(ID2D1DeviceContext* dc, float side) { svg(dc, kMid - side / 2, kMid - side / 2, side, side, "20 20", whatsapp()); }
+void chat(ID2D1DeviceContext* dc, float side = kChatLogo) { chatRing(dc), chatLogo(dc, side); }
 // the song's cover, premultiplied BGRA of `size`, its corners round, `side` DIP wide from (at, at)
 void cover(ID2D1DeviceContext* dc, ID2D1Factory* d2f, const std::vector<uint32_t>& bgra, D2D1_SIZE_U size, float at, float side, float radius) {
     if (bgra.empty()) return;
@@ -246,6 +283,9 @@ struct Renderer::Impl {
     float s = 1, phase = 0;          // px per DIP; the fraction of a pixel the resting top lands on
     int half = 0, tall = 0;          // the stage: x = half is the screen's middle
     bool dark = false, reduced = false, dirty = true, painted = false;
+    unsigned surfaces = 0;           // painted so far
+    unsigned emptyings = 0;          // times the caches were emptied
+    bool inMotion = false;           // Renderer::moving
 
     winrt::Windows::System::DispatcherQueueController queue{ nullptr };
     Compositor c{ nullptr };
@@ -258,7 +298,9 @@ struct Renderer::Impl {
     com_ptr<IDWriteInMemoryFontFileLoader> loader;
     com_ptr<IDWriteRenderingParams3> textParams;
     Style title, sub, lyric, name, small_, ask, time, bubble;
+    Style huge, ring11, ten, percent;   // the notes': the timer's digits, those in a ring, a ring's number, the battery's
     CompositionEffectFactory blur{ nullptr };
+    std::vector<CompositionVisualSurface> sources;   // of every group's blur
 
     ContainerVisual root{ nullptr }, stage{ nullptr }, inside{ nullptr };
     SpriteVisual caster{ nullptr };
@@ -272,8 +314,24 @@ struct Renderer::Impl {
     std::array<float, 7> litFor{};    // the edge and the scale `lit` was worked out for
 
     Group lg, cg, sm, cl, sn, art, wave, circle;
+    Group sw;                            // WhatsApp's own slim pill
+    Img chatMark, chatName, chatState;
+    Button chatSign;                     // and what sits on the circle while it is WhatsApp's
+    float chatStateW = 0;
     Group mg;                            // the right-click menu
-    Button choice[18], sizeWord;         // its choices, in the order of Control from Size80 on, and the word "Size"
+    Button choice[kChoices], sizeWord, timerWord;   // its choices, in the order of Control from Size80 on, and two words
+    Group nt, nl;                        // a note's slim pill and its card
+    Img noteMark, noteEnd, noteCard;     // the pill's left end, what goes with its right end, the card
+    Button noteMain, noteStop, noteSign; // the card's two buttons, and what a note puts on the circle
+    std::wstring markKey, cardKey, signKey;   // what is on them
+    float endIn = 0;                     // how far the middle of noteEnd is from the pill's right end
+    Frame signed_;                       // what noteSign was painted from
+    std::vector<uint32_t> shotPixels;
+    int shotSide = 0;
+    unsigned shotId = 0;
+    ShapeVisual speck{ nullptr };        // the dot of the microphone and the camera
+    CompositionRoundedRectangleGeometry speckShape{ nullptr };
+    CompositionColorBrush speckInk{ nullptr };
     int menuDrawn = -1;                  // what is on their surfaces
     ContainerVisual lower{ nullptr }, words{ nullptr };
     Fade titleText, artistText, nowText, nextText, lineText;
@@ -285,9 +343,12 @@ struct Renderer::Impl {
     bool barLit = false;
     Button big[5], mini[4];              // big: prev, pause, play, next, mic. mini: mic, pause, play, next
     Button shuf, rep, plus, check;       // "+" and check share one place
-    Img head, question;
+    Img head, question;                   // question: its lines, or a finished one's answer
     Button go, row[4];
+    Button answer[2];                     // Deny and Allow: pic[0] the capsule, pic[1] the same with its word grown
+    Img limit;                            // Claude's limits, the card's last row
     Img mark, project, status;           // Claude's slim pill
+    Img headWord, rowBlue[4], orbit[2];  // the other blue of a session at work: see Part. orbit: the circle's ring, on glyph's pictures
     Button spotify, glyph, badge;        // "Open Spotify", and what sits on the circle
     std::vector<Button*> buttons;        // every one of the above, for the mouse
     // From the first time the mouse is on a button the pictures are painted grown as well. Not before: where a surface
@@ -303,13 +364,27 @@ struct Renderer::Impl {
 
     // what is on the surfaces now
     unsigned version = 0, coverDrawn = 0, coverId = 0;
-    std::vector<uint32_t> pixels;
+    std::wstring onLines[4];                // title, artist, line, next line
+    std::vector<Session> onCard;    // and the card
+    Limits onLimits;
+    std::shared_ptr<const std::vector<uint32_t>> pixels = std::make_shared<std::vector<uint32_t>>();   // the cover's
     UINT32 pixelW = 0, pixelH = 0;
     Content now_;
     float titleW = 0, stateW = 0, nameW = 0, claudeH = 200, rowsTop = 83;
     float across = 0;                     // as phase, sideways: the fraction of a pixel the circle's pictures are painted with
     float circleX = 0;                    // where the circle's box is, px: no whole pixel
     winrt::Windows::System::DispatcherQueueTimer still{ nullptr };   // fires once the circle has lain still
+    winrt::Windows::System::DispatcherQueueTimer quiet{ nullptr };   // fires 5 s after a painting: the caches are emptied
+    winrt::Windows::System::DispatcherQueueTimer rest{ nullptr };    // fires 5 s after the last painting: freeze()
+    std::vector<Img*> pictures;           // every one that has a surface
+    std::vector<Group*> groups;
+    struct Still { Img* picture; com_ptr<IDXGISwapChain1> chain; ICompositionSurface frame{ nullptr }; };
+    std::vector<Still> stills;            // of a freeze on its way
+    std::vector<Img*> held;               // without a surface, showing what a swap chain was last given
+    int freezing = 0;                     // how far a freeze on its way has come: 1 presented, 2 shown
+    bool stale = false;                   // a painting was left out, for want of a device
+    bool singing = false;                 // the lyric lines go on
+    bool atRest = false;                  // only the line is shown
     uint32_t ringColour = 0;
     bool sparkWas = false;
     std::wstring timesKey, rowKey[4];
@@ -324,15 +399,12 @@ struct Renderer::Impl {
         const DispatcherQueueOptions options{ sizeof(options), DQTYPE_THREAD_CURRENT, DQTAT_COM_NONE };
         check_hresult(CreateDispatcherQueueController(options, reinterpret_cast<ABI::Windows::System::IDispatcherQueueController**>(winrt::put_abi(queue))));
         c = Compositor();
-        check_hresult(c.as<ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
+        if (hwnd) check_hresult(c.as<ABI::Windows::UI::Composition::Desktop::ICompositorDesktopInterop>()->CreateDesktopWindowTarget(
             hwnd, TRUE, reinterpret_cast<ABI::Windows::UI::Composition::Desktop::IDesktopWindowTarget**>(winrt::put_abi(target))));
 
         D2D1_FACTORY_OPTIONS fo{};
         check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &fo, d2f.put_void()));
-        device();
-        auto interop = c.as<ABI::Windows::UI::Composition::ICompositorInterop>();
-        check_hresult(interop->CreateGraphicsDevice(d2d.get(), reinterpret_cast<ABI::Windows::UI::Composition::ICompositionGraphicsDevice**>(winrt::put_abi(gfx))));
-        gfx.RenderingDeviceReplaced([this](auto&&, auto&&) { dirty = true; });
+        wake();   // the drawing's device, for the first time
         fonts();
         blur = c.CreateEffectFactory(winrt::make<BlurEffect>().as<winrt::Windows::Graphics::Effects::IGraphicsEffect>(), { L"blur.BlurAmount" });
         build();
@@ -340,6 +412,13 @@ struct Renderer::Impl {
         still.IsRepeating(false);
         still.Interval(std::chrono::milliseconds(100));
         still.Tick([this](auto&&, auto&&) { settle(); });
+        quiet = queue.DispatcherQueue().CreateTimer();
+        quiet.IsRepeating(false);
+        quiet.Interval(std::chrono::seconds(5));
+        quiet.Tick([this](auto&&, auto&&) { giveBack(); });
+        rest = queue.DispatcherQueue().CreateTimer();
+        rest.IsRepeating(false);
+        rest.Tick([this](auto&&, auto&&) { freeze(); });
     }
 
     // The circle has come to rest: its pictures are painted once for the fraction of a pixel it lies on, and its node
@@ -348,17 +427,171 @@ struct Renderer::Impl {
         const float left = circleX - std::floor(circleX);
         if (left == across) return;
         across = left;
+        circle.node.Offset({ circleX - across, circle.node.Offset().y, 0 });
+        if (!gfx) {   // frozen: a circle that is seen is painted anew where it lies now, one that is not when it is shown
+            if (!circle.on) { circle.lost = true; return; }
+            try { wake(); } catch (...) { d2d = nullptr, d3d = nullptr, circle.lost = true; return; }
+        }
         glyphPicture();
         badgePicture();
-        circle.node.Offset({ circleX - across, circle.node.Offset().y, 0 });
-        d3d.as<IDXGIDevice3>()->Trim();
+        chatSignPicture();
+        if (!signKey.empty()) noteSignPicture();
+        trim();
     }
 
-    void device() {
+    // Direct2D on d3d, and the compositor's surfaces on that
+    void graphics() {
+        check_hresult(d2f->CreateDevice(d3d.as<IDXGIDevice>().get(), d2d.put()));
+        check_hresult(c.as<ABI::Windows::UI::Composition::ICompositorInterop>()->CreateGraphicsDevice(d2d.get(),
+            reinterpret_cast<ABI::Windows::UI::Composition::ICompositionGraphicsDevice**>(winrt::put_abi(gfx))));
+        gfx.RenderingDeviceReplaced([this](auto&&, auto&&) { dirty = true; });
+    }
+
+    // Nothing but the line: no pill, no card, no circle, no spark. None of it is on a surface.
+    static bool lineAlone(const Frame& f) {
+        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote })
+            if (l->opacity > .01f) return false;
+        return f.look == Look::Strip && f.h <= 14 && f.split <= .15f && f.spark >= .9f;
+    }
+    void wake() {
+        check_hresult(makeD3d());
+        graphics();
+    }
+
+    // ---------- at rest ----------
+    // 5 s after the last painting the drawing's device goes altogether, whatever is shown: 4 to 8 MB (bench). What can
+    // be seen is first copied, not drawn anew, into a swap chain of each picture's size, and the screen keeps that frame
+    // when the chain and the device are gone. Three steps of `rest`, so that no refresh finds a
+    // picture empty. What needs no painting goes on: the wave, the buttons' looks, moves, fades. The first painting
+    // brings the device back and every picture with it: about 6 ms of draw() and 27 more in the message loop that
+    // hands the frame on (measured off screen).
+    void restIn(std::chrono::milliseconds wait) { rest.Stop(), rest.Interval(wait), rest.Start(); }
+
+    void freeze() {
+        if (inMotion || singing) return restIn(kRest);   // not amid a motion, nor between two lyric lines
+        // the screen shows the chains' frames by now; or all is let go already, and only what has left the screen since is
+        // still to be dropped
+        if (freezing == 2 || !gfx) return release();
+        if (freezing == 1) for (Still& t : stills) t.picture->brush.Surface(t.frame);
+        else if (!present()) return stills.clear();   // no chain: all stays as it was, until after the next painting
+        ++freezing;
+        restIn(kTaken);
+    }
+
+    // The group a picture hangs in. The cover's two hang nowhere (art's sprite shows the one or the other), and the
+    // spark's light in none.
+    Group* groupOf(const Img& i) {
+        if (&i == &coverSlim || &i == &coverLarge) return &art;
+        for (auto v = i.v.Parent(); v; v = v.Parent()) {
+            if (v == above) return &lg;
+            for (Group* g : groups) if (v == g->content) return g;
+        }
+        return nullptr;
+    }
+
+    // A swap chain with each picture that can be seen now in it, presented; no visual shows one yet. false: one could
+    // not be had.
+    bool present() {
+        for (Group* g : groups) g->was = g->on;
+        com_ptr<IDXGIAdapter> adapter;
+        com_ptr<IDXGIFactory2> factory;
+        if (FAILED(d3d.as<IDXGIDevice>()->GetAdapter(adapter.put())) || FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), factory.put_void())))
+            return false;
+        const auto interop = c.as<ABI::Windows::UI::Composition::ICompositorInterop>();
+        for (Img* i : pictures) {
+            if (const Group* g = groupOf(*i); !g || !g->on) continue;   // dropped when all is let go
+            DXGI_SWAP_CHAIN_DESC1 desc{};
+            desc.Width = i->w, desc.Height = i->h, desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM, desc.SampleDesc.Count = 1;
+            desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, desc.BufferCount = 2;
+            desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+            Still t{ i };
+            com_ptr<ID3D11Texture2D> buffer;
+            if (FAILED(factory->CreateSwapChainForComposition(d3d.get(), &desc, nullptr, t.chain.put())) ||
+                FAILED(t.chain->GetBuffer(0, __uuidof(ID3D11Texture2D), buffer.put_void())) ||
+                FAILED(i->surface.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop2>()->CopySurface(buffer.get(), 0, 0, nullptr)) ||
+                FAILED(interop->CreateCompositionSurfaceForSwapChain(t.chain.get(),
+                    reinterpret_cast<ABI::Windows::UI::Composition::ICompositionSurface**>(winrt::put_abi(t.frame)))) ||
+                FAILED(t.chain->Present(0, 0))) return false;
+            stills.push_back(std::move(t));
+        }
+        return true;
+    }
+
+    // a picture that is not to be seen: without the device it has nothing
+    void drop(Img* i) {
+        i->brush.Surface(nullptr);
+        if (Group* g = groupOf(*i)) g->lost = true;
+    }
+    // the chains, the surfaces, the compositor's graphics device, Direct2D and Direct3D
+    void release() {
+        std::erase_if(held, [](const Img* i) { return i->surface != nullptr; });   // painted again since it was frozen
+        for (const Still& t : stills) held.push_back(t.picture);
+        for (Img* i : pictures) {
+            if (std::none_of(stills.begin(), stills.end(), [i](const Still& t) { return t.picture == i; })) drop(i);
+            i->surface = nullptr;
+        }
+        std::erase_if(held, [this](Img* i) {   // gone from the screen since it was copied, or since an earlier freeze
+            if (const Group* g = groupOf(*i); g && g->on) return false;
+            drop(i);
+            return true;
+        });
+        pictures.clear(), stills.clear();
+        gfx = nullptr, d2d = nullptr, d3d = nullptr;
+        freezing = 0;
+        giveHeaps();
+    }
+    // a freeze on its way is broken off: the surfaces and the device are all there still
+    void unfreeze() {
+        if (freezing == 2) for (Still& t : stills) t.picture->brush.Surface(t.picture->surface);
+        stills.clear();
+        freezing = 0;
+        restIn(kRest);
+    }
+    // The device again, and every picture painted anew by the frame that follows at once: no refresh sees anything between
+    void thaw() {
+        if (!gfx) wake();
+        for (Img* i : held) if (!i->surface) i->brush.Surface(nullptr);
+        held.clear();
+        for (Group* g : groups) g->lost = false;
+        stale = false;
+        dirty = true;
+    }
+
+    // after painting
+    void trim() {
+        if (!d3d) return;   // released: the circle's timer can still come
+        d3d.as<IDXGIDevice3>()->Trim();
+        if (!quiet.IsRunning()) quiet.Start();   // not anew: a lyric line is painted every few seconds, all song long
+        restIn(kRest);                           // anew: after the last painting
+    }
+    // Trim right after painting gives back little: Direct2D keeps its caches of glyphs and shapes, and Direct3D frees
+    // later than it is asked to. So once more 5 s after a painting, the caches too. What is painted next makes them
+    // anew: the next whole repaint then takes some 10 ms longer (measured off screen).
+    void giveBack() {
+        if (inMotion) { quiet.Start(); return; }   // not amid a motion: the next time round
+        ++emptyings;
+        if (d3d) {
+            d2d->ClearResources(0);
+            d3d.as<IDXGIDevice3>()->Trim();
+        }
+        giveHeaps();
+    }
+    // the heaps too: what was freed there is given back instead of kept for next time
+    static void giveHeaps() {
+        HEAP_OPTIMIZE_RESOURCES_INFORMATION heaps{ HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 };
+        HeapSetInformation(nullptr, HeapOptimizeResources, &heaps, sizeof heaps);
+    }
+
+    HRESULT makeD3d() {
+        // no worker threads of WARP's own: with them, and a stack and caches for each, the island held several MB more.
+        // It draws on the one thread that calls it.
+        const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        return D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr);
+    }
+    void device() {   // a new one, after the old was lost
         d3d = nullptr;
         d2d = nullptr;
-        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED,
-            nullptr, 0, D3D11_SDK_VERSION, d3d.put(), nullptr, nullptr));
+        check_hresult(makeD3d());
         check_hresult(d2f->CreateDevice(d3d.as<IDXGIDevice>().get(), d2d.put()));
     }
 
@@ -412,6 +645,12 @@ struct Renderer::Impl {
         ask = style(14.5f, 400, 17, 19);
         time = style(11.62f, 400, 14, 16.27f);
         bubble = style(12, 600, 14, 16.27f);
+        huge = style(34, 600, 28, 40);
+        ring11 = style(11, 600, 14, 15);
+        ten = style(10, 600, 14, 14);
+        percent = style(14.53f, 600, 17, 20.3f);
+        // the drawing's "100%" is 38.3 wide: the letters' own side bearings come on top of that
+        percent = style(14.53f * 39.5f / textWidth(L"100%", percent), 600, 17, 20.3f);
         check_hresult(dw->CreateCustomRenderingParams(1.8f, .5f, 1.f, 0, DWRITE_PIXEL_GEOMETRY_FLAT,
             DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_GRID_FIT_MODE_ENABLED, textParams.put()));
     }
@@ -481,6 +720,7 @@ struct Renderer::Impl {
         g.node.Children().InsertAtTop(g.content);
         g.source = c.CreateVisualSurface();
         g.source.SourceVisual(g.content);
+        sources.push_back(g.source);
         auto picture = c.CreateSurfaceBrush(g.source);
         picture.Stretch(CompositionStretch::None);
         picture.HorizontalAlignmentRatio(0);
@@ -504,7 +744,7 @@ struct Renderer::Impl {
     void build() {
         root = c.CreateContainerVisual();
         root.RelativeSizeAdjustment({ 1, 1 });
-        target.Root(root);
+        if (target) target.Root(root);
         stage = c.CreateContainerVisual();
         stage.RelativeOffsetAdjustment({ .5f, 0, 0 });   // follows the window's middle however it is resized
         root.Children().InsertAtTop(stage);
@@ -526,14 +766,27 @@ struct Renderer::Impl {
         inside.Clip(c.CreateGeometricClip(outline));
         stage.Children().InsertAtTop(inside);
 
-        lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside);
+        lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside); sw = group(inside);
+        nt = group(inside); nl = group(inside);
         art = group(inside); wave = group(inside); circle = group(inside);
         mg = group(inside);
+        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &art, &wave, &circle, &mg };
         above = c.CreateContainerVisual();
         inside.Children().InsertAtTop(above);
         tag = img(above);
         tag.v.Opacity(0);
-        for (int i = 0; i < 18; i++) button(choice[i], (Control)((int)Control::Size80 + i), mg.content);
+        speck = c.CreateShapeVisual();
+        speckShape = c.CreateRoundedRectangleGeometry();
+        speckInk = c.CreateColorBrush(rgba(kOrange));
+        filled(speck, speckShape, speckInk);
+        inside.Children().InsertAtTop(speck);
+        noteMark = img(nt.content);
+        noteEnd = img(nt.content);
+        noteCard = img(nl.content);
+        button(noteMain, Control::NoteMain, nl.content);
+        button(noteStop, Control::NoteStop, nl.content);
+        button(timerWord, Control::None, mg.content);
+        for (int i = 0; i < kChoices; i++) button(choice[i], (Control)((int)Control::Size80 + i), mg.content);
         button(sizeWord, Control::None, mg.content);
 
         titleText = fade(lg.content);
@@ -557,9 +810,13 @@ struct Renderer::Impl {
         button(check, C::Save, lg.content);
 
         head = img(cg.content);
+        headWord = img(cg.content);
         button(go, C::Open, cg.content);
         question = img(cg.content);
-        for (int i = 0; i < 4; i++) button(row[i], (C)((int)C::Row0 + i), cg.content);
+        for (int i = 0; i < 4; i++) button(row[i], (C)((int)C::Row0 + i), cg.content), rowBlue[i] = img(row[i].node);
+        button(answer[0], C::Deny, cg.content);
+        button(answer[1], C::Allow, cg.content);
+        limit = img(cg.content);
 
         lineText = fade(sm.content);
         for (int i = 0; i < 4; i++) button(mini[i], slimOnes[i], sm.content);
@@ -569,7 +826,13 @@ struct Renderer::Impl {
         status = img(cl.content);
         button(spotify, C::Spotify, sn.content);
         button(glyph, C::Circle, circle.content);
+        for (int g = 0; g < 2; g++) orbit[g] = img(glyph.pic[g].v);
         button(badge, C::Circle, circle.content);
+        button(chatSign, C::Circle, circle.content);
+        button(noteSign, C::Circle, circle.content);
+        chatMark = img(sw.content);
+        chatName = img(sw.content);
+        chatState = img(sw.content);
 
         coverLarge = img();
         coverSlim = img();
@@ -601,11 +864,12 @@ struct Renderer::Impl {
     void size() {
         phase = kRestTop * s - std::floor(kRestTop * s);
         half = (int)std::ceil(260 * s);
-        tall = (int)std::ceil(350 * s);
+        tall = (int)std::ceil(480 * s);
         const float2 whole{ 2.f * half, (float)tall };
         stage.Offset({ (float)-half, 0, 0 });
         stage.Size(whole);
         inside.Size(whole);
+        speck.Size(whole);
         fill.Size(whole);
         light.Size(whole);
         caster.Size(whole);
@@ -619,12 +883,15 @@ struct Renderer::Impl {
     // ---------- drawing on surfaces ----------
     // draw(dc): dc works in DIP, moved by `place` so that callers may use their own coordinates
     template <class F> void paint(Img& i, int w, int h, D2D1_MATRIX_3X2_F place, F draw) {
+        if (!gfx) { stale = true; return; }   // let go: the frame is drawn once more, on a new device (frame)
+        if (freezing) unfreeze();
         w = std::clamp(w, 1, 16000);
         h = std::clamp(h, 1, 4000);
         if (!i.surface) {
             i.surface = gfx.CreateDrawingSurface({ (float)w, (float)h }, winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
                 winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
             i.brush.Surface(i.surface);
+            pictures.push_back(&i);
         } else if (w != i.w || h != i.h) i.surface.Resize({ w, h });
         i.w = w;
         i.h = h;
@@ -650,6 +917,7 @@ struct Renderer::Impl {
         dc->PopAxisAlignedClip();
         check_hresult(interop->EndDraw());
         painted = true;
+        ++surfaces;
     }
 
     Matrix3x2F scaled(float ox, float oy) const { return Matrix3x2F::Scale(s, s) * Matrix3x2F::Translation(ox, oy); }
@@ -691,11 +959,34 @@ struct Renderer::Impl {
         }
         b.node.CenterPoint({ onCircle::kMid * s + across, onCircle::kMid * s + phase, 0 });
     }
+    // the ring on a child of the logo's picture: it grows, steps back and fades with that, and pulsates alone
     void glyphPicture() {
-        onTheCircle(glyph, shape::kPill, [&](ID2D1DeviceContext* dc) { onCircle::ring(dc, ringColour); });
+        onTheCircle(glyph, shape::kPill, [&](ID2D1DeviceContext* dc) { onCircle::logo(dc); });
+        for (int g = 0; g < sizes(); g++) {
+            const onCircle::Patch p = onCircle::patch(s, across, phase, shape::kPill, g ? kGrown : 1);
+            paint(orbit[g], p.width, p.height, p.place, [&](ID2D1DeviceContext* dc) { onCircle::band(dc, ringColour); });
+            orbit[g].v.Size({ (float)p.width, (float)p.height });
+        }
     }
     void badgePicture() {
-        onTheCircle(badge, 22, [&](ID2D1DeviceContext* dc) { onCircle::cover(dc, d2f.get(), pixels, { pixelW, pixelH }, 7.35f, 22, 5.5f); });
+        onTheCircle(badge, 22, [&](ID2D1DeviceContext* dc) { onCircle::cover(dc, d2f.get(), *pixels, { pixelW, pixelH }, 7.35f, 22, 5.5f); });
+    }
+    void chatSignPicture() {
+        onTheCircle(chatSign, shape::kPill, [&](ID2D1DeviceContext* dc) { onCircle::chat(dc); });
+    }
+
+    // ---------- WhatsApp's own pill, laid out as Claude's: logo, name, and its news where Claude's state is ----------
+    void chatLogo(ID2D1DeviceContext* dc) { svg(dc, 10, 8.35f, 20, 20, "20 20", whatsapp()); }
+    void chatWho(ID2D1DeviceContext* dc) { html(dc, L"WhatsApp", name, 38, 8.2f + name.baseline, 0xffffff); }
+    // x: the words' left end; top: of their line
+    void chatNews(ID2D1DeviceContext* dc, float x, float top) { html(dc, L"New message", name, x, top + name.baseline, kChatGreen); }
+    // Its words are always the same: painted once, and again when everything is.
+    void chatPictures() {
+        chatStateW = textWidth(L"New message", name);
+        put(chatMark, 10, 8.35f, 20, 20, [&](ID2D1DeviceContext* dc) { chatLogo(dc); });
+        put(chatName, 38, 0, textWidth(L"WhatsApp", name) + 2, 36.7f, [&](ID2D1DeviceContext* dc) { chatWho(dc); });
+        sprite(chatState, chatStateW + 2, 22, [&](ID2D1DeviceContext* dc) { chatNews(dc, -chatStateW / 2, -10.15f); });
+        chatSignPicture();
     }
 
     com_ptr<IDWriteTextLayout> layout(const std::wstring& text, const Style& st, float width = 100000, float height = 100) {
@@ -725,13 +1016,20 @@ struct Renderer::Impl {
         return (std::floor(y * t._22 + t._32 + bias) - t._32) / t._22;
     }
     // The mockup's own figure cells: Inter's tabular "1" grows a foot the iPhone's does not have.
+    // Fitted to the time style's size; of another size they grow with it.
     static float cell(wchar_t ch) { return ch == L':' ? 3.4f : ch == L'-' ? 4.45f : 7.12f; }
-    static float cellsWidth(const std::wstring& str) { float w = 0; for (wchar_t ch : str) w += cell(ch); return w; }
-    void cells(ID2D1DeviceContext* dc, const std::wstring& str, float x, float baseline, uint32_t colour, float a = 1) {
+    static float cellsWidth(const std::wstring& str, float size = 11.62f) {
+        float w = 0;
+        for (wchar_t ch : str) w += cell(ch) * size / 11.62f;
+        return w;
+    }
+    void cells(ID2D1DeviceContext* dc, const std::wstring& str, float x, float baseline, uint32_t colour, float a = 1, const Style* st = nullptr) {
+        const Style& of = st ? *st : time;
         for (wchar_t ch : str) {
             const std::wstring one(1, ch);
-            text(dc, one, time, x + cell(ch) / 2 - textWidth(one, time) / 2, baseline, colour, a);
-            x += cell(ch);
+            const float w = cell(ch) * of.size / 11.62f;
+            text(dc, one, of, x + w / 2 - textWidth(one, of) / 2, baseline, colour, a);
+            x += w;
         }
     }
     void icon(Button& b, float w, float h, const char* box, const std::string& body) {
@@ -773,10 +1071,17 @@ struct Renderer::Impl {
     }
 
     void words_(const Content& k) {
-        const std::wstring t = oneLine(k.title), a = oneLine(k.artist), l = oneLine(k.line), n = oneLine(k.nextLine);
+        const std::wstring t = oneLine(k.title), a = oneLine(k.artist);
+        // each is painted when it says something else: a new artist leaves the title's
+        const std::wstring* const now[2] = { &t, &a };
+        bool anew[2];
+        for (int i = 0; i < 2; i++) {
+            anew[i] = dirty || *now[i] != onLines[i];
+            if (anew[i]) onLines[i] = *now[i];
+        }
         titleW = textWidth(t, title);
         // two copies 28 apart when it has to scroll, so the loop has no seam
-        {
+        if (anew[0]) {
             const float x = 105.3f, y = 34;
             const int ox = (int)std::floor(x * s), oy = (int)std::floor(y * s + phase);
             const float w = titleW > kVis ? 2 * titleW + 30 : titleW + 2;
@@ -788,14 +1093,22 @@ struct Renderer::Impl {
             titleText.img.v.Offset({ (float)ox, (float)oy, 0 });
         }
         clip(titleText, kVis, false);
-        fadeText(artistText, a, sub, 105.3f, 53, 17.8f, 0x808080);
+        if (anew[1]) fadeText(artistText, a, sub, 105.3f, 53, 17.8f, 0x808080);
         clip(artistText, kVis, false);
-        fadeText(nowText, l, title, 23.5f, 97, 18, 0xffffff);
-        clip(nowText, kLW - 48, false);
-        fadeText(nextText, n, sub, 23.5f, 119, 18, 0x808080);
-        clip(nextText, kLW - 48, false);
-        fadeText(lineText, l, lyric, 42.8f, 6.35f, 17.27f, 0xffffff);
-
+    }
+    // The lyric line's pictures, painted only while the line can be seen: it changes every few seconds, all song long, and
+    // nothing is to wake the device for one that is not shown.
+    void lines_(const Content& k) {
+        const std::wstring l = oneLine(k.line), n = oneLine(k.nextLine);
+        if (l != onLines[2]) {
+            onLines[2] = l;
+            fadeText(nowText, l, title, 23.5f, 97, 18, 0xffffff), clip(nowText, kLW - 48, false);
+            fadeText(lineText, l, lyric, 42.8f, 6.35f, 17.27f, 0xffffff);
+        }
+        if (n != onLines[3]) onLines[3] = n, fadeText(nextText, n, sub, 23.5f, 119, 18, 0x808080), clip(nextText, kLW - 48, false);
+    }
+    // the player's buttons and "Open Spotify": no content changes them
+    void buttonPictures() {
         const auto prevNext = skip();
         iconAt(big[0], 124, 157.4f, 34, 19.39f, "34 19.39", "<g transform='matrix(-1 0 0 1 34 0)'>" + prevNext + "</g>");
         iconAt(big[1], 204, 157.4f, 22.7f, 30.4f, "22.7 30.4", kPause);
@@ -825,66 +1138,392 @@ struct Renderer::Impl {
         iconAt(check, kLW - 82, 55.4f, 24, 32, "24 32", sign(kSaved));
     }
 
+    // ---------- the notes: a pill, a card and what lies on the circle ----------
+    // a faint ring, and on it what is left, emptying clockwise from the top
+    void arc(ID2D1DeviceContext* dc, float cx, float cy, float r, float wide, uint32_t tone, float share) {
+        dc->DrawEllipse({ { cx, cy }, r, r }, solid(dc, tone, .3f).get(), wide);
+        if (share <= 0) return;
+        com_ptr<ID2D1PathGeometry> g;
+        com_ptr<ID2D1GeometrySink> sink;
+        com_ptr<ID2D1StrokeStyle> ends;
+        check_hresult(d2f->CreatePathGeometry(g.put()));
+        check_hresult(g->Open(sink.put()));
+        const float a = (1 - std::min(share, .999f)) * 6.2831853f;
+        sink->BeginFigure({ cx + r * std::sin(a), cy - r * std::cos(a) }, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc({ { cx, cy - r }, { r, r }, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, share > .5f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL });
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        check_hresult(sink->Close());
+        check_hresult(d2f->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, ends.put()));
+        dc->DrawGeometry(g.get(), solid(dc, tone).get(), wide, ends.get());
+    }
+    // one line from x that fades out over its last 16 before `end`
+    void fading(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, float end) {
+        const D2D1_GRADIENT_STOP stops[] = { { 0, D2D1::ColorF(0xffffff) }, { 1, D2D1::ColorF(0xffffff, 0.f) } };
+        com_ptr<ID2D1GradientStopCollection> set;
+        com_ptr<ID2D1LinearGradientBrush> brush;
+        check_hresult(dc->CreateGradientStopCollection(stops, 2, set.put()));
+        check_hresult(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ end - 16, 0 }, { end, 0 }), set.get(), brush.put()));
+        dc->PushAxisAlignedClip({ x, baseline - st.baseline, end, baseline + 8 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc->DrawTextLayout({ x, baseline - st.baseline }, layout(str, st).get(), brush.get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        dc->PopAxisAlignedClip();
+    }
+    static std::wstring minutes(int n) { return n > 0 ? L"in " + std::to_wstring(n) + L" min" : L"now"; }
+
+    // The slim pill: noteMark stays by the left end, noteEnd goes with the right one. Painted when what it says changes.
+    void notePill(const Frame& f, const Content& k) {
+        const Power& p = k.power;
+        const std::wstring key = std::to_wstring((int)f.note) + L" " + std::to_wstring(p.percent) + (p.plugged ? L"p" : L"") + (p.saver ? L"s" : L"") + L" " +
+            std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + std::to_wstring((int)(f.timerShare * 500)) + L" " +
+            std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) + L" " + std::to_wstring(k.devicePercent) + L" " + k.device;
+        if (key == markKey) return;
+        markKey = key;
+        const bool headphones = f.note == NoteKind::Headphones;
+        put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
+            switch (f.note) {
+                case NoteKind::Power: {   // "82%" ends where the drawing's does, before the battery at 66.7
+                    const uint32_t colour = p.plugged ? kGreen : p.saver ? kYellow : kRed;
+                    const std::wstring n = p.percent < 0 ? L"" : std::to_wstring(p.percent) + L"%";
+                    // on the nearest row, not html()'s, which would lift it off the middle
+                    text(dc, n, percent, 63.3f - textWidth(n, percent), row_(dc, 18.35f + .364f * percent.size, .5f), 0xffffff);
+                    const D2D1_ROUNDED_RECT body{ { 66.7f, 9.75f, 103.2f, 26.95f }, 5.2f, 5.2f };
+                    dc->FillRoundedRectangle(body, solid(dc, colour, .35f).get());
+                    com_ptr<ID2D1RoundedRectangleGeometry> g;
+                    check_hresult(d2f->CreateRoundedRectangleGeometry(body, g.put()));
+                    dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), g.get()), nullptr);
+                    dc->FillRectangle({ 66.7f, 9.75f, 66.7f + 36.5f * clamp01(p.percent / 100.f), 26.95f }, solid(dc, colour).get());
+                    dc->PopLayer();
+                    dc->FillRoundedRectangle({ { 104.7f, 15.35f, 106.9f, 21.35f }, 1.1f, 1.1f }, solid(dc, colour, p.percent >= 100 ? 1.f : .35f).get());
+                    break;
+                }
+                case NoteKind::Headphones:
+                    svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kHeadphones);
+                    fading(dc, oneLine(k.device), name, 38, 8.2f + name.baseline, k.devicePercent < 0 ? 179.f : 152.f);
+                    break;
+                case NoteKind::Timer:
+                    arc(dc, 21.1f, 18.35f, 10.2f, 3, kOrange, f.timerEnded ? 0 : f.timerShare);
+                    if (f.timerEnded) html(dc, L"Timer", name, 38, 8.2f + name.baseline, 0xffffff);
+                    break;
+                case NoteKind::Meeting: svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar); break;
+                case NoteKind::Shot: shotAt(dc, 9.4f, 6.65f, 23.4f, 5.7f); break;
+                default: break;
+            }
+        });
+        noteEnd.v.IsVisible(f.note != NoteKind::Power && !(headphones && k.devicePercent < 0));
+        if (headphones) {
+            endIn = 9.4f + 11.7f;
+            sprite(noteEnd, 26, 26, [&](ID2D1DeviceContext* dc) {
+                const std::wstring n = std::to_wstring(std::max(0, k.devicePercent));
+                arc(dc, 0, 0, 10.2f, 3, k.devicePercent > 20 ? kGreen : kRed, k.devicePercent / 100.f);
+                cells(dc, n, -cellsWidth(n, ten.size) / 2, .364f * ten.size, 0xffffff, 1, &ten);
+            });
+            return;
+        }
+        const bool digits = f.note == NoteKind::Timer;
+        const std::wstring end = digits ? minSec(f.timerLeft) : f.note == NoteKind::Meeting ? minutes(f.meetingIn) : L"Screenshot";
+        const float w = digits ? cellsWidth(end, name.size) : textWidth(end, name);
+        endIn = 14 + w / 2;
+        sprite(noteEnd, w + 2, 22, [&](ID2D1DeviceContext* dc) {
+            if (digits) cells(dc, end, -w / 2, -10.15f + name.baseline, kOrange, 1, &name);
+            else html(dc, end, name, -w / 2, -10.15f + name.baseline, 0xffffff);
+        });
+    }
+    // the screenshot, a square of `side` with round corners, from (x, y)
+    void shotAt(ID2D1DeviceContext* dc, float x, float y, float side, float radius) {
+        D2D1_MATRIX_3X2_F old;
+        dc->GetTransform(&old);
+        dc->SetTransform(Matrix3x2F::Translation(x, y) * *static_cast<Matrix3x2F*>(&old));
+        onCircle::cover(dc, d2f.get(), shotPixels, { (UINT32)shotSide, (UINT32)shotSide }, 0, side, radius);
+        dc->SetTransform(old);
+    }
+
+    // The card: a round picture, two lines or the timer's digits, two round buttons.
+    void noteLarge(const Frame& f, const Content& k) {
+        const bool timer = f.note == NoteKind::Timer;
+        if (!timer && f.note != NoteKind::Meeting) return;
+        const std::wstring key = !timer ? L"m " + k.meeting + L"|" + k.meetingTime
+            : std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : f.timerPaused ? L"p" : L"") + std::to_wstring((int)(f.timerShare * 500));
+        if (key == cardKey) return;
+        cardKey = key;
+        put(noteCard, 0, 0, 270, kNoteCard, [&](ID2D1DeviceContext* dc) {
+            if (!timer) {
+                dc->FillEllipse({ { 44, 44 }, 24, 24 }, solid(dc, 0x1c1c1e).get());
+                svg(dc, 32, 32, 24, 24, "24 24", kCalendar);
+                fading(dc, oneLine(k.meeting), title, 80, 19.4f + title.baseline, 270);
+                html(dc, oneLine(k.meetingTime), sub, 80, 44.4f + sub.baseline, 0x808080);
+                return;
+            }
+            arc(dc, 44, 44, 22, 4, kOrange, f.timerEnded ? 0 : f.timerShare);
+            if (f.timerEnded) html(dc, L"Timer ended", title, 80, 44 + .364f * title.size, 0xffffff);
+            else cells(dc, minSec(f.timerLeft), 80, 44 + .364f * huge.size, kOrange, 1, &huge);
+        });
+        std::string main;
+        if (!timer) main = disc("#30d158", "1", kArrowOut);
+        else {
+            const std::string orange = f.timerEnded ? kAgain
+                : f.timerPaused ? "<g transform='translate(17 15.5) scale(.6)' fill='#ff9f0a'>" + std::string(kPlay) + "</g>"
+                                : "<g transform='translate(17.75 15.65) scale(.55)' fill='#ff9f0a'>" + std::string(kPause) + "</g>";
+            main = disc("#ff9f0a", ".3", orange);
+        }
+        iconAt(noteMain, kNoteMain, kNoteCard / 2, 48, 48, "48 48", main);
+        iconAt(noteStop, kNoteStop, kNoteCard / 2, 48, 48, "48 48", disc("#3a3a3c", "1", kCross));
+    }
+
+    // What a note puts on the circle: the timer's ring with its time, the meeting's with its minutes, or the screenshot.
+    void noteSignPicture() {
+        onTheCircle(noteSign, shape::kPill, [&](ID2D1DeviceContext* dc) { signAt(dc, signed_); });
+    }
+    void signAt(ID2D1DeviceContext* dc, const Frame& f) {
+        const float mid = onCircle::kMid;
+        if (f.sign == Sign::Shot) return shotAt(dc, mid - 11, mid - 11, 22, 5.5f);
+        // The minutes left, rounded up, while a minute or more is left, then the seconds alone, "0" at the end; from an hour
+        // on "1h". Two signs are 12 px and three 10, which keeps them clear of the ring.
+        const auto say = [&](const std::wstring& n, const Style& st) { html(dc, n, st, mid - textWidth(n, st) / 2, mid + .364f * st.size, 0xffffff); };
+        if (f.sign == Sign::Meeting) {
+            arc(dc, mid, mid, 13.75f, 2.5f, 0xffffff, std::min(1.f, f.meetingIn / 10.f));
+            const std::wstring n = f.meetingIn > 0 ? std::to_wstring(f.meetingIn) + L"m" : L"now";
+            return say(n, n.size() > 2 ? ten : bubble);
+        }
+        arc(dc, mid, mid, 13.75f, 2.5f, kOrange, f.timerEnded ? 0 : f.timerShare);
+        if (f.timerLeft >= 3600) return say(L"1h", ring11);
+        const std::wstring n = f.timerLeft < 60 ? std::to_wstring(f.timerLeft) : std::to_wstring((f.timerLeft + 59) / 60) + L"m";
+        say(n, n.size() > 2 ? ten : bubble);
+    }
+
+    // the dot of the microphone or the camera: at a slim pill's right end, at the top of a card, the line's last 10
+    void dotOf(const Frame& f) {
+        speck.IsVisible(f.dot > 0);
+        if (f.dot <= 0) return;
+        const float pill = clamp01((f.h - 6) / (36.7f - 6)), card = clamp01((f.h - kClosed) / 35);   // from the line, to a card
+        const float wide = lerp(10, 6, pill), high = lerp(f.h, 6, pill);
+        const float x = lerp(lerp(f.w - 10, f.w - 15.4f, pill), f.w / 2 - 3, card), y_ = lerp(lerp(0, f.h / 2 - 3, pill), 9, card);
+        speckShape.Offset({ half + (f.left + x) * s, (f.top + y_) * s });
+        speckShape.Size({ wide * s, high * s });
+        speckShape.CornerRadius({ 3 * pill * s, 3 * pill * s });
+        speckInk.Color(rgba(f.dotGreen ? kGreen : kOrange));
+        speck.Opacity(f.dot);
+    }
+
+    // ---------- the Claude card's words, part by part ----------
+    // The small line: of "Claude is working" the last word is blue. The same line for both parts, what is not its turn clear.
+    void headLine(ID2D1DeviceContext* dc, ClaudeState state, Part part, uint32_t atWork = kBlue, float strength = 1) {
+        const std::wstring line = stateLine(state);
+        const auto l = layout(line, small_);
+        const auto grey = solid(dc, 0x848484), clear = solid(dc, 0, 0), blue = solid(dc, atWork, strength);
+        if (state == ClaudeState::Working && part != Part::All) {
+            const UINT32 word = (UINT32)line.rfind(L' ') + 1;
+            check_hresult(l->SetDrawingEffect((part == Part::Blue ? blue : clear).get(), { word, (UINT32)line.size() - word }));
+        }
+        dc->DrawTextLayout({ 85.5f, row_(dc, 23.34f + small_.baseline, -.15f) - small_.baseline }, l.get(),
+            (part == Part::Blue ? clear : grey).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
+    // the card's top part but for the arrow: the logo in its disc, that line, the project's name
+    void headPicture(ID2D1DeviceContext* dc, const Session& first, Part part, uint32_t atWork = kBlue) {
+        dc->FillEllipse({ { 48.5f, 41.5f }, 25, 25 }, solid(dc, 0x1c1c1e).get());
+        svg(dc, 35, 28, 27, 27, "20 20", burst());
+        headLine(dc, first.state, part, atWork);
+        dc->PushAxisAlignedClip({ 85.5f, 36, 339.5f, 64 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        html(dc, oneLine(first.project), title, 85.5f, 39.09f + title.baseline, 0xffffff);
+        dc->PopAxisAlignedClip();
+    }
+    void arrow(ID2D1DeviceContext* dc, ClaudeState state) {
+        dc->FillEllipse({ { 362, 41.5f }, 22.5f, 22.5f }, solid(dc, state == ClaudeState::Working ? 0x3a3a3c : stateColour(state)).get());
+        svg(dc, 351, 32.5f, 22, 18, "22 18", "<path d='M2 9h17M12 2l7 7-7 7' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>");
+    }
+    // one row, 30 high from y. ran: how long its session has been in this state; a: less while it is pressed
+    void rowPicture(ID2D1DeviceContext* dc, const Session& r, float y, const std::wstring& ran, float a, Part part, uint32_t atWork = kBlue) {
+        const bool works = r.state == ClaudeState::Working;
+        if (part == Part::All || works == (part == Part::Blue)) {   // the dot and the word
+            dc->FillEllipse({ { 27.5f, y + 15 }, 4, 4 }, solid(dc, works ? atWork : stateColour(r.state), a).get());
+            html(dc, stateWord(r.state), small_, 266.5f, y + 7.12f + small_.baseline, works ? atWork : 0x848484, a);
+        }
+        if (part == Part::Blue) return;
+        dc->PushAxisAlignedClip({ 41.5f, y, 256.5f, y + 30 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        html(dc, oneLine(r.project), ask, 41.5f, y + 4.85f + lyric.baseline, 0xffffff, a);
+        dc->PopAxisAlignedClip();
+        cells(dc, ran, 384.5f - cellsWidth(ran), row_(dc, y + 6.87f + time.baseline, .2f), 0x848484, a);
+    }
+
+    // ---------- a question's or an answer's lines, Deny and Allow, Claude's limits ----------
+    float askStep() const { return std::round(19 * s) / s; }   // lines step by whole pixels, as the browser's do
+    // What a request asks keeps its line breaks: what is approved is shown as it is. Each break has a return sign
+    // (U+21B5) at the end of its line, so that none is taken for a line that only wraps; no request brings one of its
+    // own (asks.cpp).
+    static std::wstring cardWords(const Session& of) {
+        std::wstring words = oneLine(of.ask, of.request != 0);
+        if (of.request)
+            for (size_t i = words.find(L'\n'); i != words.npos; i = words.find(L'\n', i + 2)) words.insert(i, 1, L'\u21b5');
+        return words;
+    }
+    // A request's words are drawn character for character, none joined or exchanged (the font makes an arrow of "->" and a
+    // times sign of "1x2"), and one too long for a line is broken inside, so that none is wider than the box.
+    com_ptr<IDWriteTextLayout> cardText(const Session& of, const std::wstring& t, float high = 100000) {
+        auto l = layout(t, ask, kLW - 47, high);
+        l->SetWordWrapping(of.request ? DWRITE_WORD_WRAPPING_EMERGENCY_BREAK : DWRITE_WORD_WRAPPING_WRAP);
+        l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, askStep(), ask.baseline);
+        if (of.request) {
+            com_ptr<IDWriteTypography> plain;
+            check_hresult(dw->CreateTypography(plain.put()));
+            for (const auto feature : { DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,
+                DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES })
+                check_hresult(plain->AddFontFeature({ feature, 0 }));
+            check_hresult(l->SetTypography(plain.get(), { 0, (UINT32)t.size() }));
+        }
+        return l;
+    }
+    // The layout that is painted, `lines` high: what does not fit is trimmed, a question's ending in dots.
+    com_ptr<IDWriteTextLayout> paintedText(const Session& of, const std::wstring& t, int lines) {
+        auto l = cardText(of, t, lines * askStep() + .5f);
+        com_ptr<IDWriteInlineObject> dots;
+        if (of.state == ClaudeState::Needs) check_hresult(dw->CreateEllipsisTrimmingSign(ask.format.get(), dots.put()));
+        const DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        l->SetTrimming(&trim, dots.get());
+        return l;
+    }
+    // none of its lines trimmed, and none wider than the box without the blanks it ends in
+    static bool whole(IDWriteTextLayout* l) {
+        DWRITE_TEXT_METRICS m{};
+        check_hresult(l->GetMetrics(&m));
+        std::vector<DWRITE_LINE_METRICS> each(m.lineCount);
+        UINT32 count = 0;
+        check_hresult(l->GetLineMetrics(each.data(), m.lineCount, &count));
+        return m.width <= m.layoutWidth && std::none_of(each.begin(), each.end(), [](const DWRITE_LINE_METRICS& line) { return line.isTrimmed; });
+    }
+    // how many lines that takes, all of them; 0: the card has none. A request that is not all there to see, on the very
+    // layout that is painted, counts as more than the 8 the card shows, and so has no Allow.
+    int textLines(const Session& of) {
+        if (of.state == ClaudeState::Working || (of.ask.empty() && (of.state == ClaudeState::Done || of.request))) return 0;
+        const std::wstring shown = cardWords(of);
+        DWRITE_TEXT_METRICS m{};
+        check_hresult(cardText(of, shown)->GetMetrics(&m));
+        const int lines = (int)m.lineCount;
+        const bool seen = !of.request || (of.ask.size() <= 4000 && lines <= 8 && whole(paintedText(of, shown, lines).get()));
+        return seen ? lines : std::max(9, lines);
+    }
+    // The first `lines` of them. A question's that does not fit ends in dots; an answer's third line fades out over its
+    // last 24.
+    void textPicture(ID2D1DeviceContext* dc, const Session& of, int lines) {
+        const float step = askStep(), right = kLW - 23.5f, foot = 81 + lines * step;
+        std::wstring shown = cardWords(of);
+        auto l = paintedText(of, shown, lines);
+        // DirectWrite's dots are lost where the cut falls on a line break, and then nothing would say that there is more
+        std::vector<DWRITE_LINE_METRICS> each(shown.size() + 1);
+        UINT32 count = 0;
+        check_hresult(l->GetLineMetrics(each.data(), (UINT32)each.size(), &count));
+        if (of.state == ClaudeState::Needs && count > (UINT32)lines && each[lines - 1].newlineLength) {
+            size_t end = 0;
+            for (int i = 0; i < lines; i++) end += each[i].length;
+            l = paintedText(of, shown.substr(0, end - each[lines - 1].newlineLength) + L"\u2026", lines);
+        }
+        dc->PushAxisAlignedClip({ 23.5f, 81, right, foot }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc->DrawTextLayout({ 23.5f, 81 }, l.get(), solid(dc, 0xebebf5, .6f).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        if (of.state == ClaudeState::Done && lines == 3) {   // black over the black card: the words go out
+            const D2D1_GRADIENT_STOP stops[] = { { 0, D2D1::ColorF(0, 0.f) }, { 1, D2D1::ColorF(0, 1.f) } };
+            com_ptr<ID2D1GradientStopCollection> ramp;
+            com_ptr<ID2D1LinearGradientBrush> out;
+            check_hresult(dc->CreateGradientStopCollection(stops, 2, ramp.put()));
+            check_hresult(dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({ right - 24, 0 }, { right, 0 }), ramp.get(), out.put()));
+            dc->FillRectangle({ right - 24, 81 + 2 * step, right, foot }, out.get());
+        }
+        dc->PopAxisAlignedClip();
+    }
+    // Deny or Allow: a capsule with its word; z: the word alone that much larger
+    void answerPicture(ID2D1DeviceContext* dc, Control is, const MenuBox& b, float z) {
+        const bool allow = is == Control::Allow;
+        dc->FillRoundedRectangle({ { b.x, b.y, b.x + b.w, b.y + b.h }, b.h / 2, b.h / 2 }, solid(dc, allow ? 0x30d158 : 0x3a3a3c).get());
+        const std::wstring word = allow ? L"Allow" : L"Deny";
+        const float cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        zoom(dc, z, cx, cy);
+        html(dc, word, name, cx - textWidth(word, name) / 2, cy + .364f * name.size, allow ? 0 : 0xffffff);
+    }
+    // 24 high from y: at the left the 5 hours and when they end, at the right the week. Each has a ring 14 across that
+    // fills clockwise, white, orange from 80 %, red from 95.
+    void limitPicture(ID2D1DeviceContext* dc, const Limits& used, float y) {
+        const float mid = y + 12, baseline = mid + .364f * small_.size;
+        const auto colour = [](long n) { return n >= 95 ? 0xff453au : n >= 80 ? 0xff9f0au : 0xffffffu; };
+        const auto dial = [&](float x, long n) {
+            dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, 0x3a3a3c).get(), 2);
+            const float turn = std::min(1.f, n / 100.f) * 6.2831853f;
+            if (turn <= 0) return;
+            if (n >= 100) return dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, colour(n)).get(), 2);
+            com_ptr<ID2D1Factory> factory;
+            com_ptr<ID2D1PathGeometry> arc;
+            com_ptr<ID2D1GeometrySink> sink;
+            dc->GetFactory(factory.put());
+            check_hresult(factory->CreatePathGeometry(arc.put()));
+            check_hresult(arc->Open(sink.put()));
+            sink->BeginFigure({ x, mid - 6 }, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc({ { x + 6 * std::sin(turn), mid - 6 * std::cos(turn) }, { 6, 6 }, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                turn > 3.1415927f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL });
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            check_hresult(sink->Close());
+            dc->DrawGeometry(arc.get(), solid(dc, colour(n)).get(), 2);
+        };
+        if (used.hours >= 0) {
+            const long n = std::lround(used.hours);
+            const std::wstring label = L"5 h " + std::to_wstring(n) + L" %";
+            dial(30.5f, n);
+            html(dc, label, small_, 41.5f, baseline, colour(n));
+            if (!used.until.empty()) html(dc, L"until " + used.until, small_, 41.5f + textWidth(label, small_) + 8, baseline, 0x808080);
+        }
+        if (used.week >= 0) {
+            const long n = std::lround(used.week);
+            const std::wstring label = L"Week " + std::to_wstring(n) + L" %";
+            const float x = kLW - 23.5f - textWidth(label, small_);
+            dial(x - 11, n);
+            html(dc, label, small_, x, baseline, colour(n));
+        }
+    }
+
     void claude(const Content& k) {
         for (Img* i : { &head, &question, &mark, &project, &status })
             i->v.IsVisible(!k.sessions.empty());
+        const auto works = [&](size_t i) { return i < k.sessions.size() && k.sessions[i].state == ClaudeState::Working; };
+        headWord.v.IsVisible(works(0));
+        for (size_t i = 0; i < 4; i++) rowBlue[i].v.IsVisible(works(i + 1));
         for (Button* b : { &go, &glyph }) b->node.IsVisible(!k.sessions.empty());
         if (k.sessions.empty()) {
             claudeH = 200;
             for (Button& r : row) r.node.IsVisible(false);
+            for (Button& b : answer) b.node.IsVisible(false);
+            limit.v.IsVisible(false);
             return;
         }
         const Session& first = k.sessions[0];
         const uint32_t colour = stateColour(first.state);
         const std::wstring who = oneLine(first.project), state = stateWord(first.state);
 
-        put(head, 0, 0, kLW, 83, [&](ID2D1DeviceContext* dc) {
-            dc->FillEllipse({ { 48.5f, 41.5f }, 25, 25 }, solid(dc, 0x1c1c1e).get());
-            svg(dc, 35, 28, 27, 27, "20 20", burst());
-            html(dc, stateLine(first.state), small_, 85.5f, 23.34f + small_.baseline, 0x848484);
-            dc->PushAxisAlignedClip({ 85.5f, 36, 339.5f, 64 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            html(dc, who, title, 85.5f, 39.09f + title.baseline, 0xffffff);
-            dc->PopAxisAlignedClip();
-        });
+        put(head, 0, 0, kLW, 83, [&](ID2D1DeviceContext* dc) { headPicture(dc, first, Part::Rest); });
+        if (works(0)) put(headWord, 85.5f, 20, 150, 24, [&](ID2D1DeviceContext* dc) { headLine(dc, first.state, Part::Blue); });
         for (int g = 0; g < sizes(); g++) {
             const float z = g ? kGrown : 1, r = 22.5f * z;
             put(go.pic[g], 362 - r, 41.5f - r, 2 * r, 2 * r, [&](ID2D1DeviceContext* dc) {
                 zoom(dc, z, 362, 41.5f);
-                dc->FillEllipse({ { 362, 41.5f }, 22.5f, 22.5f }, solid(dc, first.state == ClaudeState::Working ? 0x3a3a3c : colour).get());
-                svg(dc, 351, 32.5f, 22, 18, "22 18", "<path d='M2 9h17M12 2l7 7-7 7' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>");
+                arrow(dc, first.state);
             });
         }
         go.node.CenterPoint({ 362 * s, 41.5f * s + phase, 0 });
 
-        int asked = 0;   // the question's lines
-        question.v.IsVisible(first.state == ClaudeState::Needs);
-        if (first.state == ClaudeState::Needs) {
-            const std::wstring q = oneLine(first.ask);
-            const float step = std::round(19 * s) / s;   // lines step by whole pixels, as the browser's do
-            auto l = layout(q, ask, kLW - 47, 3 * step + .5f);
-            l->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-            l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, step, ask.baseline);
-            com_ptr<IDWriteInlineObject> dots;
-            check_hresult(dw->CreateEllipsisTrimmingSign(ask.format.get(), dots.put()));
-            const DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-            l->SetTrimming(&trim, dots.get());
-            DWRITE_TEXT_METRICS m{};
-            l->GetMetrics(&m);
-            const float lines = std::min(3.f, (float)m.lineCount);
-            put(question, 23.5f, 81, kLW - 47, lines * step, [&](ID2D1DeviceContext* dc) {
-                dc->PushAxisAlignedClip({ 23.5f, 81, kLW - 23.5f, 81 + lines * step }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                dc->DrawTextLayout({ 23.5f, 81 }, l.get(), solid(dc, 0xebebf5, .6f).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-                dc->PopAxisAlignedClip();
-            });
-            asked = (int)lines;
+        const CardTop top = cardTop(first, textLines(first));
+        question.v.IsVisible(top.lines > 0);
+        if (top.lines) put(question, 23.5f, 81, kLW - 47, top.lines * askStep(), [&](ID2D1DeviceContext* dc) { textPicture(dc, first, top.lines); });
+        for (Button& a : answer) {
+            const bool there = a.is == Control::Allow ? top.allow : top.deny;
+            a.node.IsVisible(there);
+            if (!there) continue;
+            const MenuBox box = answerBox(a.is, top);
+            for (int g = 0; g < sizes(); g++)
+                put(a.pic[g], box.x, box.y, box.w, box.h, [&](ID2D1DeviceContext* dc) { answerPicture(dc, a.is, box, g ? kGrown : 1); });
         }
         const int others = std::min<int>(4, (int)k.sessions.size() - 1);
         for (int i = 0; i < 4; i++) {
             row[i].node.IsVisible(i < others);
             rowKey[i].clear();
         }
-        claudeH = claudeHeight(asked, others);
-        rowsTop = claudeRows(asked);
+        claudeH = claudeHeight(top.lines, others, top.deny, limited(top, k.limits));
+        rowsTop = claudeRows(top.lines, top.deny);
+        limit.v.IsVisible(limited(top, k.limits));
+        if (limited(top, k.limits))
+            put(limit, 23.5f, claudeH - 38, kLW - 47, 24, [&](ID2D1DeviceContext* dc) { limitPicture(dc, k.limits, claudeH - 38); });
 
         // the slim pill and the circle
         nameW = textWidth(who, name);
@@ -902,16 +1541,13 @@ struct Renderer::Impl {
             const bool pressed = f.pressed == (Control)((int)Control::Row0 + i);
             const std::wstring ran = minSec(f.now - r.since), key = ran + (pressed ? L"!" : L"");
             if (key == rowKey[i]) continue;
+            // the blue dot and word do not count the seconds: painted when the row is new, or pressed or let go
+            const bool anew = rowKey[i].empty() || (rowKey[i].back() == L'!') != pressed;
             rowKey[i] = key;
             const float y = rowsTop + i * 30, a = pressed ? .6f : 1;
-            put(row[i].pic[0], 0, y, kLW, 30, [&](ID2D1DeviceContext* dc) {
-                dc->FillEllipse({ { 27.5f, y + 15 }, 4, 4 }, solid(dc, stateColour(r.state), a).get());
-                dc->PushAxisAlignedClip({ 41.5f, y, 256.5f, y + 30 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                html(dc, oneLine(r.project), ask, 41.5f, y + 4.85f + lyric.baseline, 0xffffff, a);
-                dc->PopAxisAlignedClip();
-                html(dc, stateWord(r.state), small_, 266.5f, y + 7.12f + small_.baseline, 0x848484, a);
-                cells(dc, ran, 384.5f - cellsWidth(ran), row_(dc, y + 6.87f + time.baseline, .2f), 0x848484, a);
-            });
+            put(row[i].pic[0], 0, y, kLW, 30, [&](ID2D1DeviceContext* dc) { rowPicture(dc, r, y, ran, a, Part::Rest); });
+            if (anew && r.state == ClaudeState::Working)
+                put(rowBlue[i], 0, y, kLW, 30, [&](ID2D1DeviceContext* dc) { rowPicture(dc, r, y, ran, a, Part::Blue); });
         }
     }
 
@@ -921,20 +1557,22 @@ struct Renderer::Impl {
         if (key == menuDrawn) return;
         menuDrawn = key;
         constexpr float x0 = (kLW - kMenuWidth) / 2;
-        const wchar_t* const labels[18] = { L"80%", L"90%", L"100%", L"110%",
+        const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60",
             m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Quit",
             L"With lyrics", L"No lyrics", L"Long title", L"Playing", L"Paused", L"No music", L"Working", L"Needs you", L"Done", L"Two sessions", L"No Claude" };
         // the baseline that puts capitals in the middle of a box
         auto middle = [](const Style& st, float y, float high) { return y + high / 2 + .364f * st.size; };
         put(sizeWord.pic[0], x0, 16, 100, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Size", lyric, x0 + 23.5f, middle(lyric, 16, 40), 0xffffff); });
-        for (int i = 0; i < 18; i++) {
+        put(timerWord.pic[0], x0, 56, 112, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Timer (min)", lyric, x0 + 23.5f, middle(lyric, 56, 40), 0xffffff); });
+        for (int i = 0; i < kChoices; i++) {
             Button& b = choice[i];
-            const bool sizing = b.is <= Control::Size110, onRow = !sizing && b.is <= Control::Quit;
-            b.node.IsVisible(sizing || onRow || m.demo);
-            if (!sizing && !onRow && !m.demo) continue;
+            const bool sizing = b.is <= Control::Size110, timing = b.is >= Control::Timer5 && b.is <= Control::Timer60;
+            const bool onRow = b.is >= Control::Pause && b.is <= Control::Quit, made = m.demo && b.is >= Control::Demo;
+            b.node.IsVisible(sizing || timing || onRow || made);
+            if (!sizing && !timing && !onRow && !made) continue;
             const MenuBox r = menuBox(b.is);
             const float x = x0 + r.x;
-            const Style& st = sizing || onRow ? lyric : small_;
+            const Style& st = made ? small_ : lyric;
             const bool chosen = sizing && m.size == 80 + 10 * i;
             put(b.pic[0], x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
                 const float field = x + (r.w - 42) / 2;   // the white field is narrower than its choice, so that neighbours keep apart
@@ -998,7 +1636,7 @@ struct Renderer::Impl {
     void covers() {
         auto draw = [&](Img& i, float side, float radius) {
             const int px = (int)std::ceil(side * s);
-            paint(i, px, px, scaled(0, 0), [&](ID2D1DeviceContext* dc) { onCircle::cover(dc, d2f.get(), pixels, { pixelW, pixelH }, 0, side, radius); });
+            paint(i, px, px, scaled(0, 0), [&](ID2D1DeviceContext* dc) { onCircle::cover(dc, d2f.get(), *pixels, { pixelW, pixelH }, 0, side, radius); });
         };
         draw(coverLarge, 64.7f, 16);
         draw(coverSlim, 23.4f, 5.7f);
@@ -1009,17 +1647,21 @@ struct Renderer::Impl {
     float X(float x) const { return std::round(half + x * s); }
 
     void show(Group& g, float opacity, float blurDip, float w, float h) {
-        const bool visible = opacity > .01f;
+        const bool visible = opacity > .01f, soft = visible && blurDip > .2f;
+        g.on = visible;
         g.node.IsVisible(visible);
-        if (!visible) return;
-        g.node.Opacity(opacity);
-        const bool soft = blurDip > .2f;
         if (soft != g.isSoft) {
             g.node.Children().RemoveAll();
             if (soft) g.node.Children().InsertAtTop(g.soft);
-            else g.node.Children().InsertAtTop(g.content);
+            else {
+                g.node.Children().InsertAtTop(g.content);
+                // Windows' screen process keeps what it drew off screen for the blur, some 20 MB, while this has a size
+                g.source.SourceSize({ 0, 0 });
+            }
             g.isSoft = soft;
         }
+        if (!visible) return;
+        g.node.Opacity(opacity);
         if (soft) {
             const float pad = std::ceil(32 * s);
             const float2 whole{ std::ceil(w * s) + 2 * pad, std::ceil(h * s) + 2 * pad };
@@ -1066,6 +1708,7 @@ struct Renderer::Impl {
         spark.v.IsVisible(sparkWas);
         if (!sparkWas) {
             painted = true;   // trim once, now that it is over
+            lit = {}, litFor = {};   // the light's pixels, 0.3 MB at 150 %, are worked out again for the next spark
             return;
         }
         const std::array<float, 7> edge{ f.left, f.top, f.w, f.h, f.rTop, f.rBottom, s };
@@ -1101,9 +1744,18 @@ struct Renderer::Impl {
             // these keep the press they had; the time bar's dot is held, not pressed, and does not shrink
             const bool own = wide || text || b == &knob || b->is == Control::Open || b->is == Control::Circle;
             const bool off = dead(b->is, f.hasLyrics, f.extras);
-            const float size = off ? 1 : f.pressed == b->is && !own ? .84f : f.lit == b->is && !wide && !text && !reduced ? kGrown : 1;
+            // Deny and Allow are capsules: under the mouse the word alone grows, which is its other picture; held they darken
+            const bool capsule = b->is == Control::Allow || b->is == Control::Deny;
+            if (capsule) {
+                const bool grown = f.lit == b->is && !reduced;
+                b->pic[0].v.IsVisible(!grown);
+                b->pic[1].v.IsVisible(grown);
+                opacity(*b, f.pressed == b->is ? .84f : 1);
+            }
+            const float size = off || capsule ? 1 : f.pressed == b->is && !own ? .84f : f.lit == b->is && !wide && !text && !reduced ? kGrown : 1;
             // the circle never steps back, a dead button is dim already, and "Size" is part of its row
-            const bool sizeRow = b->is == Control::None && f.lit >= Control::Size80 && f.lit <= Control::Size110;
+            const bool sizeRow = (b == &sizeWord && f.lit >= Control::Size80 && f.lit <= Control::Size110) ||
+                (b == &timerWord && f.lit >= Control::Timer5 && f.lit <= Control::Timer60);
             const float dim = off ? .3f : f.lit != Control::None && f.lit != b->is && b->is != Control::Circle && !sizeRow ? .5f : 1;
             if (item) opacity(*b, f.pressed == b->is ? .6f : 1);
             if (size != b->size) {
@@ -1151,17 +1803,27 @@ struct Renderer::Impl {
 
     void frame(const Frame& f, const Content& k) {
         painted = false;
+        const bool line = lineAlone(f);
+        if (line && !atRest) restIn(kRest);   // what a freeze still holds of what went is let go then
+        atRest = line;
+        singing = f.lyrics && f.music == Music::Playing && f.look != Look::Strip;
         if (!hovered && f.lit != Control::None) hovered = dirty = true;   // paint it all again, grown ones too
         if (dirty) {
             timesKey.clear();
+            markKey.clear(), cardKey.clear(), signKey.clear();
             menuDrawn = -1;
             haveShape = false;
+            chatPictures();
+            onLines[2] = onLines[3] = L"\n";   // no line has a break in it: painted when next seen
         }
         if (dirty || k.version != version) {
             words_(k);
-            claude(k);
+            if (dirty) buttonPictures();
+            // Claude's pill and card too: a lyric line is a new version, and the sessions are as they were
+            if (dirty || k.sessions != onCard || k.limits != onLimits) claude(k), onCard = k.sessions, onLimits = k.limits;
             version = k.version;
         }
+        if ((f.largeMusic.opacity > .01f && f.ly > .5f) || (f.slimMusic.opacity > .01f && f.lm > .5f)) lines_(k);
         if (dirty || k.cover != coverDrawn) {
             covers();
             coverDrawn = k.cover;
@@ -1222,18 +1884,28 @@ struct Renderer::Impl {
         if (f.largeClaude.opacity > .01f) rows(k, f);
         large(mg, f.largeMenu, menuHeight(k.menu.demo));
         if (f.largeMenu.opacity > .01f) drawMenu(k.menu);
+        large(nl, f.largeNote, kNoteCard);
+        if (f.largeNote.opacity > .01f) noteLarge(f, k);
 
         // slim
+        // what is at a slim pill's right end keeps its distance from the left one while the dot takes its room
+        const float pillW = f.w - 12 * f.dot;
+        show(nt, f.slimNote.opacity, f.slimNote.blur, f.w, 36.7f);
+        if (f.slimNote.opacity > .01f) {
+            nt.node.Offset({ X(f.left), y, 0 });
+            notePill(f, k);
+            centre(noteEnd, pillW - endIn, 18.35f);
+        }
         show(sm, f.slimMusic.opacity, f.slimMusic.blur, f.w, 38);
         if (f.slimMusic.opacity > .01f) {
             sm.node.Offset({ X(f.left), y, 0 });
-            const float x0 = lerp(f.w / 2 - 40, f.w - 104, f.lm);
+            const float x0 = lerp(pillW / 2 - 40, pillW - 104, f.lm);
             centre(mini[0], x0, .35f + 18);
             centre(mini[1], x0 + 40, .35f + 18);
             centre(mini[2], x0 + 40, .35f + 18);
             centre(mini[3], x0 + 80, .35f + 18);
             toggleGlyphs(mini[1], mini[2], f);
-            clip(lineText, f.w - 120 - 42.8f - 6, false);
+            clip(lineText, pillW - 120 - 42.8f - 6, false);
             const float rise = f.lineAge < .32f ? easeLine(std::max(0.f, f.lineAge) / .32f) : 1;
             lineText.img.brush.Offset({ 0, (1 - rise) * 9 * s });
             lineText.img.v.Opacity(clamp01(f.lm * 2 - 1) * rise);
@@ -1241,14 +1913,22 @@ struct Renderer::Impl {
         show(cl, f.slimClaude.opacity, f.slimClaude.blur, f.w, 36.7f);
         if (f.slimClaude.opacity > .01f) {
             cl.node.Offset({ X(f.left), y, 0 });
-            const float room = std::max(0.f, f.w - 38 - 12 - stateW - 14);
+            const float room = std::max(0.f, pillW - 38 - 12 - stateW - 14);
             project.v.Size({ std::min((float)project.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)project.h });
-            centre(status, f.w - 14 - stateW / 2, 8.2f + 10.15f);
+            centre(status, pillW - 14 - stateW / 2, 8.2f + 10.15f);
         }
         show(sn, f.slimNone.opacity, f.slimNone.blur, f.w, 36.7f);
         if (f.slimNone.opacity > .01f) {
             sn.node.Offset({ X(f.left), y, 0 });
-            centre(spotify, f.w / 2, 8.2f + 10.15f);
+            centre(spotify, pillW / 2, 8.2f + 10.15f);
+        }
+        show(sw, f.slimChat.opacity, f.slimChat.blur, f.w, 36.7f);
+        if (f.slimChat.opacity > .01f) {
+            sw.node.Offset({ X(f.left), y, 0 });
+            // on a pill still growing the name ends before the words at the right
+            const float room = std::max(0.f, pillW - 38 - 12 - chatStateW - 14);
+            chatName.v.Size({ std::min((float)chatName.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)chatName.h });
+            centre(chatState, pillW - 14 - chatStateW / 2, 8.2f + 10.15f);
         }
 
         // cover and wave: the same elements in both looks, always in the top left and top right corners
@@ -1268,7 +1948,7 @@ struct Renderer::Impl {
         }
         {
             const float bw = lerp(2.33f, 2.667f, p), pitch = lerp(3.667f, 4.667f, p), high = lerp(18, 33, p), cy = f.top + lerp(18.35f, 39.7f, p);
-            const float x0 = right - lerp(9.7f, 27.6f, p) - (5 * pitch + bw);
+            const float x0 = right - 12 * f.dot * (1 - p) - lerp(9.7f, 27.6f, p) - (5 * pitch + bw);
             const float2 box{ 5 * pitch + bw + 4, high + 4 };
             show(wave, here * (1 - clamp01(f.lm) * (1 - p)), f.shared.blur, box.x, box.y);
             if (here > .01f) {
@@ -1304,13 +1984,38 @@ struct Renderer::Impl {
             circle.node.CenterPoint({ onCircle::kMid * s + across, onCircle::kMid * s + phase, 0 });
             circle.node.Scale({ low, low, 1 });
             if (x != circleX) circleX = x, still.Stop(), still.Start();
-            opacity(glyph, 1 - f.circleCover);
-            opacity(badge, f.circleCover);
+            opacity(glyph, (1 - f.circleCover) * (1 - f.circleSign));
+            opacity(badge, f.circleCover * (1 - f.circleSign));
+            opacity(chatSign, f.sign == Sign::Chat ? f.circleSign : 0);
+            const bool ours = f.sign != Sign::None && f.sign != Sign::Chat;
+            if (ours) {
+                const std::wstring key = std::to_wstring((int)f.sign) + L" " + std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + L" " +
+                    std::to_wstring((int)(f.timerShare * 500)) + L" " + std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot);
+                if (key != signKey) signKey = key, signed_ = f, noteSignPicture();
+            }
+            opacity(noteSign, ours ? f.circleSign : 0);
         }
 
+        // The blue of a session at work pulsates: opacities alone, nothing is painted for a step. Any other state is at full.
+        const float beat = !k.sessions.empty() && k.sessions[0].state == ClaudeState::Working ? f.pulse : 1;
+        status.v.Opacity(beat);
+        for (Img& i : orbit) i.v.Opacity(beat);
+        headWord.v.Opacity(f.pulse);   // these are only shown for a session at work
+        for (Img& i : rowBlue) i.v.Opacity(f.pulse);
+
+        dotOf(f);
         if (f.spark < .9f || sparkWas) sparkOf(f);
         mouse(f);
-        if (painted) d3d.as<IDXGIDevice3>()->Trim();
+        // Seen now and not when a freeze on its way began: broken off, as its pictures were not copied
+        if (freezing && std::any_of(groups.begin(), groups.end(), [](const Group* g) { return g->on && !g->was; })) unfreeze();
+        // Is something to be painted, or seen, that was let go? Then the frame is drawn once more, on a new device. All of
+        // it reaches the screen at once, when the thread pumps. No device to be had: it stays stale, and the next frame tries
+        // again (the island must not end for it).
+        if (!freezing && !line && (stale || std::any_of(groups.begin(), groups.end(), [](const Group* g) { return g->on && g->lost; }))) {
+            try { thaw(); } catch (...) { d2d = nullptr, d3d = nullptr; return; }
+            return frame(f, k);
+        }
+        if (painted) trim();
     }
 };
 
@@ -1320,26 +2025,42 @@ Renderer::Renderer(HWND picture, float pxPerDip) : d(std::make_unique<Impl>()) {
 }
 Renderer::~Renderer() {
     if (d->still) d->still.Stop();
+    if (d->quiet) d->quiet.Stop();
+    if (d->rest) d->rest.Stop();
     if (d->loader) d->dw->UnregisterFontFileLoader(d->loader.get());
 }
 
-unsigned Renderer::cover(const uint32_t* bgra, int width, int height) {
+unsigned Renderer::cover(std::shared_ptr<const std::vector<uint32_t>> bgra, int width, int height) {
     // keep at most about 200 px: the largest it is ever shown is 64.7 DIP
     const int step = std::max(1, std::min(width, height) / 192), w = width / step, h = height / step;
-    d->pixels.assign((size_t)w * h, 0);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            unsigned sum[4] = {};
-            for (int j = 0; j < step; j++)
-                for (int i = 0; i < step; i++) {
-                    const uint32_t v = bgra[(size_t)(y * step + j) * width + x * step + i];
-                    for (int k = 0; k < 4; k++) sum[k] += v >> (8 * k) & 255;
-                }
-            for (int k = 0; k < 4; k++) d->pixels[(size_t)y * w + x] |= (sum[k] / (step * step)) << (8 * k);
-        }
+    if (step > 1) {
+        std::vector<uint32_t> shrunk((size_t)w * h, 0);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                unsigned sum[4] = {};
+                for (int j = 0; j < step; j++)
+                    for (int i = 0; i < step; i++) {
+                        const uint32_t v = (*bgra)[(size_t)(y * step + j) * width + x * step + i];
+                        for (int k = 0; k < 4; k++) sum[k] += v >> (8 * k) & 255;
+                    }
+                for (int k = 0; k < 4; k++) shrunk[(size_t)y * w + x] |= (sum[k] / (step * step)) << (8 * k);
+            }
+        bgra = std::make_shared<const std::vector<uint32_t>>(std::move(shrunk));
+    }
+    d->pixels = std::move(bgra);
     d->pixelW = w;
     d->pixelH = h;
     return ++d->coverId;
+}
+
+unsigned Renderer::cover(const uint32_t* bgra, int width, int height) {
+    return cover(std::make_shared<const std::vector<uint32_t>>(bgra, bgra + (size_t)width * height), width, height);
+}
+
+unsigned Renderer::shot(const uint32_t* bgra, int side) {
+    d->shotPixels.assign(bgra, bgra + (size_t)side * side);
+    d->shotSide = side;
+    return ++d->shotId;
 }
 
 float Renderer::lineWidth(const std::wstring& line) { return d->textWidth(oneLine(line), d->lyric); }
@@ -1352,20 +2073,91 @@ Metrics Renderer::measure(const Content& c) {
         const Session& s = c.sessions[0];
         const float who = d->textWidth(oneLine(s.project), d->name), state = d->textWidth(stateWord(s.state), d->name);
         m.claudeSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(state) + 14 + 12, 230.f, 300.f);
-        int asked = 0;
-        if (s.state == ClaudeState::Needs) {
-            auto l = d->layout(oneLine(s.ask), d->ask, kLW - 47, 3 * 19 + .5f);
-            l->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-            DWRITE_TEXT_METRICS tm{};
-            l->GetMetrics(&tm);
-            asked = (int)std::min(3u, tm.lineCount);
-        }
-        m.claudeLarge = claudeHeight(asked, std::min<int>(4, (int)c.sessions.size() - 1));
+        m.claudeLines = d->textLines(s);
+        const CardTop top = cardTop(s, m.claudeLines);
+        m.claudeLimit = limited(top, c.limits);
+        m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.deny, m.claudeLimit);
     }
     return m;
 }
 
 void Renderer::draw(const Frame& f, const Content& c) { d->frame(f, c); }
+
+unsigned Renderer::draws() const { return d->surfaces; }
+unsigned Renderer::emptied() const { return d->emptyings; }
+bool Renderer::awake() const { return d->gfx != nullptr; }
+int Renderer::offscreen() const {
+    return (int)std::count_if(d->sources.begin(), d->sources.end(), [](CompositionVisualSurface const& v) { return v.SourceSize().x > 0; });
+}
+void Renderer::moving(bool on) { d->inMotion = on; }
+void* Renderer::stage() const { return winrt::get_abi(d->stage); }
+
+static int seen(Visual const& v, float at) {
+    if (!v.IsVisible() || v.Opacity() == 0) return 0;
+    int n = v.Opacity() == at;
+    if (const auto parent = v.try_as<ContainerVisual>())
+        for (auto&& child : parent.Children()) n += seen(child, at);
+    return n;
+}
+int Renderer::seenAt(float opacity) const { return seen(d->root, opacity); }
+
+void Renderer::paintSlim(ID2D1DeviceContext* dc, float width, const Session* claude, uint32_t atWork, float strength) {
+    Impl d;   // the text styles are all that painting words takes: no window, no compositor
+    d.fonts();
+    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dc->SetTextRenderingParams(d.textParams.get());
+    if (!claude) {
+        d.chatLogo(dc);
+        d.chatWho(dc);
+        d.chatNews(dc, width - 14 - d.textWidth(L"New message", d.name), 8.2f);
+    } else {   // as claude() has it
+        const wchar_t* const word = stateWord(claude->state);
+        svg(dc, 10, 8.35f, 20, 20, "20 20", burst());
+        d.html(dc, claude->project, d.name, 38, 8.2f + d.name.baseline, 0xffffff);
+        const bool works = claude->state == ClaudeState::Working;
+        d.html(dc, word, d.name, width - 14 - d.textWidth(word, d.name), 8.2f + d.name.baseline,
+            works ? atWork : stateColour(claude->state), works ? strength : 1);
+    }
+    d.dw->UnregisterFontFileLoader(d.loader.get());
+}
+
+void Renderer::paintCard(ID2D1DeviceContext* dc, const std::vector<Session>& sessions, uint32_t atWork, float strength, bool whole, const Limits& limits) {
+    Impl d;
+    d.fonts();
+    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dc->SetTextRenderingParams(d.textParams.get());
+    const Part still = whole ? Part::All : Part::Rest;
+    d.headPicture(dc, sessions[0], still, atWork);
+    d.arrow(dc, sessions[0].state);
+    if (!whole) d.headLine(dc, sessions[0].state, Part::Blue, atWork, strength);
+    D2D1_MATRIX_3X2_F place;
+    dc->GetTransform(&place);
+    d.s = place._11;   // the lines step by this picture's whole pixels
+    const CardTop top = cardTop(sessions[0], d.textLines(sessions[0]));
+    if (top.lines) d.textPicture(dc, sessions[0], top.lines);
+    for (const Control c : { Control::Deny, Control::Allow })
+        if (c == Control::Allow ? top.allow : top.deny) d.answerPicture(dc, c, answerBox(c, top), 1);
+    if (limited(top, limits))
+        d.limitPicture(dc, limits, claudeHeight(top.lines, (int)sessions.size() - 1, top.deny, true) - 38);
+    for (size_t i = 1; i < sessions.size(); i++) {
+        const float y = claudeRows(top.lines, top.deny) + 30.f * (i - 1);
+        d.rowPicture(dc, sessions[i], y, L"1:15", 1, still, atWork);   // any time will do
+        if (!whole) d.rowPicture(dc, sessions[i], y, L"1:15", strength, Part::Blue, atWork);
+    }
+    d.dw->UnregisterFontFileLoader(d.loader.get());
+}
+
+void Renderer::paintSign(ID2D1DeviceContext* dc, const Frame& f) {
+    Impl d;
+    d.fonts();
+    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dc->SetTextRenderingParams(d.textParams.get());
+    com_ptr<ID2D1Factory> factory;   // rings and rounded corners are geometries
+    dc->GetFactory(factory.put());
+    d.d2f = factory.as<ID2D1Factory1>();
+    d.signAt(dc, f);
+    d.dw->UnregisterFontFileLoader(d.loader.get());
+}
 
 void Renderer::redraw(float pxPerDip) {
     d->s = pxPerDip;

@@ -75,10 +75,11 @@ function sound(s, expected) {
     if (!data) { last.delete(file); continue }
     assert.strictEqual(data.broken, undefined, `half a file: ${text}`)
     const { host, pid, ...rest } = data
-    assert.deepStrictEqual(Object.keys(rest), ['v', 'session', 'project', 'entry', 'status', 'waitingFor', 'finished', 'ask', 'asks', 'since', 'at'], text)
+    assert.deepStrictEqual(Object.keys(rest), ['v', 'session', 'project', 'entry', 'status', 'waitingFor', 'finished', 'ask', 'asks', 'since', 'answer', 'at'], text)
     assert.strictEqual(`${data.session}.json`, file)
     assert.strictEqual(data.project, 'lantern-shop')
     if (data.status !== 'waiting') assert.deepStrictEqual([data.ask, data.asks, data.waitingFor], ['', 0, ''], text)
+    if (!data.finished) assert.strictEqual(data.answer, '', text)
     assert.ok(!text.includes('SECRET'), `file contents or a prompt in the file: ${text}`)
     const before = last.get(file)
     if (before) {

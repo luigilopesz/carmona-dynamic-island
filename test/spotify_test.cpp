@@ -96,6 +96,15 @@ struct Watched {
     }
 };
 
+// Waits for the cover that `wanted` describes. Windows now and then loses a made-up player's picture, also with no island
+// beside it: it then has none, however long it is asked. Then, and only then, the player is told the song once more.
+template <class Wanted, class Again> void untilShown(Watched& w, Wanted wanted, Again again) {
+    using Manager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+    for (int tries = 0; tries < 3 && !w.until(wanted, 1000); ++tries)
+        for (const auto& one : Manager::RequestAsync().get().GetSessions())
+            if (one.SourceAppUserModelId() == kOurs && !one.TryGetMediaPropertiesAsync().get().Thumbnail()) again();
+}
+
 // where the song is now, as the island computes it from a Track
 double running(const Track& t) { return t.music == Music::Playing ? t.pos + seconds() - t.at : t.pos; }
 
@@ -265,7 +274,7 @@ void covers() {
     p.song("Square", "Album One", "c86414");
     p.time(1, 200);
     p.status("playing");
-    w.until([](const Track& t) { return t.cover != nullptr; }, 3000);
+    untilShown(w, [](const Track& t) { return t.cover != nullptr; }, [&] { p.song("Square", "Album One", "c86414"); });
     Track t = w.now();
     const Cover* c = t.cover.get();
     check(has(t, 0xc86414), "the cover arrives, premultiplied BGRA");
@@ -275,8 +284,9 @@ void covers() {
     const struct { const char* spec; int width, height; const char* what; } sizes[] = {
         { "2ee6a6:64x48", 64, 48, "64 x 48 stays" }, { "1450c8:1200x900", 300, 225, "1200 x 900 is brought down to 300 x 225" } };
     for (int i = 0; i < 2; ++i) {
-        p.song("Size " + std::to_string(i), "Sizes " + std::to_string(i), sizes[i].spec);
-        w.until([&](const Track& s) { return s.cover && s.cover->width == sizes[i].width; }, 3000);
+        const auto told = [&] { p.song("Size " + std::to_string(i), "Sizes " + std::to_string(i), sizes[i].spec); };
+        told();
+        untilShown(w, [&](const Track& s) { return s.cover && s.cover->width == sizes[i].width; }, told);
         const Track s = w.now();
         check(s.cover && s.cover->width == sizes[i].width && s.cover->height == sizes[i].height, sizes[i].what);
     }
@@ -403,6 +413,10 @@ HANDLE neverSet;
 using PropertiesClass = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
 std::atomic<int> slowReads = 0;
 
+// Reads of status or timeline, by where they were made: in a handler of that session, or beside them.
+std::atomic<int> readInside = 0, readBeside = 0;
+thread_local bool inHandler = false;
+
 struct Dawdling : winrt::implements<Dawdling, winrt::Windows::Media::Control::IGlobalSystemMediaTransportControlsSession> {
     using Operation = winrt::Windows::Foundation::IAsyncOperation<bool>;
     template <class Args> using Handler = winrt::Windows::Foundation::TypedEventHandler<SessionClass, Args>;
@@ -422,15 +436,24 @@ struct Dawdling : winrt::implements<Dawdling, winrt::Windows::Media::Control::IG
         }
         co_return got;
     }
-    auto GetTimelineProperties() { return real.GetTimelineProperties(); }
-    auto GetPlaybackInfo() { return real.GetPlaybackInfo(); }
-    winrt::event_token TimelinePropertiesChanged(const Timeline& h) { return real.TimelinePropertiesChanged(h); }
+    auto GetTimelineProperties() { return count(), real.GetTimelineProperties(); }
+    auto GetPlaybackInfo() { return count(), real.GetPlaybackInfo(); }
+    static void count() { ++(inHandler ? readInside : readBeside); }
+    // every handler is given this stand-in as its sender, so that what it reads there is counted too
+    template <class Args> Handler<Args> watched(const Handler<Args>& h) {
+        return [h, self = get_strong()](const SessionClass&, const Args& args) {
+            inHandler = true;
+            h(self.template as<SessionClass>(), args);
+            inHandler = false;
+        };
+    }
+    winrt::event_token TimelinePropertiesChanged(const Timeline& h) { return real.TimelinePropertiesChanged(watched(h)); }
     void TimelinePropertiesChanged(const winrt::event_token& t) noexcept { real.TimelinePropertiesChanged(t); }
-    winrt::event_token PlaybackInfoChanged(const Playback& h) { return real.PlaybackInfoChanged(h); }
+    winrt::event_token PlaybackInfoChanged(const Playback& h) { return real.PlaybackInfoChanged(watched(h)); }
     void PlaybackInfoChanged(const winrt::event_token& t) noexcept { real.PlaybackInfoChanged(t); }
-    winrt::event_token MediaPropertiesChanged(const Media& h) { return real.MediaPropertiesChanged(h); }
+    winrt::event_token MediaPropertiesChanged(const Media& h) { return real.MediaPropertiesChanged(watched(h)); }
     void MediaPropertiesChanged(const winrt::event_token& t) noexcept { real.MediaPropertiesChanged(t); }
-    // the buttons: no group with this stand-in presses one
+    // the buttons lead nowhere
     Operation TryPlayAsync() { return nullptr; }
     Operation TryPauseAsync() { return nullptr; }
     Operation TryStopAsync() { return nullptr; }
@@ -599,7 +622,7 @@ void colours() {
         const std::string title = "Colour " + std::to_string(++n);
         const std::wstring wide(title.begin(), title.end());
         p.song(title, title, spec);
-        w.until([&](const Track& t) { return t.title == wide && t.cover != nullptr; }, 3000);
+        untilShown(w, [&](const Track& t) { return t.title == wide && t.cover != nullptr; }, [&] { p.song(title, title, spec); });
         const Track t = w.now();
         if (t.title != wide || !t.cover) return std::make_shared<const Cover>();
         all.push_back(t.cover);
@@ -883,8 +906,39 @@ void hung() {
     check(spent < 100, "a player that left with a read waiting: " + num(spent, 1) + " ms of processor time in 0.5 s after its 5 s");
 }
 
+// Windows replaces status and timeline inside the session object on a thread of its own, with no lock: a read beside its
+// handlers can take a freed object, and the heap dies of it (0xc0000374, seen once in several hundred runs). That is too
+// rare to wait for, so the rule that prevents it is what is checked: a player that has spoken is read in its handlers only.
+void handlers() {
+    onlyPlayers = true;
+    winrt_activation_handler = activate;
+    Player p;
+    p.song("Quiet", "Album One", "-");
+    p.time(10, 200);
+    p.status("paused");
+    Watched w;
+    check(w.until([](const Track& t) { return t.title == L"Quiet" && t.music == Music::Paused && t.dur == 200; }, 3000),
+          "a player that brings nothing by itself, quiet since before the island: asked, and shown");
+    Sleep(800);   // past the second look at a session that has just appeared
+    const auto says = [&](int n) { p.status(n & 1 ? "playing" : "paused"), p.time(20 + n, 200); };
+    says(0);
+    Sleep(200);
+    const int inside = readInside, beside = readBeside;
+    for (int n = 1; n <= 40; ++n) {
+        says(n);
+        if (n % 10 == 0) p.song("Title " + std::to_string(n), "Album One", "-");
+        w.spotify->seek(n);
+        Sleep(20);
+    }
+    check(w.until([](const Track& t) { return t.title == L"Title 40" && t.music == Music::Paused && std::abs(t.pos - 60) < .5; }, 2000),
+          "it talks: status, position and titles all arrive");
+    Sleep(300);
+    check(readInside > inside && readBeside == beside,
+          "read in its handlers only: " + std::to_string(readInside - inside) + " reads there, " + std::to_string(readBeside - beside) + " beside them");
+}
+
 struct Group { const char* name; void (*run)(); };
-constexpr Group kGroups[] = { { "start", start }, { "position", position }, { "status", status }, { "covers", covers }, { "changes", changes }, { "request", request }, { "hung", hung }, { "colours", colours }, { "controls", controls }, { "modes", modes }, { "seeking", seeking }, { "limits", limits }, { "store", store } };
+constexpr Group kGroups[] = { { "start", start }, { "position", position }, { "status", status }, { "covers", covers }, { "changes", changes }, { "request", request }, { "hung", hung }, { "colours", colours }, { "controls", controls }, { "modes", modes }, { "seeking", seeking }, { "handlers", handlers }, { "limits", limits }, { "store", store } };
 
 int inOwnProcess(const std::string& arguments) {
     std::wstring command = L"\"" + here(L"spotify_test.exe") + L"\" " + std::wstring(arguments.begin(), arguments.end());

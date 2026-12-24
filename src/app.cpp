@@ -1,11 +1,14 @@
 #include "app.h"
+#include "files.h"
 #include <dwmapi.h>
+#include <mmsystem.h>
 #include <algorithm>
-#include <fstream>
+#include <chrono>
 #include <string>
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "winmm.lib")
 
 namespace {
 
@@ -15,7 +18,8 @@ constexpr uint32_t NoCover = 0xff2c2c2e, GreyTop = 0xd6d6d6, GreyFoot = 0x8c8c8c
 
 bool same(const std::vector<Session>& a, const std::vector<Session>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const Session& x, const Session& y) {
-        return x.id == y.id && x.project == y.project && x.ask == y.ask && x.state == y.state && x.since == y.since;
+        return x.id == y.id && x.project == y.project && x.ask == y.ask && x.state == y.state && x.since == y.since &&
+               x.request == y.request && x.canAllow == y.canAllow;
     });
 }
 
@@ -57,9 +61,16 @@ bool claimIsland() {
 Prefs readPrefs(const std::filesystem::path& folder) {
     Prefs p;
     if (folder.empty()) return p;
-    std::ifstream in(folder / L"settings.txt");
-    std::string size, look;
-    std::getline(in, size), std::getline(in, look);
+    const std::string all = slurp(folder / L"settings.txt", 4096).value_or("");
+    std::string_view rest = all;
+    const auto line = [&rest] {   // the next line, without its end
+        const size_t end = rest.find('\n');
+        std::string_view one = rest.substr(0, end);
+        rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
+        if (one.ends_with('\r')) one.remove_suffix(1);
+        return one;
+    };
+    const std::string_view size = line(), look = line();
     for (const int percent : { 80, 90, 110 })
         if (size == std::to_string(percent)) p.size = percent;
     p.lyrics = look == "lyrics";
@@ -75,6 +86,8 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     logic.mode(lyrics = kept.lyrics);
     startsWithWindows = readStartup;
     startWithWindows = writeStartup;
+    // one of Windows' sounds, once; silent where the scheme has none
+    ring = [] { PlaySoundW(L"Notification.Looping.Alarm", nullptr, SND_ALIAS | SND_ASYNC | SND_NODEFAULT); };
     if (!player) return;
     // called from their own threads: a message, and the island's thread does the rest
     const auto news = [to = window.input()] { PostMessageW(to, kNews, 0, 0); };
@@ -82,24 +95,38 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     claude = std::make_unique<ClaudeSessions>(seconds, news, folder / L"claude");
     library = std::make_unique<Library>(folder, news);
     sound = std::make_unique<Sound>(player);
-    // only Spotify's songs go to the lyrics service, never a test's made-up one
-    if (std::wstring_view(player) == L"Spotify.exe") texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     openSession = [this](const std::string& id) { claude->open(id); };
+    // Only the real one, never a test's: its songs go to the lyrics service, it hears of the owner's messages, devices,
+    // screenshots, meetings and Claude's questions, and it grows their pointer
+    if (std::wstring_view(player) != L"Spotify.exe") return;
+    texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
+    whatsapp = std::make_unique<WhatsApp>(news);
+    pointer = std::make_unique<BigPointer>();
+    openWhatsApp = [this] { whatsapp->open(); };
+    signals = std::make_unique<Signals>(news);
+    screenshots = std::make_unique<Shots>(news);
+    meetings = std::make_unique<Meetings>(seconds, news, folder);
+    asks = std::make_unique<Asks>(news);
+    openShot = [this] { screenshots->open(); };
+    dragShot = [this] { screenshots->drag(window.input()); };
+    openMeeting = [this](const std::string& id) { meetings->open(id); };
+    requests = [this] { return asks->now(); };
+    answer = [this](unsigned id, bool allow) { asks->answer(id, allow); };
 }
 
 App::~App() { CloseHandle(timer); }
 
 Events App::events() {
     Events e;
-    e.move = [this](float x, float y) { logic.pointer(x, y, seconds()); lookAtKeys(); pointing = dirty = true; };
-    e.press = [this](float x, float y) { logic.press(x, y, seconds()); lookAtKeys(); pointing = dirty = true; };
+    e.move = [this](float x, float y) { logic.pointer(x, y, seconds(), window.real()); lookAtKeys(); pointing = dirty = true; };
+    e.press = [this](float x, float y) { logic.press(x, y, seconds(), window.real()); lookAtKeys(); pointing = dirty = true; };
     e.wheel = [this](float x, float y, int delta) {
-        logic.pointer(x, y, seconds());   // a turn also says where the pointer is
+        logic.pointer(x, y, seconds(), false);   // a turn also says where the pointer is; it is no move of the mouse
         lookAtKeys();                     // with Ctrl down the turn is not the island's
         logic.wheel(delta, seconds());
         pointing = dirty = true;
     };
-    e.release = [this](float x, float y) { logic.release(x, y, seconds()); pointing = dirty = true; };
+    e.release = [this](float x, float y) { logic.release(x, y, seconds(), window.real()); pointing = dirty = true; };
     e.cancel = [this] { logic.cancel(seconds()); dirty = true; };
     // no e.leave: Windows also says that when the shape shrinks away from a still pointer. Reading the pointer knows.
     e.seen = [this](float x, float y) { logic.pointerSeen(x, y); };
@@ -108,6 +135,7 @@ Events App::events() {
     e.darkBehind = [this](bool on) { darkBehind = on; settings = dirty = true; };
     e.reducedMotion = [this](bool on) { reducedMotion = on; settings = dirty = true; };
     e.redraw = [this](float pxPerDip) { renderer.redraw(pxPerDip); dirty = true; };
+    e.resumed = [this] { if (signals) signals->resumed(); if (meetings) meetings->resumed(); };
     return e;
 }
 
@@ -124,7 +152,8 @@ void App::poll(double now) {
     if (p.x != polled.x || p.y != polled.y) {
         polled = p;
         const float s = window.pxPerDip();
-        logic.pointer((p.x - GetSystemMetrics(SM_CXSCREEN) / 2) / s, p.y / s, now);   // as the window does
+        // as the window does, but read and not heard from the mouse: a program can have put the pointer there
+        logic.pointer((p.x - GetSystemMetrics(SM_CXSCREEN) / 2) / s, p.y / s, now, false);
         dirty = true;
     }
     lookAtKeys();   // Ctrl can go down under a pointer that lies still
@@ -146,6 +175,7 @@ void App::act(const Action& a, double now) {
         case Action::Prev: if (spotify) spotify->previous(); else demo.pick((demo.song + 2) % 3, now); break;
         case Action::OpenSpotify: if (spotify) openSpotify(); else demo.play(Music::Playing, now); break;
         case Action::OpenSession: if (claude) openSession(a.session); else demo.open(a.session, now); break;
+        case Action::OpenWhatsApp: if (openWhatsApp) openWhatsApp(); break;   // made up: there is no WhatsApp to open
         case Action::ModeChanged: lyrics = !lyrics, remember(); break;
         case Action::Shuffle: if (spotify) spotify->shuffle(a.shuffle); else extras.shuffle = a.shuffle; break;
         case Action::Loop: if (spotify) spotify->loop(a.loop); else extras.loop = a.loop; break;
@@ -153,6 +183,12 @@ void App::act(const Action& a, double now) {
         case Action::Save: if (library) library->click(track.song); else extras.saved = extras.saved == Saved::Yes ? Saved::No : Saved::Yes; break;
         case Action::Seek: if (spotify) spotify->seek(a.at); else demo.seek(a.at, now); break;
         case Action::Menu: pick(a.item, now); break;
+        case Action::Ring: if (ring) ring(); break;
+        case Action::OpenShot: if (openShot) openShot(); break;
+        case Action::DragShot: if (dragShot) dragShot(); break;   // afterwards all is read again, as after any click
+        case Action::ShotGone: if (screenshots) screenshots->gone(); break;
+        case Action::OpenMeeting: if (openMeeting) openMeeting(a.session); break;
+        case Action::Allow: case Action::Deny: if (answer) answer(a.request, a.kind == Action::Allow); break;
     }
     changed = dirty = true;
 }
@@ -160,7 +196,10 @@ void App::act(const Action& a, double now) {
 void App::choose(Command command) {
     const double now = seconds();
     switch (command) {
-        case Command::Pause: logic.pauseIsland(islandPaused = !islandPaused, now); break;
+        case Command::Pause:
+            logic.pauseIsland(islandPaused = !islandPaused, now);
+            if (pointer) pointer->allow(!fullScreen && !islandPaused);
+            break;
         case Command::Quit: PostQuitMessage(0); break;
         case Command::SongLyrics: case Command::SongPlain: case Command::SongLong:
             demo.pick(static_cast<int>(command) - static_cast<int>(Command::SongLyrics), now);
@@ -184,19 +223,47 @@ void App::tell(double now) {
         if (texts && track.music != Music::None) texts->song(track.song, track.title, track.artist, track.album, track.dur);
     }
     refill(now);   // first: a new song's widest line, before the logic sizes anything for it
+    const auto asked = requests ? requests() : std::vector<Asks::Request>();
     if (spotify) {
         logic.music(track.music, hasLyrics, now);
         logic.track(track.pos + (track.music == Music::Playing ? now - track.at : 0), track.dur, now);   // it stops at the end
-        // Whether the owner is looking is asked now, as what it decides happens now.
-        logic.sessions(claude->now(), claude->inFront(), now);
+        logic.sessions(told = withRequests(claude->now(), asked, told, now), now);
         logic.player({ track.shuffle, track.canShuffle, track.loop, track.canLoop, library->now(), track.canSeek }, now);
     } else {
         logic.music(demo.music, kSongs[demo.song].lyrics, now);
         logic.track(demo.pos(now), kSongs[demo.song].dur, now);
-        logic.sessions(demo.sessions, false, now);
+        logic.sessions(told = withRequests(demo.sessions, asked, told, now), now);
         Extras shown = extras;   // the long title stands for what Spotify does not allow, so that the demo has every state
         if (demo.song == 2) shown.canShuffle = shown.canLoop = shown.canSeek = false, shown.saved = Saved::Unknown;
         logic.player(shown, now);
+    }
+    if (whatsapp) {   // after the sources: whether WhatsApp needs a pill of its own depends on what else is on
+        const WhatsApp::News news = whatsapp->now();
+        logic.chat(news.arrived, news.unread, now);
+    }
+    if (signals) {
+        const Signals::News n = signals->now();
+        content.power = n.power, content.device = n.device, content.devicePercent = n.devicePercent;   // may come later
+        if (n.plugged != plugged) logic.notice(NoteKind::Power, 4, now);
+        if (n.low != low) logic.notice(NoteKind::Power, 8, now);
+        if (n.connected != connected) logic.notice(NoteKind::Headphones, 5, now);
+        plugged = n.plugged, low = n.low, connected = n.connected;
+        logic.device(n.mic, n.camera, now);
+    }
+    if (screenshots) {
+        const Shots::News n = screenshots->now();
+        if (n.arrived != shots) content.shot = renderer.shot(n.picture->px.data(), n.picture->side), shots = n.arrived;
+        logic.shot(n.arrived, n.waiting, now);
+    }
+    if (meetings) {
+        const Meetings::Next n = meetings->now();
+        if (!n.id.empty()) {   // with none, the last one's words stay while its note goes
+            const long long wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            // to the nearest minute: the island's clock and the day's agree to a second only
+            const auto at = [&](double t) { return timeOfDay((wall + static_cast<long long>((t - now) * 1000) + 30000) / 60000 * 60000); };
+            content.meeting = n.title, content.meetingTime = at(n.start) + L" - " + at(n.end);
+        }
+        logic.meeting(n.id, n.start, n.end, now);
     }
     dirty = true;
 }
@@ -206,9 +273,11 @@ bool App::refill(double now) {
     std::vector<Session> sessions = logic.shown();
     // with none left, the last ones stay on the surfaces while they fade out, as in the mockup
     if (sessions.empty()) sessions = content.sessions;
-    const bool others = !same(sessions, content.sessions);
+    Limits used = claude ? claude->limits() : content.limits;
+    const bool others = !same(sessions, content.sessions) || used != content.limits;
     if (!(spotify ? fillReal(now) : fillMadeUp(now)) && !others) return false;
     content.sessions = std::move(sessions);
+    content.limits = std::move(used);
     ++content.version;
     metrics = renderer.measure(content);
     metrics.widestLine = widest;
@@ -248,7 +317,7 @@ bool App::fillReal(double now) {
         cover = track.cover;
         rgb(content.waveTop, cover ? cover->waveTop : GreyTop);
         rgb(content.waveFoot, cover ? cover->waveFoot : GreyFoot);
-        content.cover = cover ? renderer.cover(cover->pixels.data(), cover->width, cover->height)
+        content.cover = cover ? renderer.cover({ cover, &cover->pixels }, cover->width, cover->height)
                               : renderer.cover(std::vector<uint32_t>(64 * 64, NoCover).data(), 64, 64);
     }
     if (newSong) {   // once for each song, however late its cover
@@ -289,6 +358,8 @@ void App::frame(double now) {
         logic.reducedMotion(reducedMotion);
         renderer.reducedMotion(reducedMotion);
         logic.fullScreen(fullScreen, now);
+        // told here and not by the window's event, which also comes while the window is made, before there is a pointer
+        if (pointer) pointer->allow(!fullScreen && !islandPaused);
         renderer.darkBehind(darkBehind);
     }
     // The wave follows the player's sound, or is the made-up one's recording. With nothing heard the logic moves the bars.
@@ -317,6 +388,7 @@ void App::frame(double now) {
             due = std::min(due, now + (*lines)[line + 1].at - logic.posAt(now));
     }
     drawAt = std::min(logic.nextWake(now), due);
+    renderer.moving(drawAt <= now);
     if (drawn) drawn(f);
 }
 
@@ -343,7 +415,7 @@ void App::pick(Control item, double now) {
         content.menu.startup = startsWithWindows();
     } else if (item == Control::Pause) choose(Command::Pause);
     else if (item == Control::Quit) choose(Command::Quit);
-    else choose(static_cast<Command>(static_cast<int>(Command::SongLyrics) + static_cast<int>(item) - static_cast<int>(Control::Demo)));
+    else if (item >= Control::Demo) choose(static_cast<Command>(static_cast<int>(Command::SongLyrics) + static_cast<int>(item) - static_cast<int>(Control::Demo)));
 }
 
 // Beside the drawing, as a disk can stall. A newer write waits for the one before, and the program's end for the last.
@@ -353,7 +425,7 @@ void App::remember() {
     writer = std::jthread([to = folder, size = content.menu.size, words = lyrics] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
-        std::ofstream(to / L"settings.txt") << size << (words ? "\nlyrics\n" : "\nwave\n");
+        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n"));
     });
 }
 
@@ -385,9 +457,10 @@ void App::sleep(double until) {
 
 bool App::turn(double until) {
     if (!pump()) return false;
-    const double now = seconds();
+    double now = seconds();
     if (pointing && now >= pollAt) poll(now);
     for (const Action& a : logic.actions()) act(a, now);
+    now = seconds();   // a drag is Windows' own loop, which returns only when the hand lets go
     if (!spotify && demo.tick(now)) changed = true;
     if (changed) tell(now);
     if (dirty || now >= drawAt) frame(now);

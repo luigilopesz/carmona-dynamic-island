@@ -108,16 +108,19 @@ struct Sound::Impl {
             // such a capture has no format of its own to ask for: this is the one we want, and Windows converts to it
             const WAVEFORMATEX format{ WAVE_FORMAT_IEEE_FLOAT, 1, Splitter::Rate, Splitter::Rate * 4, 4, 32, 0 };
             winrt::check_hresult(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
                 2'000'000, 0, &format, nullptr));   // room for 0.2 s
-            const winrt::handle packet = event(false);
-            winrt::check_hresult(client->SetEventHandle(packet.get()));
+            // Not Windows' own event: that one wakes this thread every 10 ms, for heights that are made every 33. The timer is a
+            // little quicker than that, so no two heights come at once.
+            const winrt::handle tick{ CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS) };
+            const LARGE_INTEGER soon{ .QuadPart = -1 };
+            if (!tick || !SetWaitableTimer(tick.get(), &soon, 30, nullptr, nullptr, FALSE)) winrt::throw_last_error();
             winrt::com_ptr<IAudioCaptureClient> from;
             winrt::check_hresult(client->GetService(__uuidof(IAudioCaptureClient), from.put_void()));
             winrt::check_hresult(client->Start());
 
             // Windows does not say on the capture that the process has ended, so its end is waited for too
-            const HANDLE either[] = { wake.get(), alive.get(), packet.get() };
+            const HANDLE either[] = { wake.get(), alive.get(), tick.get() };
             while (on && !stop && wait(3, either, INFINITE) != WAIT_OBJECT_0 + 1) {
                 for (;;) {
                     UINT32 frames = 0;

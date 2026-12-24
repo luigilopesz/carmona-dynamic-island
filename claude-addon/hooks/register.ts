@@ -1,15 +1,30 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 // Tells the Dynamic Island what this session is doing: one small file per session,
-// %USERPROFILE%\.dynamic-island\claude\<session id>.json. It only watches.
+// %USERPROFILE%\.dynamic-island\claude\<session id>.json. It only watches, but for one thing: the island may answer a
+// question Claude asks, while Claude's own prompt is up. That answer comes from no file.
 
 // WebFetch and WebSearch keep their calls unhooked: a hook there would stop them moving to the background.
 // Not so yet: terminal 2.1.356 does not read this pattern as leaving them out, and stops their move all the same.
 const NOT_WEB = { tool: /^(?!Web(Fetch|Search)$)/ }
 
+// The island that is asked: where only an administrator can write. Never from a file or the environment, as whoever
+// chooses it can answer for the owner.
+const ISLAND = 'C:\\Program Files\\Dynamic Island\\island.exe'
+// The modes in which Claude's own prompt is up while the island is asked. Plan mode gets no buttons.
+const PROMPTING = ['default', 'acceptEdits', 'auto', 'bypassPermissions']
+// Never a call that names what decides the answer.
+const OWN = /\.dynamic-island|dynamic island|\.claude|island\.exe|dynamic-island-ask/i
+
+// A call Claude's check asked about, as long as it is not answered.
+type Call = { key: string; taken: boolean; end?: () => void } // end: stops the wait for the island
+
 // What this process knows about its session.
 type Session = {
   asks: Map<string, string> // the call's id -> what its dialog asks, oldest first
+  calls: Map<string, Call> // by the call's id, oldest first
+  answer: string // the start of the last turn's answer
+  limits?: object // Claude's, as last heard
   status: string
   waitingFor: string
   since: number // when `status` began
@@ -32,6 +47,57 @@ function asking(tool: string, input: unknown): string {
     : tool.replace(/^mcp__[0-9a-f-]{36}__/, '').replace(/^mcp__(.+?)__/, '$1: ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_+/g, ' ')
   // 400 at most, and never half of an emoji.
   return String(text ?? '').slice(0, 400).replace(/[\uD800-\uDBFF]$/, '')
+}
+
+// The answer's first paragraph as plain words, for the card: without Markdown's signs, 300 characters at most.
+function start(answer: string) {
+  const plain = answer.slice(0, 4000).replace(/\r/g, '')
+    .replace(/^[ \t]*(```.*|[-*_=]{3,}[ \t]*)$/gm, '') // code fences and rules
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links and pictures: their words
+    .replace(/^[ \t]*(#{1,6}|>|[-*+]|\d+[.)])[ \t]+/gm, '') // headings, quotes, lists
+    .replace(/\*\*|~~|`/g, '') // bold, struck through, code
+    .replace(/(?<![\w*])([*_])(?=[^\s*_])([^\n]*?[^\s*_])\1(?![\w*])/g, '$2') // italics, not snake_case or 2 * 3
+  return plain.trim().split(/\n\s*\n/)[0]
+    .replace(/[\s\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]+/gu, ' ').trim()
+    .slice(0, 300).replace(/[\uD800-\uDBFF]$/, '')
+}
+
+// Claude's two windows as the last reply reported them, and when that was heard: the island takes the newest of all
+// sessions'. Nothing when neither is there.
+function limits(windows: readonly { kind: string; percentUsed: number; resetsAt?: string }[]) {
+  const [five, week] = ['five_hour', 'seven_day'].map(kind => windows.find(w => w.kind === kind))
+  if (!five && !week) return
+  const end = (w?: { resetsAt?: string }) => (w?.resetsAt ? Date.parse(w.resetsAt) : undefined)
+  return { at: Date.now(), hours: five?.percentUsed, hoursEnd: end(five), week: week?.percentUsed, weekEnd: end(week) }
+}
+
+const key = (tool: string, input: unknown) => tool + ' ' + JSON.stringify(input)
+
+// What the island shows and asks Allow or Deny for: the command, or what is read, fetched or searched, whole. Nothing:
+// no buttons.
+function question(tool: string, input: unknown) {
+  const i = (input ?? {}) as { command?: string; file_path?: string; url?: string; query?: string; dangerouslyDisableSandbox?: boolean }
+  const [verb, what] =
+    tool === 'Bash' || tool === 'PowerShell' ? ['', i.command]
+    : tool === 'Read' ? ['Read ', i.file_path]
+    : tool === 'WebFetch' ? ['Fetch ', i.url]
+    : tool === 'WebSearch' ? ['Search ', i.query]
+    : ['', '']
+  if (!what || i.dangerouslyDisableSandbox || OWN.test(JSON.stringify(input))) return
+  return (verb + what).replace(/\r\n/g, '\n').replace(/\t/g, ' ')
+}
+
+// Asks the running island, through island.exe, and waits for the owner's click for as long as the call is open. The
+// island has no word, or anything goes wrong: nothing.
+async function island($: EngineInterface, call: Call, request: object) {
+  const child = $.process.spawn({ argv: [ISLAND, '--ask'], input: JSON.stringify(request) })
+  call.end = () => void child.return?.(undefined as never) // ends the program, and with it the island's card
+  let out = ''
+  for await (const { stream, text } of child) {
+    if (stream === 'stdout') out += text
+    if (out.includes('\n')) break
+  }
+  return out.includes('\n') ? (JSON.parse(out) as { behavior?: string }).behavior : undefined
 }
 
 // Where this session's files belong. Nowhere for `claude -p`, an SDK program or a session started by a session.
@@ -88,6 +154,7 @@ function tell($: EngineInterface, s: Session) {
   const state = {
     status: s.status, waitingFor: s.waitingFor, finished: s.finished,
     ask: (waiting && [...s.asks.values()][0]) || '', asks: waiting ? s.asks.size : 0, since: s.since,
+    answer: s.finished ? s.answer : '', limits: s.limits,
   }
   const id = $.session.id() // asked now: the busy that follows /clear still has the old one
   void after(s, async () => save($, s, await id, state))
@@ -99,13 +166,20 @@ function tellUnlessAnswered($: EngineInterface, s: Session) {
   if (s.status !== 'waiting' || s.asks.size) tell($, s)
 }
 
+// The call is answered: whoever waits for the island's click on it stops.
+function over(s: Session, call: string) {
+  s.calls.get(call)?.end?.()
+  s.calls.delete(call)
+}
+
 function answered($: EngineInterface, s: Session, call: string | undefined) {
+  if (call) over(s, call)
   if (call && s.asks.delete(call)) tellUnlessAnswered($, s)
 }
 
 export const register: Register = on => {
   const s: Session = {
-    asks: new Map(), status: 'idle', waitingFor: '', since: Date.now(),
+    asks: new Map(), calls: new Map(), answer: '', status: 'idle', waitingFor: '', since: Date.now(),
     finished: false, stopped: false, ended: '', queue: Promise.resolve(),
   }
 
@@ -128,9 +202,32 @@ export const register: Register = on => {
     const verdict = await next(e)
     if (verdict.decision === 'ask' && e.tool_use_id) {
       s.asks.set(e.tool_use_id, asking(e.tool, e.input))
+      s.calls.set(e.tool_use_id, { key: key(e.tool, e.input), taken: false })
       tell($, s)
     }
     return verdict
+  })
+  // Claude's prompt is up, or about to be, while this waits: the first answer counts, and none is ever taken back.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    // the event does not name the call: it is the oldest of this tool and input that nobody has taken
+    const wanted = key(e.tool_name, e.tool_input)
+    const [id, call] = [...s.calls].find(([, c]) => !c.taken && c.key === wanted) ?? []
+    if (call) call.taken = true
+    const under = await next(e)
+    try {
+      const text = question(e.tool_name, e.tool_input)
+      if (under.decision || !id || !call || !text || !PROMPTING.includes(e.permission_mode ?? '')) return under
+      const to = await place($, e.session_id)
+      // the terminal draws no dialog for a sub-agent until this hook has returned
+      if (!to || (e.agent_id && to.entry === 'cli')) return under
+      const closed = () => next.signal.aborted || !s.calls.has(id) // answered in Claude meanwhile
+      if (closed()) return under
+      const behavior = await island($, call, { v: 1, session: e.session_id, text })
+      if (closed()) return under
+      if (behavior === 'allow') return { ...under, decision: { behavior: 'allow' as const } }
+      if (behavior === 'deny') return { ...under, decision: { behavior: 'deny' as const, message: 'The owner said no on the island.' } }
+    } catch {}
+    return under
   })
   // With more prompts queued the session stays `waiting`, so each answered call has to be forgotten by itself:
   // at `tool.run` when it was approved, at the end of `tool.call` when it was refused.
@@ -155,8 +252,20 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('session.measure', ($, e, next) => {
+    const heard = e.changed.includes('rateLimits') && limits(e.rateLimits)
+    if (heard) {
+      s.limits = heard
+      tellUnlessAnswered($, s)
+    }
+    return next(e)
+  })
+
   on('turn.start', ($, e, next) => {
-    if (!e.agentId) s.stopped = false
+    if (!e.agentId) {
+      s.stopped = false
+      s.answer = ''
+    }
     return next(e)
   })
   // A refused permission ends the turn as an answer does; only this tells the two apart.
@@ -169,6 +278,7 @@ export const register: Register = on => {
   on('turn.complete', ($, e, next) => {
     if (!e.agentId) {
       s.finished = !s.stopped && !e.isAborted && e.reason !== 'refusal'
+      s.answer = s.finished && e.reason === 'answer' ? start(e.answer ?? '') : ''
       tellUnlessAnswered($, s)
     }
     return next(e)
@@ -177,6 +287,7 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     s.ended = e.sessionId
     s.asks.clear()
+    for (const call of s.calls.keys()) over(s, call)
     s.finished = false
     // The one write Claude Code waits for: without it the file could outlive the program.
     await after(s, () => remove($, e.sessionId))

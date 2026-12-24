@@ -17,6 +17,7 @@ struct Events {
     // the next three are also called once from the constructor
     std::function<void(bool)> fullScreen, darkBehind, reducedMotion;
     std::function<void(float pxPerDip)> redraw;                  // DPI, display or sleep: draw everything again
+    std::function<void()> resumed;                               // the PC woke up
 };
 
 class Window {
@@ -27,6 +28,8 @@ public:
     HWND picture() const;    // for the Renderer
     HWND input() const;
     float pxPerDip() const;
+    // Whether the move, press or release being reported came from a mouse or pad, not from a program. Only inside those.
+    bool real() const;
     void resize(float islandSize);   // from now on every length goes through this one; all is drawn again
     void update(const Frame& f);   // fits both windows to this frame; call it before drawing the frame
     void seeThrough(bool on);      // the island fades to 20 % (0.12 s), and the mouse goes to the window below

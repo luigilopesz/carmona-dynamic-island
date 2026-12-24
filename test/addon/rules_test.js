@@ -20,7 +20,30 @@ async function engine(env = ENV) {
   const { register } = await loaded
   const hooks = {}, files = new Map(), seen = [], paths = []
   const fake = { id: 'first', root: 'C:\\work\\lantern-shop', write: async () => {}, rename: async () => {}, remove: async () => {} }
+  // What the add-on started: the test says what each prints, and sees whether it was ended.
+  const spawned = []
+  const spawn = ({ argv, input }) => {
+    const pieces = []
+    let wake, over = false
+    const more = () => { wake?.(); wake = undefined }
+    const child = {
+      argv, input: JSON.parse(input), ended: false,
+      say(text) { pieces.push({ stream: 'stdout', text }); more() },
+      exit() { over = true; more() },
+    }
+    spawned.push(child)
+    return {
+      [Symbol.asyncIterator]() { return this },
+      async next() {
+        if (fake.unstartable) throw new Error('ENOENT')
+        while (!pieces.length && !over) await new Promise(ok => (wake = ok))
+        return pieces.length ? { value: pieces.shift(), done: false } : { done: true }
+      },
+      async return() { child.ended = over = true; more(); return { done: true } },
+    }
+  }
   const $ = {
+    process: { spawn },
     env: { get: async name => env[name] },
     session: { id: async () => fake.id, root: async () => fake.root },
     clock: { sleep: ms => new Promise(ok => setTimeout(ok, ms)) },
@@ -45,7 +68,17 @@ async function engine(env = ENV) {
   }
   const settle = async () => { for (let i = 0; i < 50; i++) await tick() }
   return {
-    fake, files, seen, paths, fire, settle,
+    fake, files, seen, paths, fire, settle, spawned,
+    // Claude is about to show its prompt: the hook runs beside it. `answer` is what the hook returns in the end.
+    async permission(tool_name, tool_input, { mode = 'default', agent_id, under = {}, signal = new AbortController().signal, meanwhile } = {}) {
+      const next = Object.assign(async () => { await meanwhile?.(); return under }, { signal })
+      const { fn } = hooks['classic.PermissionRequest'][0]
+      const answer = fn($, { session_id: fake.id, tool_name, tool_input, permission_mode: mode, agent_id }, next)
+      await settle()
+      return { answer, child: spawned.at(-1) }
+    },
+    async measure(rateLimits, changed = ['context', 'rateLimits']) { await fire('session.measure', { rateLimits, changed }); await settle() },
+    async said(answer, reason = 'answer', agentId) { await fire('turn.complete', { reason, answer, isAborted: reason === 'aborted', agentId }); await settle() },
     file: (id = fake.id) => { const text = files.get(`${FOLDER}\\${id}.json`); return text && JSON.parse(text) },
     async state(status, waitingFor) { await fire('session.state', { status, waitingFor }); await settle() },
     async ask(tool, input, id = tool, decision = 'ask') { await fire('tool.check', { tool, input, tool_use_id: id }, { decision }); await settle() },
@@ -67,7 +100,7 @@ test('the file says what the session does, in the agreed shape', async () => {
   await e.state('waiting', 'permission prompt')
   const { since, at, ...rest } = e.file()
   assert.deepStrictEqual(rest, { v: 1, session: 'first', project: 'lantern-shop', entry: 'cli',
-    status: 'waiting', waitingFor: 'permission prompt', finished: false, ask: 'echo hi', asks: 1 })
+    status: 'waiting', waitingFor: 'permission prompt', finished: false, ask: 'echo hi', asks: 1, answer: '' })
   assert.ok(since >= before && at >= since)
   assert.deepStrictEqual([...e.files.keys()], [`${FOLDER}\\first.json`], 'nothing left beside it')
 })
@@ -396,4 +429,205 @@ test('answering the only question writes no empty "needs you" before the session
   assert.deepStrictEqual([e.file().status, e.file().ask, e.file().asks], ['waiting', 'only', 1])
   await e.state('busy')
   assert.deepStrictEqual([e.file().status, e.file().ask, e.file().asks], ['busy', '', 0])
+})
+
+// ---------- the answer's start and the limits ----------
+
+test('a finished turn leaves the start of its answer: one paragraph, no Markdown signs, 300 at most', async () => {
+  const cases = [
+    ['Done. I fixed the total.\n\nThen a second paragraph.', 'Done. I fixed the total.'],
+    ['## Summary\n**Fixed** the `cart.ts` total and *both* tests.\n- one\n- two', 'Summary Fixed the cart.ts total and both tests. one two'],
+    ['> See [the notes](https://example.com/x?a=1) in my_file_name.py, __init__ and 2 * 3 * 4.', 'See the notes in my_file_name.py, __init__ and 2 * 3 * 4.'],
+    ['\n\n```js\nconst a = 1\n```\n\nAfter the code.', 'const a = 1'],
+    ['---\n\n1. first\n2. ~~second~~ _third_', 'first second third'],
+    ['a\u0007b\u202e\tc', 'a b c'],
+    ['x'.repeat(900), 'x'.repeat(300)],
+    ['x'.repeat(299) + '\u{1F600}', 'x'.repeat(299)],
+    ['', ''],
+  ]
+  for (const [answer, expected] of cases) {
+    const e = await engine()
+    await work(e, () => e.said(answer))
+    await e.state('idle')
+    assert.strictEqual(e.file().answer, expected, JSON.stringify(answer.slice(0, 60)))
+  }
+})
+
+test('the answer is the main conversation\'s, only of a turn that answered, and gone at the next one', async () => {
+  const e = await engine()
+  await work(e, () => e.said('first'))
+  await e.said('an agent\'s', 'answer', 'agent-1')
+  await e.state('idle')
+  assert.strictEqual(e.file().answer, 'first')
+  await e.state('busy')
+  await e.fire('turn.start', {})
+  await e.state('idle')
+  assert.strictEqual(e.file().answer, '')
+  for (const reason of ['aborted', 'refusal', 'error']) {
+    await work(e, () => e.said('partial', reason))
+    await e.state('idle')
+    assert.strictEqual(e.file().answer, '', reason)
+  }
+  // a refused permission ends the turn as an answer does
+  await work(e, () => e.fire('classic.Interrupt', { reason: 'permission_denied' }), () => e.said('refused'))
+  await e.state('idle')
+  assert.strictEqual(e.file().answer, '')
+})
+
+test('the limits go into the file with the time they were heard', async () => {
+  const e = await engine()
+  await e.state('busy')
+  assert.ok(!('limits' in e.file()), 'none heard, none written')
+  const before = Date.now()
+  await e.measure([
+    { kind: 'five_hour', percentUsed: 23.5, resetsAt: '2026-12-23T20:40:00.000Z' },
+    { kind: 'seven_day', percentUsed: 41, resetsAt: '2026-12-27T08:00:00.000Z' },
+    { kind: 'spend_limit', percentUsed: 7 },
+  ])
+  const { at, ...windows } = e.file().limits
+  assert.deepStrictEqual(windows, { hours: 23.5, hoursEnd: Date.parse('2026-12-23T20:40:00Z'), week: 41, weekEnd: Date.parse('2026-12-27T08:00:00Z') })
+  assert.ok(at >= before && at <= Date.now())
+  await new Promise(ok => setTimeout(ok, 15))
+  await e.measure([{ kind: 'five_hour', percentUsed: 99 }], ['context']) // the windows did not move
+  await e.state('idle')
+  assert.deepStrictEqual(e.file().limits, { at, ...windows }, 'an old reading keeps its time')
+  await e.measure([], ['rateLimits'])
+  assert.deepStrictEqual(e.file().limits, { at, ...windows })
+})
+
+// ---------- Allow and Deny ----------
+
+const ISLAND = 'C:\\Program Files\\Dynamic Island\\island.exe'
+const ALLOW = '{"behavior":"allow"}\n', DENY = '{"behavior":"deny"}\n'
+// a session in which Claude is about to ask about one call
+async function asking(tool = 'Bash', input = { command: 'echo hi' }, { env, id = '1', ...more } = {}) {
+  const e = await engine(env)
+  await e.state('busy')
+  await e.ask(tool, input, id)
+  return { e, ...(await e.permission(tool, input, more)) }
+}
+// what the hook returns, or 'waiting'
+const now = answer => Promise.race([answer, new Promise(ok => setTimeout(ok, 30, 'waiting'))])
+
+test('a question is handed to the island by its fixed path, with the whole text of what is asked', async () => {
+  for (const [tool, input, text] of [
+    ['Bash', { command: 'npm test\r\n\tnpm run build ' + 'x'.repeat(900), description: 'not sent' }, 'npm test\n npm run build ' + 'x'.repeat(900)],
+    ['PowerShell', { command: 'Get-Date' }, 'Get-Date'],
+    ['Read', { file_path: 'C:\\a\\b.txt' }, 'Read C:\\a\\b.txt'],
+    ['WebFetch', { url: 'https://example.com/a', prompt: 'not sent' }, 'Fetch https://example.com/a'],
+    ['WebSearch', { query: 'island dynamics' }, 'Search island dynamics'],
+  ]) {
+    const { e, child, answer } = await asking(tool, input)
+    assert.deepStrictEqual(child.argv, [ISLAND, '--ask'])
+    assert.deepStrictEqual(child.input, { v: 1, session: 'first', text })
+    assert.strictEqual(await now(answer), 'waiting', 'the hook waits for the click, beside Claude\'s own prompt')
+    assert.strictEqual(e.spawned.length, 1)
+    child.exit()
+  }
+})
+
+test('the click is the decision; anything else leaves Claude\'s own prompt to it', async () => {
+  const none = { matcher: 'x' } // what the hooks beneath returned, untouched
+  for (const [says, expected] of [
+    [ALLOW, { ...none, decision: { behavior: 'allow' } }],
+    [DENY, { ...none, decision: { behavior: 'deny', message: 'The owner said no on the island.' } }],
+    ['{"behavior":"always"}\n', none],
+    ['{"behavior":"allow"}', none], // not a whole line
+    ['rubbish\n', none],
+    ['', none],
+  ]) {
+    const { child, answer } = await asking('Bash', { command: 'echo hi' }, { under: none })
+    if (says) child.say(says)
+    child.exit()
+    assert.deepStrictEqual(await answer, expected, JSON.stringify(says))
+  }
+  // the island is not installed
+  const e = await engine()
+  e.fake.unstartable = true
+  await e.ask('Bash', { command: 'echo hi' }, '1')
+  assert.deepStrictEqual(await (await e.permission('Bash', { command: 'echo hi' }, { under: none })).answer, none)
+})
+
+test('no buttons: other tools, names that reach the answer, other modes, and where Claude draws no prompt meanwhile', async () => {
+  const never = async (why, ...args) => {
+    const { e, answer } = await asking(...args)
+    assert.deepStrictEqual([await now(answer), e.spawned.length], [{}, 0], why)
+  }
+  for (const tool of ['Write', 'Edit', 'NotebookEdit', 'AskUserQuestion', 'ExitPlanMode', 'mcp__gmail__send', 'Agent'])
+    await never(tool, tool, { command: 'x', file_path: 'x', url: 'x', query: 'x' })
+  for (const [tool, input] of [
+    ['Bash', { command: 'cat ~/.dynamic-island/claude/a.json' }],
+    ['Bash', { command: 'ls "C:/Program Files/DYNAMIC ISLAND"' }],
+    ['Bash', { command: 'rm ~/.claude/settings.json' }],
+    ['Bash', { command: 'taskkill /im Island.EXE' }],
+    ['PowerShell', { command: 'gci \\\\.\\pipe\\dynamic-island-ask-1' }],
+    ['Read', { file_path: 'C:\\Users\\someone\\.claude\\x' }],
+    ['Bash', { command: 'echo hi', description: 'writes .claude' }],
+  ]) await never(JSON.stringify(input), tool, input)
+  await never('outside the sandbox', 'Bash', { command: 'echo hi', dangerouslyDisableSandbox: true })
+  await never('nothing to show', 'Bash', { command: '' })
+  await never('nothing to show', 'Read', {})
+  for (const mode of ['plan', 'dontAsk', undefined, 'something-new'])
+    await never('mode ' + mode, 'Bash', { command: 'echo hi' }, { mode: mode ?? null })
+  for (const env of [{ ...ENV, CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, { ...ENV, CLAUDE_CODE_CHILD_SESSION: '1' }])
+    await never('not a person\'s session', 'Bash', { command: 'echo hi' }, { env })
+  // the terminal draws no dialog for a sub-agent until the hook has returned; the desktop app does
+  await never('a sub-agent in the terminal', 'Bash', { command: 'echo hi' }, { agent_id: 'a1' })
+  const desktop = await asking('Bash', { command: 'echo hi' }, { env: { ...ENV, CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }, agent_id: 'a1' })
+  assert.strictEqual(desktop.e.spawned.length, 1, 'a sub-agent in the desktop app')
+  desktop.child.exit()
+  for (const mode of ['acceptEdits', 'auto', 'bypassPermissions']) {
+    const { child, e } = await asking('Bash', { command: 'echo hi' }, { mode })
+    assert.strictEqual(e.spawned.length, 1, mode)
+    child.exit()
+  }
+  // another hook has already said; a call Claude's check never asked about
+  const decided = { decision: { behavior: 'allow' } }
+  const other = await asking('Bash', { command: 'echo hi' }, { under: decided })
+  assert.deepStrictEqual([await now(other.answer), other.e.spawned.length], [decided, 0])
+  const e = await engine()
+  await e.ask('Bash', { command: 'echo hi' }, '1', 'allow')
+  assert.deepStrictEqual([await now((await e.permission('Bash', { command: 'echo hi' })).answer), e.spawned.length], [{}, 0])
+})
+
+test('answered in Claude first: the helper is ended and its late answer counts for nothing', async () => {
+  for (const [name, tool, answered] of [
+    ['yes', 'Bash', e => e.run('Bash', '1')],
+    ['no', 'Bash', async e => { await e.fire('tool.call', { tool: 'Bash', tool_use_id: '1' }); await e.settle() }],
+    ['a web call', 'WebFetch', e => e.decide('WebFetch', 'accept', '1')],
+    ['the session ends', 'Bash', async e => { await e.fire('session.end', { sessionId: 'first', reason: 'other' }) }],
+  ]) {
+    const { e, child, answer } = await asking(tool, { command: 'x', url: 'x' })
+    await answered(e)
+    child.say(ALLOW)
+    assert.deepStrictEqual([child.ended, await now(answer)], [true, {}], name)
+  }
+  // answered while the hooks beneath were still at work: the island is not asked at all
+  const e = await engine()
+  await e.state('busy')
+  await e.ask('Bash', { command: 'echo hi' }, '1')
+  const { answer } = await e.permission('Bash', { command: 'echo hi' }, { meanwhile: () => e.run('Bash', '1') })
+  assert.deepStrictEqual([await now(answer), e.spawned.length], [{}, 0])
+  // Claude's own No in the terminal stops the hook
+  const stop = new AbortController()
+  const last = await asking('Bash', { command: 'echo hi' }, { signal: stop.signal })
+  stop.abort()
+  last.child.say(ALLOW)
+  assert.deepStrictEqual(await last.answer, {})
+})
+
+test('two at once: each click is its own call\'s, the second may be first', async () => {
+  const e = await engine()
+  await e.state('busy')
+  await e.ask('Bash', { command: 'echo same' }, '1')
+  await e.ask('Bash', { command: 'echo same' }, '2')
+  const one = await e.permission('Bash', { command: 'echo same' })
+  const two = await e.permission('Bash', { command: 'echo same' })
+  two.child.say(DENY)
+  assert.strictEqual((await two.answer).decision.behavior, 'deny')
+  assert.strictEqual(await now(one.answer), 'waiting')
+  await e.run('Bash', '2')
+  assert.strictEqual(one.child.ended, false, 'the other one\'s end is not this one\'s')
+  one.child.say(ALLOW)
+  assert.strictEqual((await one.answer).decision.behavior, 'allow')
 })

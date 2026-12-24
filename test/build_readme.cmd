@@ -8,7 +8,7 @@ for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\
 if not defined VS (echo Visual C++ build tools not found & exit /b 1)
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 if not exist build\readme_obj mkdir build\readme_obj
-> build\readme_obj\font.rc echo INTER RCDATA "../../assets/fonts/Inter[opsz,wght].ttf"
-rc /nologo /fo build\readme_obj\font.res build\readme_obj\font.rc || exit /b 1
+rc /nologo /fo build\readme_obj\island.res src\island.rc || exit /b 1
 rem render.cpp is not in this list: readme_shots.cpp includes it
-cl /nologo /std:c++20 /EHsc /MT /O2 /W4 /WX /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fobuild\readme_obj\ /Febuild\readme_shots.exe src\demo.cpp src\logic.cpp src\shape.cpp test\readme_shots.cpp /link build\readme_obj\font.res || exit /b 1
+set /p LINK=<src\link.txt
+cl @src\cl.rsp /Fobuild\readme_obj\ /Febuild\readme_shots.exe src\demo.cpp src\logic.cpp src\shape.cpp test\readme_shots.cpp /link build\readme_obj\island.res || exit /b 1

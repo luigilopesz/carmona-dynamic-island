@@ -50,10 +50,11 @@ const Song kGlasswing{ L"Glasswing", L"Juno Marsh", 251, 112, true, 0xcfa4ff, 0x
     "<path d='M32 34C40 16 54 10 58 17S52 38 32 34z' fill='url(#two)' opacity='.95'/><path d='M32 34C18 34 13 46 18 52s15-3 14-18z' fill='url(#two)' opacity='.8'/>"
     "<path d='M32 34c13 2 19 12 15 18s-15 0-15-18z' fill='url(#one)' opacity='.85'/><circle cx='32' cy='34' r='2.6' fill='#fff'/>" };
 
-const wchar_t* const kAsk = L"Should the settings page follow the system theme, or should I give it its own dark mode switch?";
+const wchar_t* const kAsk = L"npm test";   // a Bash command: its card has Deny and Allow
 
 Session session(const char* id, const wchar_t* project, ClaudeState state, double since) {
-    return { id, project, state == ClaudeState::Needs ? kAsk : L"", state, since };
+    const bool asks = state == ClaudeState::Needs;
+    return { id, project, asks ? kAsk : L"", state, since, asks ? 1u : 0u, asks };
 }
 
 // A wave that comes round again after `period` seconds (a whole number of half seconds): two swells for each bar, each a
@@ -121,7 +122,7 @@ struct Island {
         refill();
         logic.music(Music::Playing, true, now);
         logic.track(song.pos + now - start, song.dur, now);
-        logic.sessions(sessions, false, now);
+        logic.sessions(sessions, now);
         logic.player(extras, now);
     }
     Frame draw(double now, double period) {
@@ -254,7 +255,8 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
     double now = 100;
     // `rest`: the pointer lies here from then on, and the island answers as to a mouse
     auto shoot = [&](const char* name, Island& island, double until, const Frame* last = nullptr) {
-        const Frame f = last ? *last : island.play(now, until);
+        Frame f = last ? *last : island.play(now, until);
+        f.pulse = 1;   // what is blue pulsates: a still has it at its strongest
         renderer.draw(f, island.content);
         pump(400);   // the fades of the buttons, and the circle painted for where it lies
         camera.shoot(renderer, all, folder / (std::string(name) + ".png"));
@@ -333,6 +335,53 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         i.logic.rightClick(0, 29, false, now + 1);
         const Frame f = i.play(now + 1, now + 2.6);
         shoot("menu", i, 0, &f);
+    }
+    now += 100;
+    {   // a message waits
+        Island i(renderer, kGlasswing, now);
+        i.logic.chat(1, true, now);
+        shoot("whatsapp", i, now + 3.1);   // the spark is over, the circle is out
+    }
+    now += 100;
+    {   // 25 minutes chosen, seven of them gone
+        Island i(renderer, kLanterns, now);
+        i.logic.timer(25 * 60, now);
+        now += 430, i.start = now;   // the song is where it was picked
+        i.tell(now);
+        shoot("timer", i, now + 2.6);
+    }
+    now += 100;
+    {   // it starts in 5 minutes: its pill comes by itself, and the mouse resting on it opens the card
+        Island i(renderer, kHarbour, now);
+        i.content.meeting = L"Design review", i.content.meetingTime = L"14:00 - 14:30";
+        i.measure();
+        i.logic.meeting("m", now + 300, now + 2100, now);
+        i.play(now, now + 2);
+        rest(i, now + 2, 0, 30);
+        const Frame f = i.play(now + 2.1, now + 4.3);
+        shoot("meeting", i, 0, &f);
+    }
+    now += 100;
+    {   // just connected: the short note borrows the pill
+        Island i(renderer, kHarbour, now);
+        i.content.device = L"Headphones", i.content.devicePercent = 80;
+        i.measure();
+        i.logic.notice(NoteKind::Headphones, 5, now);
+        shoot("headphones", i, now + 2.13);
+    }
+    now += 100;
+    {   // the card ends in the limits where it has no Deny and Allow: here a finished one's answer
+        Island i(renderer, kHarbour, now);
+        i.content.limits = { 42, 61, L"22:40" };
+        i.sessions = { { "a", L"my-app", L"The settings page follows the system theme now. All 42 tests pass.", ClaudeState::Done, now },
+                       session("b", L"garden-notes", ClaudeState::Working, now - 252) };
+        i.tell(now);
+        i.play(now, now + 2);
+        rest(i, now + 2, 30, 30);
+        i.play(now + 2.1, now + 4.3);
+        i.logic.pointer(0, 205, now + 4.3);   // down on the limits, where nothing lights up and greys the rest
+        const Frame f = i.play(now + 4.4, now + 5.4);
+        shoot("limits", i, 0, &f);
     }
 }
 
