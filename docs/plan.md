@@ -98,7 +98,9 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - A flick across the screen and back, one circle, scrolling, dragging or a slow wiggle do not set it off, and nothing does while a mouse button is down or a program hides the pointer.
 - Off in full screen and while the island is paused.
 
-**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), pause the island, start with Windows on/off, quit.
+**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, quit.
+
+**Several monitors:** the island is on Windows' main one until another is chosen in the menu, and then on that one; while it is unplugged, on the main one. Full screen on the island's own monitor makes it the line. The big pointer goes by what Windows says of full screen, for the whole desk.
 
 ## 3. How it is built
 
@@ -186,3 +188,4 @@ Asked separately, when we get there: installing the Claude add-on, and turning o
 - Windows' media controls free the state of a player while another thread reads it: a program that asks beside the player's own updates dies within 2 seconds (`0xc0000374`). The island did ask that way in batches 1 to 5 and crashed once in a test. Now it reads only inside the handlers of those updates. One read is left outside, for a player that has said nothing for 100 ms; it can in theory still meet an update.
 - Memory: private bytes 5.9 MB with only the line, 9.3 with a song, 9.9 after everything was used, 9.4 back at the line (five runs of a minute each). A full day of real use is not measured yet, and nobody has looked on a real screen at the 33 ms the island needs to wake after a rest.
 - Of the nine new things only you can show: a real charger, headphones, microphone and camera; a real drag of a screenshot into Claude; Allow and Deny in the desktop app; your real limits; your calendar.
+- The monitor choice was built with made-up monitors, as only one is connected to this PC. Not tried: the island moving to a real second one, pulling its cable, whether Windows keeps the monitor's name over a restart or another port, and a Store app's film in full screen there.

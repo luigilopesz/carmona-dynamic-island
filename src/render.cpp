@@ -319,7 +319,7 @@ struct Renderer::Impl {
     Button chatSign;                     // and what sits on the circle while it is WhatsApp's
     float chatStateW = 0;
     Group mg;                            // the right-click menu
-    Button choice[kChoices], sizeWord, timerWord;   // its choices, in the order of Control from Size80 on, and two words
+    Button choice[kChoices], sizeWord, timerWord, screenWord;   // its choices, in the order of Control from Size80 on, and the words
     Group nt, nl;                        // a note's slim pill and its card
     Img noteMark, noteEnd, noteCard;     // the pill's left end, what goes with its right end, the card
     Button noteMain, noteStop, noteSign; // the card's two buttons, and what a note puts on the circle
@@ -788,6 +788,7 @@ struct Renderer::Impl {
         button(timerWord, Control::None, mg.content);
         for (int i = 0; i < kChoices; i++) button(choice[i], (Control)((int)Control::Size80 + i), mg.content);
         button(sizeWord, Control::None, mg.content);
+        button(screenWord, Control::None, mg.content);
 
         titleText = fade(lg.content);
         artistText = fade(lg.content);
@@ -1553,27 +1554,33 @@ struct Renderer::Impl {
 
     // The right-click menu: 300 wide, in the middle of the large look's 408. Redrawn only when it says something else.
     void drawMenu(const MenuText& m) {
-        const int key = m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo;
+        const int key = ((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1;
+        const bool several = m.screens > 1;   // and only then the row of the monitors
         if (key == menuDrawn) return;
         menuDrawn = key;
         constexpr float x0 = (kLW - kMenuWidth) / 2;
-        const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60",
+        const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60", L"1", L"2", L"3", L"4",
             m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Quit",
             L"With lyrics", L"No lyrics", L"Long title", L"Playing", L"Paused", L"No music", L"Working", L"Needs you", L"Done", L"Two sessions", L"No Claude" };
         // the baseline that puts capitals in the middle of a box
         auto middle = [](const Style& st, float y, float high) { return y + high / 2 + .364f * st.size; };
         put(sizeWord.pic[0], x0, 16, 100, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Size", lyric, x0 + 23.5f, middle(lyric, 16, 40), 0xffffff); });
         put(timerWord.pic[0], x0, 56, 112, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Timer (min)", lyric, x0 + 23.5f, middle(lyric, 56, 40), 0xffffff); });
+        screenWord.node.IsVisible(several);
+        if (several)
+            put(screenWord.pic[0], x0, 96, 100, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Monitor", lyric, x0 + 23.5f, middle(lyric, 96, 40), 0xffffff); });
         for (int i = 0; i < kChoices; i++) {
             Button& b = choice[i];
             const bool sizing = b.is <= Control::Size110, timing = b.is >= Control::Timer5 && b.is <= Control::Timer60;
+            const int screen = static_cast<int>(b.is) - static_cast<int>(Control::Screen1);
+            const bool screening = several && screen >= 0 && screen < std::min(m.screens, 4);
             const bool onRow = b.is >= Control::Pause && b.is <= Control::Quit, made = m.demo && b.is >= Control::Demo;
-            b.node.IsVisible(sizing || timing || onRow || made);
-            if (!sizing && !timing && !onRow && !made) continue;
-            const MenuBox r = menuBox(b.is);
+            b.node.IsVisible(sizing || timing || screening || onRow || made);
+            if (!sizing && !timing && !screening && !onRow && !made) continue;
+            const MenuBox r = menuBox(b.is, several);
             const float x = x0 + r.x;
             const Style& st = made ? small_ : lyric;
-            const bool chosen = sizing && m.size == 80 + 10 * i;
+            const bool chosen = (sizing && m.size == 80 + 10 * i) || (screening && m.screen == screen);
             put(b.pic[0], x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
                 const float field = x + (r.w - 42) / 2;   // the white field is narrower than its choice, so that neighbours keep apart
                 if (chosen) dc->FillRoundedRectangle({ { field, r.y, field + 42, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0xffffff).get());
@@ -1755,7 +1762,8 @@ struct Renderer::Impl {
             const float size = off || capsule ? 1 : f.pressed == b->is && !own ? .84f : f.lit == b->is && !wide && !text && !reduced ? kGrown : 1;
             // the circle never steps back, a dead button is dim already, and "Size" is part of its row
             const bool sizeRow = (b == &sizeWord && f.lit >= Control::Size80 && f.lit <= Control::Size110) ||
-                (b == &timerWord && f.lit >= Control::Timer5 && f.lit <= Control::Timer60);
+                (b == &timerWord && f.lit >= Control::Timer5 && f.lit <= Control::Timer60) ||
+                (b == &screenWord && f.lit >= Control::Screen1 && f.lit <= Control::Screen4);
             const float dim = off ? .3f : f.lit != Control::None && f.lit != b->is && b->is != Control::Circle && !sizeRow ? .5f : 1;
             if (item) opacity(*b, f.pressed == b->is ? .6f : 1);
             if (size != b->size) {
@@ -1882,7 +1890,7 @@ struct Renderer::Impl {
         }
         large(cg, f.largeClaude, claudeH);
         if (f.largeClaude.opacity > .01f) rows(k, f);
-        large(mg, f.largeMenu, menuHeight(k.menu.demo));
+        large(mg, f.largeMenu, menuHeight(k.menu.demo, k.menu.screens > 1));
         if (f.largeMenu.opacity > .01f) drawMenu(k.menu);
         large(nl, f.largeNote, kNoteCard);
         if (f.largeNote.opacity > .01f) noteLarge(f, k);

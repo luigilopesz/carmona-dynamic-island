@@ -251,7 +251,7 @@ constexpr float kScale = 2;       // 200 %
 constexpr int kStageHalf = 520;   // the stage's middle, the screen's, at that scale: render.cpp's 260 DIP
 
 void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
-    const RECT all{ 0, 0, 2 * kStageHalf, 600 };
+    const RECT all{ 0, 0, 2 * kStageHalf, 680 };   // the menu is the tallest of them
     double now = 100;
     // `rest`: the pointer lies here from then on, and the island answers as to a mouse
     auto shoot = [&](const char* name, Island& island, double until, const Frame* last = nullptr) {
@@ -332,6 +332,8 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
     {
         Island i(renderer, kHarbour, now);
         i.play(now, now + 1);
+        i.content.menu.screens = 2;   // two monitors, the island on the first
+        i.logic.screens(2, 0, now + 1);
         i.logic.rightClick(0, 29, false, now + 1);
         const Frame f = i.play(now + 1, now + 2.6);
         shoot("menu", i, 0, &f);

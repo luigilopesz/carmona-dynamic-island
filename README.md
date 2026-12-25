@@ -119,13 +119,13 @@ Nothing going on, or a full-screen window? Then only a line of about 4 pixels is
 | scroll down on the line | comes back |
 | hold <kbd>Ctrl</kbd> over it | turns see-through, and clicks go to the window below |
 | click the circle | swaps the song and Claude, or opens what the circle stands for |
-| right-click | size from 80 to 110 %, timer, pause, start with Windows, quit |
+| right-click | size from 80 to 110 %, timer, monitor (if you have several), pause, start with Windows, quit |
 | go full screen | is that thin line until you come back |
 
 It never takes the keyboard, and a click beside the pill reaches the window under it. Only the thin line takes clicks a few pixels past what it shows.
 
 <div align="center">
-<img src="docs/readme/menu.png" width="440" alt="The right-click menu inside the island: size, timer, pause, start with Windows, quit">
+<img src="docs/readme/menu.png" width="440" alt="The right-click menu inside the island: size, timer, monitor, pause, start with Windows, quit">
 </div>
 
 ## How it works

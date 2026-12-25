@@ -4,10 +4,12 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <wtsapi32.h>
+#include <shellscalingapi.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <tuple>
 #include <vector>
 
 #pragma comment(lib, "user32.lib")
@@ -15,6 +17,7 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "wtsapi32.lib")
+#pragma comment(lib, "shcore.lib")
 
 namespace {
 
@@ -30,9 +33,9 @@ struct Polygons : ID2D1SimplifiedGeometrySink {
     std::vector<POINT> points;
     std::vector<int> counts;
     size_t start = 0;
-    float s, dx;
-    Polygons(float scale, float originX) : s(scale), dx(originX) {}
-    void add(D2D1_POINT_2F p) { points.push_back({ std::lround(dx + p.x * s), std::lround(p.y * s) }); }
+    float s, dx, dy;
+    Polygons(float scale, POINT origin) : s(scale), dx((float)origin.x), dy((float)origin.y) {}
+    void add(D2D1_POINT_2F p) { points.push_back({ std::lround(dx + p.x * s), std::lround(dy + p.y * s) }); }
     STDMETHOD_(void, SetFillMode)(D2D1_FILL_MODE) override {}
     STDMETHOD_(void, SetSegmentFlags)(D2D1_PATH_SEGMENT) override {}
     STDMETHOD_(void, BeginFigure)(D2D1_POINT_2F p, D2D1_FIGURE_BEGIN) override { start = points.size(); add(p); }
@@ -75,6 +78,50 @@ void CALLBACK peek(PTP_CALLBACK_INSTANCE, void* context) {
 }
 template <class F, class... A> void fire(const F& f, A... a) { if (f) f(a...); }
 
+// every monitor of the desk, with its scale and its name
+std::vector<Screen> realScreens() {
+    std::vector<Screen> all;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM to) -> BOOL {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
+        if (!GetMonitorInfoW(monitor, &info)) return TRUE;
+        UINT dpi = 96, down = 0;
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &down);
+        // the name that stays: the device interface path. \\.\DISPLAY1 only where Windows has no other
+        std::wstring name = info.szDevice;
+        DISPLAY_DEVICEW device{ sizeof device };
+        for (DWORD i = 0; EnumDisplayDevicesW(info.szDevice, i, &device, EDD_GET_DEVICE_INTERFACE_NAME); ++i)
+            if (device.StateFlags & DISPLAY_DEVICE_ACTIVE) {
+                if (device.DeviceID[0]) name = device.DeviceID;
+                break;
+            }
+        reinterpret_cast<std::vector<Screen>*>(to)->push_back({ info.rcMonitor, dpi, std::move(name), (info.dwFlags & MONITORINFOF_PRIMARY) != 0 });
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&all));
+    return all;
+}
+
+// The look for a full screen on one monitor. EnumWindows goes from the front to the back: the first window with
+// something to say ends it.
+struct FullLook { RECT area; bool full = false; };
+BOOL CALLBACK lookForFull(HWND h, LPARAM l) {
+    auto& at = *reinterpret_cast<FullLook*>(l);
+    RECT r;
+    if (!IsWindowVisible(h) || !GetWindowRect(h, &r)) return TRUE;
+    wchar_t cls[32] = L"";
+    GetClassNameW(h, cls, 32);
+    // Windows' own panels (Start, Win+V, emoji, Alt+Tab) cover the whole monitor: what lies behind them decides
+    if (!wcscmp(cls, L"Windows.UI.Core.CoreWindow") || !wcscmp(cls, L"XamlExplorerHostIslandWindow")) return TRUE;
+    const bool desktop = h == GetShellWindow() || !wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW");
+    const auto says = saysFull(at.area, r, (DWORD)GetWindowLongW(h, GWL_STYLE), (DWORD)GetWindowLongW(h, GWL_EXSTYLE), desktop);
+    if (!says) return TRUE;
+    DWORD cloaked = 0;   // not on the screen after all: another virtual desktop's, or an app Windows has put to sleep
+    DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+    if (cloaked) return TRUE;
+    at.full = *says;
+    return FALSE;
+}
+
 // Whether the message being handled came from a mouse or pad itself. Windows calls what a program sends as input
 // injected, and says nothing of a source for what is posted or sent.
 bool fromHardware() {
@@ -100,7 +147,11 @@ bool isMenu(HWND h) {
 struct Window::Impl {
     Events ev;
     float islandSize = 1, s = 1;
-    int middle = 0;                  // screen x of the island's axis
+    std::vector<Screen> screens;     // from the left, those with one left edge from the top
+    std::wstring chosen;             // the chosen monitor's name; empty: never chosen
+    Screen here{};                   // the one the island is on
+    POINT origin{};                  // where on the desk island coordinates begin: the middle of its top edge
+    bool placing = false;            // SetWindowPos is at work: a WM_DPICHANGED now is our own doing
     HWND picture = nullptr, input = nullptr;
     HWINEVENTHOOK hook = nullptr;
     HPOWERNOTIFY waking = nullptr;   // without it a Modern Standby PC never says that it woke up
@@ -117,7 +168,7 @@ struct Window::Impl {
     bool haveSlim = false, tracking = false, patched = false;
     POINT moved{}, patch{};          // last pointer position on us, and the spot kept after a shrink
     ULONGLONG shaped = 0;            // when the input region was last rebuilt
-    bool full = false, dark = false, reduced = false, settling = false;
+    bool full = false, deskFull = false, dark = false, reduced = false, settling = false;
     bool through = false;            // see-through: pale, and no mouse
     bool real = false;               // the move, press or release at hand is the mouse's own
     bool glowing = false;            // a spark runs: its glow reaches past the outline, and below the line
@@ -127,9 +178,39 @@ struct Window::Impl {
 
     static Impl* only;               // the event hook carries no pointer
 
+    // The monitors as they are now, and the island's: the chosen one, and while that is not there Windows' main one.
+    void findScreen() {
+        if (auto now = listScreens(); !now.empty()) screens = std::move(now);   // none for a moment: the last ones stand
+        if (screens.empty())
+            screens = { { { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) }, GetDpiForSystem(), {}, true } };
+        std::ranges::sort(screens, [](const Screen& a, const Screen& b) {
+            return std::tie(a.area.left, a.area.top) < std::tie(b.area.left, b.area.top);
+        });
+        auto on = std::ranges::find(screens, chosen, &Screen::name);
+        if (on == screens.end()) on = std::ranges::find(screens, true, &Screen::primary);
+        if (on == screens.end()) on = screens.begin();
+        here = *on;
+        const int at = (int)(on - screens.begin());
+        // ponytail: the menu has room for the first four; a wider row for more
+        fire(ev.screens, std::min((int)screens.size(), 4), at < 4 ? at : -1);
+    }
+    // the scale is the monitor's, not the window's: the window may not be there yet
     void metrics() {
-        s = GetDpiForWindow(input) / 96.f * islandSize;
-        middle = GetSystemMetrics(SM_CXSCREEN) / 2;
+        s = here.dpi / 96.f * islandSize;
+        origin = { here.area.left + (here.area.right - here.area.left) / 2, here.area.top };
+    }
+    // a point of the desk in island coordinates
+    POINTFLOAT local(POINT p) const { return { (p.x - origin.x) / s, (p.y - origin.y) / s }; }
+    void fireAt(const std::function<void(float, float)>& f, POINT p) const {
+        const POINTFLOAT at = local(p);
+        fire(f, at.x, at.y);
+    }
+    // Put there and shown. Onto a monitor of another scale Windows sends WM_DPICHANGED from inside SetWindowPos, and all
+    // is in that scale already.
+    void place(HWND h, int x, int y, int cx, int cy, UINT flags = 0) {
+        placing = true;
+        SetWindowPos(h, nullptr, x, y, cx, cy, flags | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+        placing = false;
     }
     void topmost() {
         SetWindowPos(picture, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -154,28 +235,39 @@ struct Window::Impl {
             // Windows reports a pointer resting here as the island comes back over it. Under the other window it was not
             // ours to hear of, so say where it lies first, as fitInput does.
             POINT now{};
-            if (GetCursorPos(&now) && WindowFromPoint(now) != input) fire(ev.seen, (now.x - middle) / s, now.y / s);
+            if (GetCursorPos(&now) && WindowFromPoint(now) != input) fireAt(ev.seen, now);
             topmost();
             covered = 0;
         }
     }
 
     // ---------- watchers ----------
-    void checkFullScreen() {
+    // deskFull: Windows' word that a film, a game or a talk has the screen, which is about the whole desk. full: whether
+    // one has the island's monitor. With more than one monitor that one is looked at instead, as the window in front may
+    // well be on another.
+    void readFull() {
         QUERY_USER_NOTIFICATION_STATE q{};
-        const bool now = SUCCEEDED(SHQueryUserNotificationState(&q)) &&
-            (q == QUNS_BUSY || q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
-        if (now == full) return;
-        full = now;
-        fire(ev.fullScreen, full);
+        const bool told = SUCCEEDED(SHQueryUserNotificationState(&q));
+        deskFull = told && (q == QUNS_BUSY || q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
+        full = deskFull;
+        if (screens.size() < 2 || (told && q == QUNS_PRESENTATION_MODE)) return;
+        FullLook look{ here.area };
+        EnumWindows(lookForFull, reinterpret_cast<LPARAM>(&look));
+        full = look.full;
+    }
+    void checkFullScreen() {
+        const bool was = full, deskWas = deskFull;
+        readFull();
+        if (full != was) fire(ev.fullScreen, full);
+        if (deskFull != deskWas) fire(ev.deskFull, deskFull);
     }
     // a few screen pixels beside the pill: is the window behind dark?
     void checkDark() {
         if (!have || full || settling || last.look == Look::Strip) return;
         const float out = last.h > 40 ? 44.f : 6.f;   // beyond the shadow
-        const int x0 = middle + (int)std::floor((last.left - out) * s);
-        const int x1 = middle + (int)std::ceil((last.left + last.w + shape::kFar * last.split + out) * s);
-        const int y = (int)((last.top + std::min(last.h, shape::kPill) / 2) * s), width = x1 - x0 + 1;
+        const int x0 = origin.x + (int)std::floor((last.left - out) * s);
+        const int x1 = origin.x + (int)std::ceil((last.left + last.w + shape::kFar * last.split + out) * s);
+        const int y = origin.y + (int)((last.top + std::min(last.h, shape::kPill) / 2) * s), width = x1 - x0 + 1;
         auto p = std::make_unique<Peek>(Peek{ input, x0, y, width, dark });
         if (peeking.test_and_set()) return;
         if (TrySubmitThreadpoolCallback(peek, p.get(), nullptr)) p.release();
@@ -211,7 +303,7 @@ struct Window::Impl {
         if (!exact) want = { std::max((want.cx + 63) / 64 * 64, size.cx), std::max((want.cy + 63) / 64 * 64, size.cy) };
         if (want.cx == size.cx && want.cy == size.cy) return;
         size = want;
-        SetWindowPos(picture, nullptr, middle - want.cx / 2, 0, want.cx, want.cy, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
+        place(picture, origin.x - want.cx / 2, origin.y, want.cx, want.cy);
     }
 
     void applyRegion() {
@@ -234,18 +326,17 @@ struct Window::Impl {
         OffsetRgn(local, -box.left, -box.top);
         // Nothing of this window is seen (alpha 1 of 255), so nothing is redrawn: redrawing doubled the cost of these two
         // calls, and frames came a refresh late.
-        SetWindowPos(input, nullptr, box.left, box.top, box.right - box.left, box.bottom - box.top,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_NOREDRAW | SWP_NOCOPYBITS);
+        place(input, box.left, box.top, box.right - box.left, box.bottom - box.top, SWP_NOREDRAW | SWP_NOCOPYBITS);
         SetWindowRgn(input, local, FALSE);   // the system owns it now
     }
     void addRect(HRGN to, float left, float top, float right, float bottom) const {
-        const HRGN r = CreateRectRgn(middle + (int)std::lround(left * s), (int)std::lround(top * s),
-            middle + (int)std::lround(right * s), (int)std::lround(bottom * s));
+        const HRGN r = CreateRectRgn(origin.x + (int)std::lround(left * s), origin.y + (int)std::lround(top * s),
+            origin.x + (int)std::lround(right * s), origin.y + (int)std::lround(bottom * s));
         CombineRgn(to, to, r, RGN_OR);
         DeleteObject(r);
     }
     void fitInput(ID2D1Geometry* g) {
-        Polygons polygons(s, (float)middle);
+        Polygons polygons(s, origin);
         winrt::check_hresult(g->Simplify(D2D1_GEOMETRY_SIMPLIFICATION_OPTION_LINES, nullptr, .25f / s, &polygons));
         HRGN next = CreatePolyPolygonRgn(polygons.points.data(), polygons.counts.data(), (int)polygons.counts.size(), WINDING);
         if (!next) next = CreateRectRgn(0, 0, 0, 0);
@@ -254,7 +345,7 @@ struct Window::Impl {
         POINT now{};
         // Windows reports a still pointer again once the shape has changed under it. One that is not on us now may not
         // have been read since it got where it is, so say where it lies first: that report is then no move.
-        if (GetCursorPos(&now) && !(region && PtInRegion(region, now.x, now.y))) fire(ev.seen, (now.x - middle) / s, now.y / s);
+        if (GetCursorPos(&now) && !(region && PtInRegion(region, now.x, now.y))) fireAt(ev.seen, now);
         // A shape that shrinks from under a resting pointer must not count as the pointer leaving (the island
         // stays open after a click until the pointer MOVES): keep that one spot until it does. Not for an island that is
         // no longer in use: a click there is the window's below.
@@ -326,16 +417,26 @@ struct Window::Impl {
         if (t >= 1) KillTimer(input, kFade);
     }
 
-    // DPI or resolution change, a new Explorer, waking from sleep
+    // DPI or resolution change, another monitor, waking from sleep
     void refresh() {
         metrics();
         size = {};
+        shaped = 0;        // the new shape takes the clicks at once
+        patched = false;   // the spot was one of the desk, and the island may have left it
         const bool had = have;
         have = false;
         if (region) DeleteObject(region);
         region = nullptr;
         fire(ev.redraw, s);
         if (had) update(Frame(last));
+    }
+    // the monitors again, as on a right click: all is fitted and drawn anew only if the island's own has changed
+    void relist() {
+        const POINT was = origin;
+        const float scale = s;
+        findScreen();
+        metrics();
+        if (origin.x != was.x || origin.y != was.y || s != scale) refresh();
     }
 
     LRESULT handle(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -344,10 +445,7 @@ struct Window::Impl {
             ClientToScreen(h, &p);
             return p;
         };
-        auto at = [&](const std::function<void(float, float)>& f) {
-            const POINT p = screen();
-            fire(f, (p.x - middle) / s, p.y / s);
-        };
+        auto at = [&](const std::function<void(float, float)>& f) { fireAt(f, screen()); };
         if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
         // asked to close (taskkill without /F): the program ends. DefWindowProc would destroy one window and run on.
         if (m == WM_CLOSE) {
@@ -395,6 +493,7 @@ struct Window::Impl {
             return 0;
         case WM_RBUTTONUP: {
             const POINT p = screen();
+            relist();   // the menu offers what is there now
             fire(ev.menu, (int)p.x, (int)p.y);
             if (!(w & MK_LBUTTON)) ReleaseCapture();
             return 0;
@@ -403,9 +502,11 @@ struct Window::Impl {
         case WM_CAPTURECHANGED:
             fire(ev.cancel);
             return 0;
-        case WM_MOUSEWHEEL:   // in screen pixels, unlike the other mouse messages; a sideways wheel is nobody's
-            fire(ev.wheel, (GET_X_LPARAM(l) - middle) / s, GET_Y_LPARAM(l) / s, (int)GET_WHEEL_DELTA_WPARAM(w));
+        case WM_MOUSEWHEEL: {   // in screen pixels, unlike the other mouse messages; a sideways wheel is nobody's
+            const POINTFLOAT p = local({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+            fire(ev.wheel, p.x, p.y, (int)GET_WHEEL_DELTA_WPARAM(w));
             return 0;
+        }
         case WM_TIMER:
             if (w == kSettle) settle();
             else if (w == kFade) fade();
@@ -428,14 +529,17 @@ struct Window::Impl {
                 fire(ev.darkBehind, dark);
             }
             return 0;
-        case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
+            if (placing) return 0;
+            [[fallthrough]];
+        case WM_DISPLAYCHANGE:
+            findScreen();
             refresh();
             return 0;
         // The screen may keep nothing of what only swap chains hold, and it does not say. So after
         // the display was off and after a lock all is drawn again, as after a resume or a display change.
         case WM_POWERBROADCAST:
-            if (w == PBT_APMRESUMEAUTOMATIC) refresh(), fire(ev.resumed);
+            if (w == PBT_APMRESUMEAUTOMATIC) findScreen(), refresh(), fire(ev.resumed);
             else if (w == PBT_POWERSETTINGCHANGE) {   // the display's alone is asked for: 0 off, 1 on, 2 dimmed
                 const bool off = !reinterpret_cast<const POWERBROADCAST_SETTING*>(l)->Data[0];
                 if (blank && !off) fire(ev.redraw, s);
@@ -465,9 +569,21 @@ struct Window::Impl {
 
 Window::Impl* Window::Impl::only = nullptr;
 
-Window::Window(Events events, float islandSize) : d(std::make_unique<Impl>()) {
+std::vector<Screen> (*listScreens)() = realScreens;
+
+std::optional<bool> saysFull(const RECT& area, const RECT& r, DWORD style, DWORD exStyle, bool desktop) {
+    if (r.left > area.left || r.top > area.top || r.right < area.right || r.bottom < area.bottom) return {};   // not all of it
+    if (desktop) return false;   // nothing behind it is seen
+    // an overlay (a graphics card's, a chat's, the island) or a layer the mouse goes through is not what the owner watches
+    if (exStyle & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) return {};
+    // a maximised window has a frame, also where it covers all of its monitor
+    return !(style & (WS_DLGFRAME | WS_THICKFRAME)) && !(exStyle & WS_EX_WINDOWEDGE);
+}
+
+Window::Window(Events events, float islandSize, std::wstring screen) : d(std::make_unique<Impl>()) {
     d->ev = std::move(events);
     d->islandSize = islandSize;
+    d->chosen = std::move(screen);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // the program's manifest says the same
     winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d->d2f.put_void()));
 
@@ -495,6 +611,7 @@ Window::Window(Events events, float islandSize) : d(std::make_unique<Impl>()) {
     d->display = RegisterPowerSettingNotification(d->input, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
     WTSRegisterSessionNotification(d->input, NOTIFY_FOR_THIS_SESSION);
 
+    d->findScreen();
     d->metrics();
     d->topmost();
     Impl::only = d.get();
@@ -504,11 +621,11 @@ Window::Window(Events events, float islandSize) : d(std::make_unique<Impl>()) {
     BOOL animate = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0);
     d->reduced = !animate;
-    QUERY_USER_NOTIFICATION_STATE q{};
-    d->full = SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_BUSY || q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
+    d->readFull();
     SetTimer(d->input, kWatch, 1000, nullptr);
     fire(d->ev.reducedMotion, d->reduced);
     fire(d->ev.fullScreen, d->full);
+    fire(d->ev.deskFull, d->deskFull);
     fire(d->ev.darkBehind, false);
 }
 
@@ -531,8 +648,15 @@ float Window::pxPerDip() const { return d->s; }
 bool Window::real() const { return d->real; }
 void Window::resize(float islandSize) {
     d->islandSize = islandSize;
-    d->shaped = 0;   // the new shape takes the clicks at once
     d->refresh();
 }
+std::wstring Window::screenName(int at) const { return at >= 0 && at < (int)d->screens.size() ? d->screens[at].name : std::wstring(); }
+void Window::moveTo(std::wstring screen) {
+    d->chosen = std::move(screen);
+    d->findScreen();
+    d->refresh();
+    d->checkFullScreen();
+}
+POINTFLOAT Window::local(POINT screen) const { return d->local(screen); }
 void Window::update(const Frame& f) { d->update(f); }
 void Window::seeThrough(bool on) { d->seeThrough(on); }

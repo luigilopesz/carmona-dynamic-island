@@ -8,6 +8,7 @@
 //   render_demo --chat <png>       no window: WhatsApp on the circle and its own pill, enlarged, beside Claude's
 //   render_demo --notes <png>      nothing shows: every pill, circle and card of the notes, the dot and the menu, as the
 //                                  logic and the renderer make them on a window that is never shown
+//   render_demo --monitors <png>   nothing shows: the menu with one to four monitors, checked, and a picture
 //   render_demo --blue <png>       no window: what pulsates in blue, counted in the renderer itself, and a picture
 //   render_demo --quiet            no window: when the drawing's caches are emptied and when its device goes (80 s of waiting)
 //   render_demo --card <png>       no window: Claude's card with Deny and Allow, an answer and the limits, checked, and a picture
@@ -2927,11 +2928,15 @@ struct Other {
     HWND window() const { return find(menu ? L"#32768" : L"IslandOther", true); }   // the one over the island
 };
 
-// The island is tested through what it calls, answered from here: where its axis is, which window is in front, its
+// The island is tested through what it calls, answered from here: where its monitor lies, which window is in front, its
 // hook for a change of that window, and every SetWindowPos that touches the window order.
 static int shift;   // px from the screen's middle to the axis of the island being made or refreshed
-static int (WINAPI* realMetrics)(int);
-static int WINAPI metricsStub(int index) { return realMetrics(index) + (index == SM_CXSCREEN ? 2 * shift : 0); }
+static std::vector<Screen> (*realList)();
+static std::vector<Screen> shifted() {
+    std::vector<Screen> all = realList();
+    for (Screen& m : all) OffsetRect(&m.area, shift, 0);
+    return all;
+}
 static HWND inFront;
 static HWND WINAPI frontStub() { return inFront; }
 static WINEVENTPROC frontChanged;
@@ -2957,7 +2962,7 @@ struct Isle {
     Isle(int x, const char* shot) : dx(std::lround(x * (GetDpiForSystem() / 96.f))) {   // not x * the unsigned DPI
         shift = dx;
         window = std::make_unique<Window>(Events{});
-        middle = GetSystemMetrics(SM_CXSCREEN) / 2;
+        middle = GetSystemMetrics(SM_CXSCREEN) / 2 + dx;
         shift = 0;
         s = window->pxPerDip();
         show(shot);
@@ -3184,14 +3189,14 @@ static bool menus() {
 
 static bool onTop() {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // the axes are scaled before an island is made
-    realMetrics = (decltype(realMetrics))redirect("GetSystemMetrics", (void*)metricsStub);
+    realList = listScreens, listScreens = shifted;
     realHook = (decltype(realHook))redirect("SetWinEventHook", (void*)hookStub);
     realSetWindowPos = (decltype(realSetWindowPos))redirect("SetWindowPos", (void*)setWindowPosStub);
     bool ok = toolbars();
     void* const realFront = redirect("GetForegroundWindow", (void*)frontStub);
     ok = menus() && ok;
     redirect("GetForegroundWindow", realFront);
-    redirect("GetSystemMetrics", (void*)realMetrics);
+    listScreens = realList;
     redirect("SetWinEventHook", (void*)realHook);
     redirect("SetWindowPos", (void*)realSetWindowPos);
     return focusKept() && ok;
@@ -3486,19 +3491,83 @@ static int circleNumbers(ID2D1Factory* d2f, IWICImagingFactory* wic) {
     return bad || near_ ? 1 : 0;
 }
 
+// Pictures of the stage, all as wide, in two columns on a grey sheet, each under the shorter one.
+struct Tile { int high; std::vector<uint32_t> px; Frame f; };
+static void saveSheet(IWICImagingFactory* wic, const std::vector<Tile>& tiles, int wide, const wchar_t* path) {
+    constexpr int kGap = 16;
+    const int across = 2 * wide + 3 * kGap;
+    int y[2] = { kGap, kGap };
+    struct Place { int x, y; };
+    std::vector<Place> places;
+    for (const Tile& t : tiles) {
+        const int column = y[1] < y[0];
+        places.push_back({ kGap + column * (wide + kGap), y[column] });
+        y[column] += t.high + kGap;
+    }
+    const int height = std::max(y[0], y[1]);
+    std::vector<uint32_t> sheet((size_t)across * height, 0xff5e6070);
+    for (size_t i = 0; i < tiles.size(); i++)
+        for (int row = 0; row < tiles[i].high; row++)
+            for (int x = 0; x < wide; x++) {
+                const uint32_t p = tiles[i].px[(size_t)row * wide + x], keep = 255 - (p >> 24);
+                uint32_t& under = sheet[(size_t)(places[i].y + row) * across + places[i].x + x];
+                uint32_t out = 0xff000000;
+                for (int bits : { 0, 8, 16 }) out |= std::min(255u, (p >> bits & 255) + ((under >> bits & 255) * keep + 127) / 255) << bits;
+                under = out;
+            }
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(across, height, GUID_WICPixelFormat32bppPBGRA, across * 4,
+        (UINT)(across * height * 4), (BYTE*)sheet.data(), bitmap.put()));
+    savePng(wic, bitmap.get(), path);
+    printf("%d pictures, %d x %d\n", (int)tiles.size(), across, height);
+}
+
+// render_demo --monitors <png>: the right-click menu with one to four monitors, the island on the last of them, at 200 %.
+static int monitorSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr int kWide = 860, kHigh = 660, kAxis = kWide / 2;
+    Renderer renderer(hidden, 2);
+    std::vector<Tile> tiles;
+    int bad = 0;
+    for (int screens = 1; screens <= 4; screens++) {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.menu = { 100, false, false, false, screens, screens - 1 };
+        n.logic.screens(screens, screens - 1, n.t);
+        n.logic.rightClick(0, 2, false, n.t), n.wait(1.2);
+        pump(300);
+        tiles.push_back({ kHigh, readStage(renderer, 520 - kAxis, kWide, kHigh), n.f });
+        const float high = screens > 1 ? 272.f : 232.f;
+        if (std::fabs(n.f.h - high) > .5f) bad++, printf("FAIL %d monitors: the menu is %.1f high, not %.0f\n", screens, n.f.h, high);
+        // the white field is on the island's number and at no other place of the row
+        for (int i = 0; screens > 1 && i < 4; i++) {
+            const MenuBox b = menuBox((Control)((int)Control::Screen1 + i), true);
+            const int x = kAxis + (int)std::lround((n.f.left + b.x + 4) * 2), y = (int)std::lround((n.f.top + b.y + b.h / 2) * 2);
+            const bool white = (tiles.back().px[(size_t)y * kWide + x] & 255) > 200;
+            if (white != (i == screens - 1)) bad++, printf("FAIL %d monitors: at number %d it is %s\n", screens, i + 1, white ? "white" : "not white");
+        }
+    }
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    saveSheet(wic.get(), tiles, kWide, path);
+    DestroyWindow(hidden);
+    printf("%-4s the menu with one to four monitors\n", bad ? "FAIL" : "ok");
+    return bad ? 1 : 0;
+}
+
 // render_demo --notes <png>: each scene is a fresh logic told what the app would tell it, at 200 %, on a grey sheet.
 static int noteSheet(const wchar_t* path) {
     const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
         0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
     constexpr float kScale = 2;
-    constexpr int kWide = 860, kGap = 16, kSheet = 2 * kWide + 3 * kGap, kMiddle = 520;   // the stage's middle at 200 %
+    constexpr int kWide = 860, kMiddle = 520;   // the stage's middle at 200 %
     Renderer renderer(hidden, kScale);
     const std::vector<uint32_t> art = madeUpCover();
     std::vector<uint32_t> picture(64 * 64);
     for (int y = 0; y < 64; y++)
         for (int x = 0; x < 64; x++) picture[(size_t)y * 64 + x] = (x / 8 + y / 12) % 2 ? 0xfff2f2f7u : 0xff3a6ea5u;
 
-    struct Tile { int high; std::vector<uint32_t> px; Frame f; };
     std::vector<Tile> tiles;
     const auto scene = [&](int high, auto set) {
         NoWindow n{ renderer };
@@ -3558,34 +3627,10 @@ static int noteSheet(const wchar_t* path) {
     scene(260, [&](NoWindow& n) { music(n), n.logic.device(true, false, n.t), n.logic.pointer(-70, 29, n.t), n.wait(1.5); });   // on the cover
     scene(260, [&](NoWindow& n) { n.logic.rightClick(0, 2, false, n.t), n.wait(.5); });
 
-    // two columns, each picture under the shorter one
-    int y[2] = { kGap, kGap };
-    struct Place { int x, y; };
-    std::vector<Place> places;
-    for (const Tile& t : tiles) {
-        const int column = y[1] < y[0];
-        places.push_back({ kGap + column * (kWide + kGap), y[column] });
-        y[column] += t.high + kGap;
-    }
-    const int height = std::max(y[0], y[1]);
-    std::vector<uint32_t> sheet((size_t)kSheet * height, 0xff5e6070);
-    for (size_t i = 0; i < tiles.size(); i++)
-        for (int row = 0; row < tiles[i].high; row++)
-            for (int x = 0; x < kWide; x++) {
-                const uint32_t p = tiles[i].px[(size_t)row * kWide + x], keep = 255 - (p >> 24);
-                uint32_t& under = sheet[(size_t)(places[i].y + row) * kSheet + places[i].x + x];
-                uint32_t out = 0xff000000;
-                for (int bits : { 0, 8, 16 }) out |= std::min(255u, (p >> bits & 255) + ((under >> bits & 255) * keep + 127) / 255) << bits;
-                under = out;
-            }
     com_ptr<IWICImagingFactory> wic;
     winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
-    com_ptr<IWICBitmap> bitmap;
-    winrt::check_hresult(wic->CreateBitmapFromMemory(kSheet, height, GUID_WICPixelFormat32bppPBGRA, kSheet * 4,
-        (UINT)(kSheet * height * 4), (BYTE*)sheet.data(), bitmap.put()));
-    savePng(wic.get(), bitmap.get(), path);
+    saveSheet(wic.get(), tiles, kWide, path);
     DestroyWindow(hidden);
-    printf("%d pictures, %d x %d\n", (int)tiles.size(), kSheet, height);
 
     // the first four are the battery pill's: its number and its battery sit in the middle of its height
     float off[2] = {};
@@ -3628,6 +3673,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"--centre")) return centre(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--chat")) return chatSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--notes")) return noteSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--monitors")) return monitorSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--blue")) return pulsing() | blueSheet(argv[2]);
     if (argc > 1 && !wcscmp(argv[1], L"--quiet")) return quietMoment();
     if (argc > 2 && !wcscmp(argv[1], L"--card")) return cardSheet(argv[2]);
@@ -3638,6 +3684,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --quiet | --card <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --monitors <png> | --quiet | --card <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

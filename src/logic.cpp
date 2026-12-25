@@ -365,6 +365,25 @@ void Logic::wheel(int delta, double now) {
     response_ = f.response, damping_ = f.damping, quick_ = tucked_;
 }
 
+void Logic::screens(int count, int at, double now) {
+    advance(now);
+    screens_ = count, screen_ = at;
+    hover(now);
+    aim();
+}
+
+// Out of the line, as by a turn of the wheel down on it.
+void Logic::moved(double now) {
+    if (!going_) return;
+    advance(now);
+    going_ = asked_ = gone_ = false;
+    present_ = false;  // where the pointer was told to be, it was as seen from the old monitor
+    comeBack(now);
+    hover(now);
+    aim();
+    response_ = Back.response, damping_ = Back.damping, quick_ = false;
+}
+
 void Logic::pauseIsland(bool on, double now) {
     advance(now);
     off_ = on;
@@ -502,7 +521,7 @@ void Logic::cancel(double now) {
 }
 
 void Logic::rightClick(float x, float y, bool demo, double now) {
-    if (through_ || pressed_ == Control::Seek) return;
+    if (through_ || going_ || pressed_ == Control::Seek) return;
     advance(now);
     px_ = x, py_ = y;
     havePos_ = present_ = hovering_ = true;  // a click is use of the island, as a press is
@@ -566,7 +585,10 @@ Control Logic::controlAt(double x, double y) const {
     if (t.front == Front::Menu && layer(Mn).opacity > Seen) {
         const Control end = demo_ ? Control::DemoEnd : Control::Quit;
         for (int i = static_cast<int>(Control::Size80); i <= static_cast<int>(end); ++i) {
-            const MenuBox b = menuBox(static_cast<Control>(i));
+            const auto c = static_cast<Control>(i);
+            // a monitor's number is there only if there are so many, and more than one
+            if (c >= Control::Screen1 && c <= Control::Screen4 && (screens_ < 2 || i - static_cast<int>(Control::Screen1) >= screens_)) continue;
+            const MenuBox b = menuBox(c, screens_ > 1);
             if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return static_cast<Control>(i);
         }
     }
@@ -747,6 +769,15 @@ void Logic::act(Control c) {
             closeMenu();
             break;
         }
+        case Control::Screen1: case Control::Screen2: case Control::Screen3: case Control::Screen4:
+            if (static_cast<int>(c) - static_cast<int>(Control::Screen1) == screen_) break;  // where it is: as with a size
+            actions_.push_back({Action::Menu, {}, c});
+            closeMenu();
+            going_ = gone_ = true;
+            leave(t_);  // as when the wheel tucks it away, and with that motion
+            aim();
+            response_ = Tuck.response, damping_ = Tuck.damping, quick_ = true;
+            break;
         case Control::None: break;
         default:  // the menu's: a size and the switch leave it open, the rest closes it
             actions_.push_back({Action::Menu, {}, c});
@@ -760,7 +791,7 @@ void Logic::act(Control c) {
 // ---------------------------------------------------------------- the pointer
 
 bool Logic::inside() const {
-    if (!present_ || (off_ && !menu_) || through_) return false;
+    if (!present_ || (off_ && !menu_) || through_ || going_) return false;
     const Target& t = target_;
     double x = px_, y = py_, ax = std::abs(x);
     if (t.look == Look::Strip && ax <= 80 && y >= 0 && y <= 10) return true;
@@ -945,7 +976,7 @@ void Logic::aim() {
     if (t.front == Front::None || t.front == Front::Chat || (t.front == Front::Note && !hasCard(t.note))) open_ = false;
     const bool resting = onlyTheLine() || (!musicOn && !claudeOn && chatUntil_ == 0 && short_ == NoteKind::None && timerTotal_ == 0 &&
                                            chosen_ == NoteKind::None && meetingPill_ == 0 && shotPill_ == 0);
-    t.look = menu_ ? Look::Large : off_ ? Look::Strip : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
+    t.look = menu_ ? Look::Large : off_ || going_ ? Look::Strip : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
     // a hold on the time bar ends, without a jump, where the card loses the bar
     if (pressed_ == Control::Seek && !(t.look == Look::Large && t.front == Front::Music && seekable(extras_, dur_))) pressed_ = Control::None;
@@ -1003,7 +1034,7 @@ void Logic::aim() {
     if (t.look == Look::Strip) t.h = t.rBottom = 4 / size_;  // the line is 4 px high at every size
     if (t.look == Look::Large) {
         t.w = menu_ ? kMenuWidth : LargeW;
-        t.h = menu_ ? menuHeight(demo_)
+        t.h = menu_ ? menuHeight(demo_, screens_ > 1)
               : t.front == Front::Note ? kNoteCard
               : t.front == Front::Claude ? metrics_.claudeLarge : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
@@ -1293,6 +1324,7 @@ const Frame& Logic::step(double now) {
     hover(now);
     aim();
     light(now);
+    if (going_ && !asked_ && !moving()) actions_.push_back({Action::Move}), asked_ = true;  // the line: nothing jumps now
     dirty_ = false;
 
     Frame& f = frame_;
@@ -1376,7 +1408,7 @@ const Frame& Logic::step(double now) {
 
 double Logic::nextWake(double now) const {
     const bool animating = now - sparkAt_ < .9 || (!reduced_ && (now - glyphAt_ < .5 || now - savedAt_ < .5 || now - lineAt_ < .32));
-    if (dirty_ || animating || moving()) return 0;
+    if (dirty_ || animating || moving() || !actions_.empty()) return 0;
     double d = std::min(due(), unlitAt_);  // not a timer of advance(): step() alone looks at it
     if (waveVisible()) d = std::min(d, now + 1.0 / 30);
     if (!reduced_ && blueSeen()) d = std::min(d, now + 1.0 / 15);  // the pulse, which needs no more

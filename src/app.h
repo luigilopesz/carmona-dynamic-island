@@ -39,8 +39,9 @@ enum class Command : UINT {
 double seconds();      // the one clock: logic, sessions and renderer
 bool claimIsland();    // false: an island is running already
 
-// What is remembered from one run to the next: <folder>\settings.txt, two lines. Missing or rubbish: 100 % and wave.
-struct Prefs { int size = 100; bool lyrics = false; };
+// What is remembered from one run to the next: <folder>\settings.txt, three lines. Missing or rubbish: 100 %, wave and
+// Windows' main monitor. The third line, the chosen monitor's name, is there once one was chosen.
+struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; };
 Prefs readPrefs(const std::filesystem::path& folder);
 
 struct App {
@@ -66,6 +67,7 @@ struct App {
     std::function<void(const std::string&)> openMeeting;
     std::function<std::vector<Asks::Request>()> requests;    // Claude's questions that wait for Allow or Deny
     std::function<void(unsigned, bool)> answer;              // the owner's click on one
+    std::function<void(bool)> allowPointer;                  // the big pointer on or off; empty: there is none
     Content content;                 // what is drawn
     Metrics metrics;                 // what the logic was last told about it
     // Whether Windows starts the island, and the only way it is changed: the owner's click. The live test puts its own
@@ -80,9 +82,10 @@ struct App {
     bool changed = true;             // the player or the sessions did something: tell the logic
     Track track;                     // what Spotify last said
     std::shared_ptr<const Cover> cover;   // the picture content.cover was made from; null: the dark square
-    bool settings = false, fullScreen = false, darkBehind = false, reducedMotion = false;   // from the window
+    bool settings = false, fullScreen = false, deskFull = false, darkBehind = false, reducedMotion = false;   // from the window
     bool pointing = false, islandPaused = false;
     bool lyrics = false;             // the wave/lyrics choice: the logic only says that it was changed
+    std::wstring monitor;            // the chosen monitor's name; empty: never chosen
     double drawAt = 0, pollAt = 0;
     std::vector<Session> told;       // the sessions as the logic was last told of them
     unsigned plugged = 0, low = 0, connected = 0, shots = 0;   // the sources' counters as last read

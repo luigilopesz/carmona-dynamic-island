@@ -2,6 +2,7 @@
 #include "files.h"
 #include <dwmapi.h>
 #include <mmsystem.h>
+#include <winrt/base.h>
 #include <algorithm>
 #include <chrono>
 #include <string>
@@ -70,18 +71,23 @@ Prefs readPrefs(const std::filesystem::path& folder) {
         if (one.ends_with('\r')) one.remove_suffix(1);
         return one;
     };
-    const std::string_view size = line(), look = line();
+    const std::string_view size = line(), look = line(), monitor = line();
     for (const int percent : { 80, 90, 110 })
         if (size == std::to_string(percent)) p.size = percent;
     p.lyrics = look == "lyrics";
+    // Windows' names are shorter than 128; what is longer is rubbish. A name no monitor has is the main one's.
+    if (monitor.size() < 128) p.monitor = winrt::to_hstring(monitor);
     return p;
 }
 
 // The window reports reduced motion, full screen and the dark line while it is made, so those only set a flag here.
 App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
-    : folder(settingsFolder), kept(readPrefs(folder)), window(events(), kept.size / 100.f), renderer(window.picture(), window.pxPerDip()) {
+    : folder(settingsFolder), kept(readPrefs(folder)), window(events(), kept.size / 100.f, kept.monitor),
+      renderer(window.picture(), window.pxPerDip()) {
+    monitor = kept.monitor;
     timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    content.menu = { kept.size, false, false, !player };   // the last: the demo choices, where everything is made up
+    content.menu.size = kept.size;   // the monitors are in already, from the window
+    content.menu.demo = !player;     // the demo choices, where everything is made up
     logic.size(kept.size / 100.0, seconds());
     logic.mode(lyrics = kept.lyrics);
     startsWithWindows = readStartup;
@@ -102,6 +108,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     whatsapp = std::make_unique<WhatsApp>(news);
     pointer = std::make_unique<BigPointer>();
+    allowPointer = [this](bool on) { pointer->allow(on); };
     openWhatsApp = [this] { whatsapp->open(); };
     signals = std::make_unique<Signals>(news);
     screenshots = std::make_unique<Shots>(news);
@@ -132,9 +139,15 @@ Events App::events() {
     e.seen = [this](float x, float y) { logic.pointerSeen(x, y); };
     e.menu = [this](int x, int y) { lookAtKeys(); if (!logic.seeThrough()) rightClick(x, y); };
     e.fullScreen = [this](bool on) { fullScreen = on; settings = dirty = true; };
+    e.deskFull = [this](bool on) { deskFull = on; settings = dirty = true; };   // the big pointer's: it is where the hand is, not only here
     e.darkBehind = [this](bool on) { darkBehind = on; settings = dirty = true; };
     e.reducedMotion = [this](bool on) { reducedMotion = on; settings = dirty = true; };
     e.redraw = [this](float pxPerDip) { renderer.redraw(pxPerDip); dirty = true; };
+    e.screens = [this](int count, int at) {
+        content.menu.screens = count, content.menu.screen = at;
+        logic.screens(count, at, seconds());
+        dirty = true;
+    };
     e.resumed = [this] { if (signals) signals->resumed(); if (meetings) meetings->resumed(); };
     return e;
 }
@@ -151,9 +164,9 @@ void App::poll(double now) {
     }
     if (p.x != polled.x || p.y != polled.y) {
         polled = p;
-        const float s = window.pxPerDip();
         // as the window does, but read and not heard from the mouse: a program can have put the pointer there
-        logic.pointer((p.x - GetSystemMetrics(SM_CXSCREEN) / 2) / s, p.y / s, now, false);
+        const POINTFLOAT at = window.local(p);
+        logic.pointer(at.x, at.y, now, false);
         dirty = true;
     }
     lookAtKeys();   // Ctrl can go down under a pointer that lies still
@@ -189,6 +202,11 @@ void App::act(const Action& a, double now) {
         case Action::ShotGone: if (screenshots) screenshots->gone(); break;
         case Action::OpenMeeting: if (openMeeting) openMeeting(a.session); break;
         case Action::Allow: case Action::Deny: if (answer) answer(a.request, a.kind == Action::Allow); break;
+        case Action::Move:   // the island is its line: nothing jumps
+            window.moveTo(monitor);
+            logic.fullScreen(fullScreen, now);   // the new monitor's: with a film there it stays the line
+            logic.moved(now);
+            break;
     }
     changed = dirty = true;
 }
@@ -198,7 +216,7 @@ void App::choose(Command command) {
     switch (command) {
         case Command::Pause:
             logic.pauseIsland(islandPaused = !islandPaused, now);
-            if (pointer) pointer->allow(!fullScreen && !islandPaused);
+            if (allowPointer) allowPointer(!deskFull && !islandPaused);
             break;
         case Command::Quit: PostQuitMessage(0); break;
         case Command::SongLyrics: case Command::SongPlain: case Command::SongLong:
@@ -359,7 +377,7 @@ void App::frame(double now) {
         renderer.reducedMotion(reducedMotion);
         logic.fullScreen(fullScreen, now);
         // told here and not by the window's event, which also comes while the window is made, before there is a pointer
-        if (pointer) pointer->allow(!fullScreen && !islandPaused);
+        if (allowPointer) allowPointer(!deskFull && !islandPaused);
         renderer.darkBehind(darkBehind);
     }
     // The wave follows the player's sound, or is the made-up one's recording. With nothing heard the logic moves the bars.
@@ -394,10 +412,10 @@ void App::frame(double now) {
 
 // The island opens into its menu, or the menu goes. x, y: screen pixels.
 void App::rightClick(int x, int y) {
-    const float s = window.pxPerDip();
     content.menu.paused = islandPaused;
     content.menu.startup = startsWithWindows();   // as it is now: Windows' own settings change it too
-    logic.rightClick((x - GetSystemMetrics(SM_CXSCREEN) / 2) / s, y / s, content.menu.demo, seconds());
+    const POINTFLOAT at = window.local({ x, y });
+    logic.rightClick(at.x, at.y, content.menu.demo, seconds());
     pointing = dirty = true;
 }
 
@@ -410,6 +428,9 @@ void App::pick(Control item, double now) {
         window.resize(percent / 100.f);
         logic.size(percent / 100.0, now);
         remember();
+    } else if (item >= Control::Screen1 && item <= Control::Screen4) {   // the window goes once the island is the line
+        if (std::wstring name = window.screenName(static_cast<int>(item) - static_cast<int>(Control::Screen1)); !name.empty())
+            monitor = std::move(name), remember();
     } else if (item == Control::Startup) {
         startWithWindows(!content.menu.startup);
         content.menu.startup = startsWithWindows();
@@ -422,10 +443,11 @@ void App::pick(Control item, double now) {
 void App::remember() {
     if (folder.empty()) return;
     if (writer.joinable()) writer.join();
-    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics] {
+    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor)] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
-        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n"));
+        // never chosen: two lines, as before
+        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n") + (screen.empty() ? "" : screen + "\r\n"));
     });
 }
 

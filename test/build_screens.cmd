@@ -1,0 +1,13 @@
+@echo off
+rem Builds build\screens_test.exe (the real program without main.cpp) and runs it: which monitor the island is on, with
+rem made-up monitors outside the real desk. Nothing shows, nothing takes the focus.
+setlocal
+cd /d "%~dp0.."
+for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
+if not defined VS (echo Visual C++ build tools not found & exit /b 1)
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
+if not exist build\screens mkdir build\screens
+rc /nologo /fo build\screens\island.res src\island.rc || exit /b 1
+set /p LINK=<src\link.txt
+cl @src\cl.rsp /Isrc /Fobuild\screens\ /Febuild\screens_test.exe src\app.cpp src\asks.cpp src\claude.cpp src\demo.cpp src\library.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\render.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\whatsapp.cpp src\window.cpp test\screens_test.cpp /link build\screens\island.res || exit /b 1
+build\screens_test.exe

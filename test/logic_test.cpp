@@ -7369,6 +7369,293 @@ void choosing_the_other_note_ends_the_round() {
     CHECK(withSign(s.f, NoteKind::Timer, Sign::Meeting) && s.f.circleCover == 1);
 }
 
+// ---------------------------------------------------------------- the menu's Monitor row
+
+// With more than one monitor a row lies under the timer's, where Pause lies with one; all below it is 40 lower. Its
+// numbers are where the sizes are.
+constexpr float RowScreen = RowPause, Lower = 40;
+constexpr float screenX(int i) { return -29.f + 46 * i; }
+Control screenAt(int i) { return static_cast<Control>(static_cast<int>(Control::Screen1) + i); }
+
+// music in the slim pill on monitor `at` of `count`, and the menu opened on it
+Sim menuOn(int count, int at = 0, bool demo = false) {
+    Sim s;
+    s.logic.screens(count, at, s.t);
+    openMenu(s, demo);
+    s.wait(1);  // the card at rest
+    s.logic.actions();
+    return s;
+}
+// frame by frame until it asks for the move, `most` seconds at the longest. The actions before it are thrown away.
+bool untilMove(Sim& s, double most = 2) {
+    for (const double end = s.t + most; s.t < end;) {
+        s.wait(1.0 / 60);
+        for (const Action& a : s.logic.actions())
+            if (a.kind == Action::Move) return true;
+    }
+    return false;
+}
+void moved(Sim& s) { s.logic.moved(s.t), s.f = s.logic.step(s.t); }
+
+void with_one_monitor_the_menu_has_no_monitor_row() {
+    Sim s = menuOn(1);
+    NEAR(s.f.h, 232, .01);
+    const std::vector<Action> asked = s.click(screenX(1), RowScreen);  // where the row would be: Pause, as ever
+    CHECK(asked.size() == 1 && asked[0].kind == Action::Menu && asked[0].item == Control::Pause);
+    NEAR(menuOn(1, 0, true).f.h, 344, .01);
+}
+
+void with_two_to_four_monitors_the_menu_has_a_row_of_their_numbers() {
+    for (int n = 2; n <= 4; ++n) {
+        NEAR(menuOn(n).f.h, 272, .01);
+        for (int k = 1; k < n; ++k) {
+            Sim s = menuOn(n);
+            s.point(screenX(k), RowScreen);
+            s.wait(.3);
+            CHECK(s.f.lit == screenAt(k));
+            const std::vector<Action> asked = s.click(screenX(k), RowScreen);
+            CHECK(asked.size() == 1 && asked[0].kind == Action::Menu && asked[0].item == screenAt(k));
+        }
+        Sim s = menuOn(n);
+        CHECK(s.click(-100, RowScreen).empty() && s.f.front == Front::Menu);  // the word
+        if (n < 4) CHECK(s.click(screenX(n), RowScreen).empty() && s.f.front == Front::Menu);  // past the last
+    }
+    // the boxes: 46 each, from card x 98, as the sizes'
+    for (const auto& [x, k] : {std::pair{143.f, -1}, {145.f, 1}, {189.f, 1}, {191.f, 2}, {235.f, 2}, {237.f, 3}, {281.f, 3}, {283.f, -1}}) {
+        Sim s = menuOn(4);
+        const std::vector<Action> asked = s.click(x - 150, RowScreen);
+        check(k < 0 ? asked.empty() : asked.size() == 1 && asked[0].item == screenAt(k), std::to_string(x).c_str(), __LINE__);
+    }
+}
+
+void the_rows_under_the_monitors_are_40_lower() {
+    struct Row { float x, y; Control is; };
+    for (const Row& row : {Row{0, RowPause, Control::Pause}, Row{0, RowStartup, Control::Startup}, Row{0, RowQuit, Control::Quit},
+                           Row{-89, DemoFirst, Control::Demo}, Row{0, DemoFirst + 84, Control::DemoEnd}}) {
+        Sim s = menuOn(2, 0, true);
+        NEAR(s.f.h, 384, .01);
+        const std::vector<Action> asked = s.click(row.x, row.y + Lower);
+        CHECK(asked.size() == 1 && asked[0].item == row.is);
+    }
+}
+
+void the_number_it_is_on_does_nothing() {
+    for (int at = 0; at < 3; ++at) {
+        Sim s = menuOn(3, at);
+        CHECK(s.click(screenX(at), RowScreen).empty());
+        CHECK(!untilMove(s, 1));
+        CHECK(s.f.front == Front::Menu && s.f.look == Look::Large);
+    }
+    // on a fifth monitor none of the four numbers is the one it is on
+    Sim s = menuOn(4, -1);
+    CHECK(s.click(screenX(0), RowScreen).size() == 1);
+}
+
+void a_choice_slides_into_the_line_asks_for_the_move_once_and_comes_out() {
+    Sim s = menuOn(2);
+    s.click(screenX(1), RowScreen);
+    CHECK(s.f.front != Front::Menu);
+    const double chosen = s.t;
+    double asked = 0;
+    int moves = 0;
+    float last = s.f.h;
+    for (const double end = s.t + 2; s.t < end;) {
+        s.wait(1.0 / 60);
+        CHECK(s.f.h <= last);  // only ever into the line
+        last = s.f.h;
+        if (s.t - chosen > .1) CHECK(s.f.largeMenu.opacity == 0);  // as a turn of the wheel up: the light goes out first
+        const double wake = s.logic.nextWake(s.t);
+        for (const Action& a : s.logic.actions()) {
+            CHECK(a.kind == Action::Move);
+            CHECK(wake == 0);  // the caller is not left asleep on it
+            CHECK(s.f.look == Look::Strip && s.f.h == 4 && s.f.w == 120 && s.f.top == 0);  // only in the line
+            ++moves, asked = s.t;
+        }
+    }
+    CHECK(moves == 1);
+    CHECK(asked - chosen < .45);  // at once, as the wheel's way
+    CHECK(s.f.look == Look::Strip);  // the line until it is told that it has moved
+    moved(s);
+    const Frame& early = s.wait(.05);
+    CHECK(early.look == Look::Slim && early.h > 4 && early.h < 36);
+    s.wait(2);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);
+    NEAR(s.f.h, 36.7, .01);
+    CHECK(s.logic.actions().empty());
+    moved(s);  // nothing was asked: nothing happens
+    CHECK(s.wait(1).look == Look::Slim);
+}
+
+void it_comes_out_of_the_line_as_by_a_turn_of_the_wheel_down_on_it() {
+    Sim s = menuOn(2);
+    s.click(screenX(1), RowScreen);
+    CHECK(untilMove(s));
+    Sim w = playing();
+    w.point(-70, 29);
+    w.wheel();
+    w.gone();
+    w.wait(1);
+    w.point(-50, 5);
+    w.wheel(-15);
+    moved(s);
+    const double a = s.t, b = w.t;
+    for (const double at : {.05, .1, .2}) {  // then the pointer of the other has rested on it long enough to open it
+        NEAR(s.to(a + at).h, w.to(b + at).h, .05);
+        NEAR(s.f.slimMusic.opacity, w.f.slimMusic.opacity, .02);
+    }
+}
+
+void with_reduced_motion_it_changes_monitor_without_a_slide() {
+    Sim s = menuOn(2);
+    s.logic.reducedMotion(true);
+    s.click(screenX(1), RowScreen);
+    bool asked = false;
+    for (const double end = s.t + .3; s.t < end && !asked;) {
+        CHECK(s.wait(1.0 / 60).h == 4);
+        for (const Action& a : s.logic.actions()) asked |= a.kind == Action::Move;
+    }
+    CHECK(asked);
+    moved(s);
+    NEAR(s.wait(1.0 / 60).h, 36.7, .01);
+}
+
+void with_nothing_to_show_only_the_line_changes_monitor() {
+    Sim s;
+    s.logic.screens(2, 0, s.t);
+    rightClick(s, 0, 2);
+    s.wait(1);
+    s.click(screenX(1), RowScreen);
+    CHECK(untilMove(s));
+    moved(s);
+    s.wait(2);
+    CHECK(s.f.look == Look::Strip && s.f.h == 4);
+}
+
+void on_the_way_nothing_opens_it_and_nothing_stops_it() {
+    struct Disturbance { const char* name; void (*does)(Sim&); };
+    const Disturbance all[] = {
+        {"a right click on the line", [](Sim& s) { rightClick(s, 0, 2); }},
+        {"a right click where the menu was", [](Sim& s) { rightClick(s, screenX(0), RowScreen); }},
+        {"a turn of the wheel up", [](Sim& s) { s.point(0, 2), s.wheel(); }},
+        {"a turn of the wheel down", [](Sim& s) { s.point(0, 2), s.wheel(-120); }},
+        {"a new song", [](Sim& s) { s.logic.newSong(s.t), s.play(false); }},
+        {"the pointer on the line, and on the menu's place", [](Sim& s) { s.point(0, 2), s.point(-70, 29); }},
+        {"a click on the line", [](Sim& s) { s.press(0, 2), s.release(0, 2); }},
+    };
+    for (const Disturbance& d : all) {
+        Sim s = menuOn(2);
+        s.click(screenX(1), RowScreen);
+        s.logic.actions();
+        s.wait(.1);
+        d.does(s);
+        check(s.f.front != Front::Menu && s.f.look == Look::Strip, d.name, __LINE__);
+        check(untilMove(s), d.name, __LINE__);
+        check(s.f.look == Look::Strip, d.name, __LINE__);
+        d.does(s);  // and in the line, before it has moved
+        check(s.f.front != Front::Menu && s.f.look == Look::Strip, d.name, __LINE__);
+        check(!untilMove(s, .5), d.name, __LINE__);  // asked once
+        moved(s);
+        s.gone();
+        s.wait(2);
+        check(s.f.look == Look::Slim && s.f.front == Front::Music, d.name, __LINE__);
+    }
+    // Claude's question: it sparks on the line and has the pill on the other monitor
+    Sim s = menuOn(2);
+    s.click(screenX(1), RowScreen);
+    s.wait(.1);
+    s.tell({session("a", Needs, s.t)});
+    CHECK(s.f.look == Look::Strip && s.f.spark < .9f);
+    CHECK(untilMove(s));
+    moved(s);
+    s.gone();
+    s.wait(2);
+    CHECK(pillOf(s.f, Front::Claude));
+    // full screen on the way: it still moves, and stays the line until that is over
+    Sim full = menuOn(2);
+    full.click(screenX(1), RowScreen);
+    full.wait(.1);
+    full.logic.fullScreen(true, full.t);
+    CHECK(untilMove(full));
+    moved(full);
+    CHECK(full.wait(2).look == Look::Strip);
+    full.logic.fullScreen(false, full.t);
+    CHECK(full.wait(2).look == Look::Slim);
+}
+
+void the_pointer_left_on_the_old_monitor_opens_nothing() {
+    for (const float x : {-1600.f, 1600.f}) {
+        Sim s = menuOn(2);
+        s.click(screenX(1), RowScreen);
+        CHECK(untilMove(s));
+        moved(s);
+        s.point(x, RowScreen);  // where the pointer is now, as seen from the other monitor
+        for (const double end = s.t + 3; s.t < end;) {
+            s.wait(1.0 / 60);
+            CHECK(s.f.look == Look::Slim && s.f.idle && s.f.lit == Control::None);
+        }
+    }
+}
+
+// What it heard of the pointer on the way was as seen from the monitor it left: after the move that is no place on it.
+void a_pointer_heard_on_the_way_is_not_on_the_island_after_the_move() {
+    Sim s = menuOn(2);
+    s.click(screenX(1), RowScreen);
+    CHECK(untilMove(s));
+    s.point(-70, 29);  // the slim pill's place, on the monitor it leaves
+    moved(s);
+    s.wait(2);
+    s.keys(true);
+    CHECK(!s.logic.onShape() && !s.logic.seeThrough());
+}
+
+// another monitor lies above: a pointer over the top edge is off the island in every look
+void a_pointer_above_the_top_edge_is_outside_in_every_look() {
+    struct State { const char* name; float x, y; void (*make)(Sim&); };
+    const State states[] = {
+        {"the line", 0, 2, [](Sim&) {}},
+        {"the slim pill", -70, 29, [](Sim& s) { s.play(); }},
+        {"a pill out of the line", 0, 5, [](Sim&) {}},
+        {"the open player", -70, 29, [](Sim& s) { s.play(), s.openOn(); }},
+        {"Claude's card", 0, 29, [](Sim& s) { s.tell({session("a", Working, 0)}), s.wait(2), s.click(0, 29); }},
+        {"the menu", -70, 29, [](Sim& s) { openMenu(s); }},
+        {"the circle", ClaudeCircle, 29, [](Sim& s) { s.play(), s.tell({session("a", Working, 0)}); }},
+    };
+    for (const State& state : states)
+        for (const float above : {-1.f, -400.f}) {
+            Sim s;
+            state.make(s);
+            s.wait(2);
+            s.point(state.x, state.y);
+            s.wait(2);
+            check(!s.f.idle, state.name, __LINE__);
+            s.point(state.x, above);
+            s.wait(1);
+            check(s.f.idle && s.f.lit == Control::None, state.name, __LINE__);
+            Sim fresh;  // and coming from nowhere it is no use of it either
+            state.make(fresh);
+            fresh.wait(2);
+            fresh.gone();
+            fresh.wait(1);
+            fresh.point(state.x, above);
+            check(fresh.f.idle, state.name, __LINE__);  // not even for the moment until a leaving would end it
+            fresh.wait(1);
+            check(fresh.f.idle, state.name, __LINE__);
+        }
+}
+
+void a_monitor_that_comes_or_goes_while_the_menu_is_open_takes_its_row_along() {
+    Sim s = menuOn(2);
+    s.logic.screens(1, 0, s.t);
+    s.wait(1);
+    CHECK(s.f.front == Front::Menu);
+    NEAR(s.f.h, 232, .01);
+    s.logic.screens(3, 2, s.t);
+    s.wait(1);
+    NEAR(s.f.h, 272, .01);
+    CHECK(s.click(screenX(2), RowScreen).empty());  // where it is now
+    CHECK(s.click(screenX(0), RowScreen).size() == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -7656,6 +7943,21 @@ int main() {
     RUN(another_meeting_in_a_clicked_ones_place_has_the_pill_for_its_8_seconds_only);
     RUN(claudes_mark_brings_claude_whatever_was_chosen_before);
     RUN(choosing_the_other_note_ends_the_round);
+
+
+    RUN(with_one_monitor_the_menu_has_no_monitor_row);
+    RUN(with_two_to_four_monitors_the_menu_has_a_row_of_their_numbers);
+    RUN(the_rows_under_the_monitors_are_40_lower);
+    RUN(the_number_it_is_on_does_nothing);
+    RUN(a_choice_slides_into_the_line_asks_for_the_move_once_and_comes_out);
+    RUN(it_comes_out_of_the_line_as_by_a_turn_of_the_wheel_down_on_it);
+    RUN(with_reduced_motion_it_changes_monitor_without_a_slide);
+    RUN(with_nothing_to_show_only_the_line_changes_monitor);
+    RUN(on_the_way_nothing_opens_it_and_nothing_stops_it);
+    RUN(the_pointer_left_on_the_old_monitor_opens_nothing);
+    RUN(a_pointer_heard_on_the_way_is_not_on_the_island_after_the_move);
+    RUN(a_pointer_above_the_top_edge_is_outside_in_every_look);
+    RUN(a_monitor_that_comes_or_goes_while_the_menu_is_open_takes_its_row_along);
 
     std::printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

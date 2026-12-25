@@ -13,9 +13,9 @@ enum class Music { None, Paused, Playing };
 enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
     Allow, Deny,          // on Claude's card
     NoteMain, NoteStop,   // the two round buttons of a note's card
-    // the right-click menu's, kept together: the four sizes, the timer's four, its three rows, and from Demo on the
-    // made-up player's choices
-    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
+    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its three rows, and
+    // from Demo on the made-up player's choices
+    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
@@ -64,21 +64,25 @@ inline float claudeHeight(int lines, int others, bool buttons = false, bool limi
 struct MenuBox { float x, y, w, h; };
 constexpr float kMenuWidth = 300;
 inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::DemoEnd; }
-inline float menuHeight(bool demo) { return demo ? 344.f : 232.f; }
-inline MenuBox menuBox(Control c) {
+// monitors: there is more than one, and so a row of their numbers under the timer's, with what follows it 40 lower
+inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 344.f : 232.f) + (monitors ? 40 : 0); }
+inline MenuBox menuBox(Control c, bool monitors = false) {
     // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
     if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
-    if (c < Control::Pause) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Timer5)), 62, 46, 28 };   // under the sizes
-    if (c <= Control::Quit) return { 0, 96.f + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
+    if (c < Control::Screen1) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Timer5)), 62, 46, 28 };   // under the sizes
+    if (c < Control::Pause) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Screen1)), 102, 46, 28 };
+    const float down = monitors ? 40.f : 0;
+    if (c <= Control::Quit) return { 0, 96 + down + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
     const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
-    return { 16 + 268 / 3.f * (i % 3), 216 + 28.f * (i / 3), 268 / 3.f, 28 };
+    return { 16 + 268 / 3.f * (i % 3), 216 + down + 28.f * (i / 3), 268 / 3.f, 28 };
 }
 
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
 constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 
-// What the menu says.
-struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; };
+// What the menu says. screens: how many monitors it offers, with one there is no row for them; screen: the one the
+// island is on, from the left, from 0 (-1: none of those).
+struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; };
 
 struct Layer { float opacity = 0, blur = 0; };
 

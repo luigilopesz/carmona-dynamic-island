@@ -179,7 +179,8 @@ def social():
 
 def main():
     for name in STILLS:
-        lay(960, 240 if name in SLIM else 600, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
+        high = 240 if name in SLIM else 680 if name == "menu" else 600
+        lay(960, high, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
     hero()
     split()
     social()

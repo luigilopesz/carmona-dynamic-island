@@ -6,9 +6,11 @@
 #include <limits>
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
-    Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for
+// Move: another monitor was chosen (a Menu action, earlier) and the island is only its line now: put it there, then
+// call moved().
 
 class Logic {
 public:
@@ -59,6 +61,9 @@ public:
     // Every length on screen is k times as large from now on. The line stays 4 px high, and a pointer that lies still,
     // now elsewhere in island coordinates, has not moved.
     void size(double k, double now);
+    // The monitors, told when they change: how many the menu offers and which one the island is on, as in MenuText.
+    void screens(int count, int at, double now);
+    void moved(double now);                                   // after Move: it comes out of the line
     // Keep reporting the pointer while this says so: it is in use on the island, the island still moves, it is
     // see-through, or it lies where a circle was, when no window of ours hears of the pointer at all.
     bool pointerMatters() const { return through_ || hovering_ || moving() || circleAt_ != Never; }
@@ -141,6 +146,9 @@ private:
     Box from_{};                              // what it showed when that began
     bool tucked_ = false;                     // tucked away by the wheel: as in full screen, until the wheel again
     bool gone_ = false;                       // just tucked: moving onto what still shows does not bring it back
+    int screens_ = 1, screen_ = 0;            // the monitors, as screens() said
+    // Another monitor was chosen: only the line, and not in use, until moved(). asked_: Move is out.
+    bool going_ = false, asked_ = false;
     double wheelAt_ = -Never;                 // the wheel's last step
     int steps_ = 0;                           // of a turn that has not made its change yet
     int way_ = 0;                             // of the turn that made the last change: 1, -1, or 0 once the wheel was still
