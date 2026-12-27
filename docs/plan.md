@@ -16,8 +16,9 @@ One small program for this PC. It floats at the top centre of the screen, shows 
 | Claude, slim | Project name and "Needs you", "Done" or "Working" |
 | Claude, large (on hover) | The full question or command, and your other sessions with state and time |
 | Both | Pill plus a separate circle; a click on the circle swaps them |
-| WhatsApp message | The circle with WhatsApp's logo in a green ring; with nothing else on, a slim pill with "New message" |
-| Full screen | Only the 4 px line; hover brings the pill back |
+| WhatsApp message | For 5 s a slim pill with who wrote and "New message", over whatever has the pill; then the circle with WhatsApp's logo in a green ring |
+| WhatsApp call | A card that opens by itself: who calls, a red button to decline and a green one to accept. An accepted voice call stays: its time in the pill, mute and hang up on its card |
+| Full screen | Only the 4 px line; hover brings the pill back; a call that rings opens its card all the same |
 | Mouse shaken | The pointer grows into the Mac's arrow, black with a white edge |
 | Charger, headphones | A short pill with the battery or the headphones, 4 to 8 seconds |
 | Timer, meeting, screenshot | A circle beside the song or Claude, a pill of its own when nothing else is on |
@@ -39,9 +40,11 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 
 **Other windows**
 - Ctrl with the mouse on the island: it fades to 20 % and clicks go to the window below, until the mouse has left. Holding or tapping Ctrl both work.
-- A turn of the wheel upwards on the island tucks it away into the 4 px line, as in full screen. The mouse on the line brings it out for the moment, a turn downwards there brings it back for good.
+- A turn of the wheel upwards on the island or near it tucks it away into the 4 px line, as in full screen. The mouse on the line brings it out for the moment; a turn downwards there, or near where it was, brings it back for good.
+- Near is 80 DIP to the left and right of the slim pill (its circle included) and 50 DIP below it, up to the screen's edge. It counts for the wheel alone: clicks, hover and opening stay on the island, and the window below gets the turn too. Not with Ctrl, Alt or a mouse button down there.
+- On a touchpad two fingers count by their own direction, whichever way Windows has the page scroll: up is the wheel upwards, down the wheel downwards. Inside a swipe a step the other way counts only from the second one in a row.
 - A turn downwards on the island hides nothing: the island is squished a little and springs back. Only the picture moves; clicks go on as before. With Windows' animations off there is no squish. A sideways wheel does nothing.
-- The wheel answers at its first step (one notch, or a touchpad's first movement). The island goes straight into the line in about a third of a second, what is inside going dark first, and comes back a little quicker than it peeks out. One turn is one change; a turn the other way counts at once.
+- The wheel answers at its first step (one notch, or a touchpad's first movement). The island goes straight into the line in about a third of a second, what is inside going dark first, and comes back a little quicker than it peeks out. One turn is one change; a turn the other way counts at once (a touchpad's from its second step).
 - Menus, drop-downs and tooltips stay on top of the island for as long as they are open.
 - Any other window may cover it for about 10 seconds, then the island is back on top.
 
@@ -71,34 +74,57 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - Only a real mouse can press them, half a second after they came up. Claude cannot press them, and there is no file or port it could write an answer to. What this does not stop: a program that already runs with your rights and means harm; that one could press the buttons in Claude itself as well.
 - *Done:* the card shows the first three lines of the answer.
 - The card's last row shows how much of Claude's 5-hour and weekly limit is used, in small rings: white, orange from 80 %, red from 95 %.
+- The slim pill shows the two limits too, between the project's name and the state word: a small ring with its number for the 5 hours, then for the week, coloured as on the card. One not known is an empty ring and a grey "–"; with neither known the pill is as it was. The pill widens by what they need once its spare room is used up.
 - Claude's news make no sound; your bell keeps doing that.
 
 **WhatsApp** (a message is *waiting* from its arrival until WhatsApp has been opened on this PC; reading it on the phone is not seen)
 - A message is a notification of the WhatsApp app for Windows, so a call or a reaction counts too. One that arrives while WhatsApp is the window in front is no news, nor is one that already lay there when the island started. Bringing WhatsApp to the front, by any way, ends the waiting.
-- A new message: the white spark runs once and the circle turns into WhatsApp's: its logo in a ring of its green, faded over from what was there. With no circle beside the pill it comes out on its neck.
+- A new message: the white spark runs once, and when it has run WhatsApp's slim pill takes the main pill for 5 seconds, whatever has it (a song, Claude at work, nothing): the logo, who wrote (or the group's name; where none is known, "WhatsApp") and "New message", 246 wide, or as wide as the name needs up to 340, where a longer one ends in "…". It has no circle beside it and never opens large; a click anywhere on it opens WhatsApp. Then the pill is what it was and the circle is WhatsApp's: its logo in a ring of its green, faded over from what was there. With no circle beside the pill it comes out on its neck.
+- It borrows the pill as a short note does: not from under the mouse, over a card or the menu, or while a button is held; it waits for that, and lapses when its 5 seconds are over. With the mouse on it, it stays until the mouse has left. It takes the pill from none of these, and the circle says it then: a question of Claude's, a finish in its 8 seconds, a call, a short note, a meeting in its 8 seconds. A question or a finish that comes while it is out takes the pill from it.
+- Another message while it is out: from the same person nothing changes and it gets no more time; from somebody else the name changes in place and has 5 seconds of its own.
 - More messages spark again, but never within 5 seconds of WhatsApp's last spark, and not while a spark is running.
 - A question from Claude goes first: an orange circle beside the song stays orange until you answer. With the question in the pill the circle beside it is WhatsApp's. "Working" and "done" lend WhatsApp the circle.
 - A click on the circle opens WhatsApp; nothing waits any more and the circle is what it was, or goes. It does not swap the song and Claude.
-- With nothing else on: the spark, then a slim pill of WhatsApp's own for 5 seconds, then the line. While the message waits, moving onto the line brings that pill out. A click anywhere on it opens WhatsApp. It never opens large. When a song or a session comes, the pill is theirs.
+- With nothing else on the pill goes back into the line. While the message waits, moving onto the line brings it out again, with the last name. A song or a session that comes while it is out has the pill after its 5 seconds.
 - Nothing under a mouse in use is exchanged: the circle, the empty pill and WhatsApp's own pill change after the mouse has left them, and no circle comes or goes that would move the pill under it.
 - Full screen or tucked away: only the spark on the line, once. Paused from the menu: nothing. Afterwards the circle is there if the message still waits, without a late spark.
-- With the player, Claude's card or the menu open it stays; the spark runs on it and the circle is WhatsApp's once it has closed.
+- With the player, Claude's card or the menu open it stays; the spark runs on it, and the circle is WhatsApp's once it has closed (WhatsApp's pill first, if its 5 seconds still run).
+
+**Calls** (WhatsApp; not yet tried with a real call)
+- When WhatsApp rings, a white spark runs and the island opens by itself into a card: WhatsApp's logo, who calls, "WhatsApp call" (video or group call), a red button that declines and a green one that accepts. It stays for as long as it rings, and the spark comes back every 5 seconds.
+- It goes over everything, also a game or film in full screen and the menu. While a call's card is up, ringing or running, a right click does nothing; from the line it opens the menu, also while it rings, and the card then waits until the menu has closed. A turn of the wheel upwards puts a ringing card into the line for this call only; the mouse on the line brings it back.
+- Only your own mouse can press the card's buttons. They work half a second after they can be seen, with a move of the mouse on the button after that.
+- You do not see WhatsApp's ringing window. After Decline WhatsApp closes it. After Accept on a video or group call it comes back to its place at once, and there you see the picture and hang up. If its ringing window had taken the keyboard, the island hands it back where Windows allows; where it does not, what you type goes into the window you do not see.
+- *An accepted voice call stays in the island*, and WhatsApp's window stays away. The pill is the call's for as long as it runs: WhatsApp's logo and the running time in the call's green ("0:42", from an hour on "1:02:07"), before that "Connecting" until WhatsApp's hang-up button is there (10 s at most). A song or a session of Claude's is the circle beside it, and a click on the circle swaps them; then the call is the circle, its logo in a green ring. Claude's question sparks and is the orange circle; neither it, a finish nor a short note takes the pill from a running call.
+- The mouse resting on that pill, or a click on it, opens its card: logo, name, running time, a microphone button (muted: crossed, on red) and a red one that hangs up. No card while it connects. A click on the logo or the name brings WhatsApp's window back to its place and to the front; the call stays in the island too, and the window is not moved again.
+- Ended by either side, "Call ended" and its time stand on the pill for 2 seconds. Full screen or tucked away it is only the line, with a green right end; a running call does not come out by itself.
+- While the window is away, Alt+Tab to it only hands the keyboard back (the logo is the way there), and a request to go over to video is not seen.
+- Where the island is not sure that a window is ringing, or does not recognise what the running call's window shows, or something breaks, or you pause or quit the island, WhatsApp's window is where it was (or on a monitor that is there), with no "Call ended".
+- A second call while one rings: the first stays, the second shows after it if it still rings. Its own window is seen until then. A second call while one runs is left as WhatsApp shows it.
+- Who calls is shown and kept nowhere.
 
 **Notes, the circle and the dot**
 - *Short:* plugging in the charger (4 s), low battery at 20 and 10 % (8 s), Bluetooth headphones connecting (5 s). They borrow the pill and give it back; never under the mouse, over a card or over a question of Claude's.
 - *Lasting:* a timer, the next meeting (from 10 minutes before until 5 after its start) and a new screenshot (60 s). Beside a song or Claude they are the circle, alone they have the pill. A second one is then the circle, and so is a paused song beside a timer or a meeting.
-- The circle goes to the first of: Claude's question, an ended timer, a meeting, WhatsApp, a screenshot, a finished Claude, a running timer, Claude at work or the cover.
+- The circle goes to the first of: Claude's question, a running call that is not in the pill, an ended timer, a meeting, WhatsApp, a screenshot, a finished Claude, a running timer, Claude at work or the cover.
 - *Timer:* 5, 10, 25 or 60 minutes from the right-click menu; pause, end or again on its card. The circle says only the minutes left ("25m"), in the last minute the seconds. At the end the spark every 5 seconds and one sound of Windows, until you click it away. This is the island's only sound.
 - *Meeting:* pill and circle say only "in 5 min"; its title is on the card. Open goes to the meeting's link or to the calendar.
 - *Screenshot:* drag it from the circle into another window (a copy; the file stays where it is) or click to open it. Only pictures Windows saves into its Screenshots folder.
-- *Dot:* orange while a program uses the microphone, green for the camera; on the 4 px line its right end takes the colour.
+- *Dot:* orange while a program uses the microphone, green for the camera; on the 4 px line its right end takes the colour, and is green while a call runs.
 
 **Big pointer**
-- Shake the mouse quickly to and fro and the pointer becomes the Mac's arrow, 3 times its usual size; shaking on grows it to 5 times. About a quarter of a second after the last turn it shrinks back. Clicks keep landing at its tip.
+- Shake the mouse quickly to and fro and the pointer becomes the Mac's arrow, 3 times its usual size; shaking on grows it to 5 times. It stays large for 2 seconds after the last turn of the shake, then shrinks back; shaking again starts the 2 seconds over, moving the mouse as usual does not. Clicks keep landing at its tip.
 - A flick across the screen and back, one circle, scrolling, dragging or a slow wiggle do not set it off, and nothing does while a mouse button is down or a program hides the pointer.
 - Off in full screen and while the island is paused.
 
-**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, quit.
+**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, the dictation key, quit.
+
+**Dictation**
+- Off until a key is chosen: right-click, "Dictation key", then press the key. Delete there turns it off again.
+- Hold the key, speak, let go: the text is pasted where the cursor is. Two quick taps keep it listening without the key, until the key is pressed again or the wave is clicked. Esc cancels.
+- With nothing else on, or the island tucked away, a white wave of 25 bars has the main pill. Beside a song or Claude it is 5 bars on the circle. A ripple runs through it while the text is written.
+- Trouble is told as a short note: no key, key not accepted, limit reached, no connection, no microphone, microphone blocked.
+- The recording and then its text go to Groq (`whisper-large-v3-turbo`, then `openai/gpt-oss-20b` to tidy up), with the key from the environment variable `GROQ_API_KEY`, which is never shown, saved or logged. Nothing is recorded outside a dictation.
 
 **Several monitors:** the island is on Windows' main one until another is chosen in the menu, and then on that one; while it is unplugged, on the main one. Full screen on the island's own monitor makes it the line. The big pointer goes by what Windows says of full screen, for the whole desk.
 
@@ -119,11 +145,12 @@ The motion is copied number for number from the approved mockup. The app calcula
 | Wave | Listens to Spotify's own sound only, never the microphone, and splits it from bass to treble. Off when paused, and whenever the wave is not on screen (the 4 px line, the pill with lyrics, another card in front). With nothing to hear, the bars move calmly by themselves. |
 | Lyrics | LRCLIB, a free public service. It receives the title, artist, album and length of Spotify's songs, and of no other player's. Results are kept on this PC. No personal details are sent. |
 | Claude | A small add-on inside Claude Code writes each session's state to a file on this PC; the island watches that folder. |
-| WhatsApp | Windows' notification listener. Of a notification only the program it is from, its number and its time are read: never who wrote or a word of it. The wake-up is a change of Windows' notification state, which is undocumented; should it go, no message is heard of and nothing else breaks. |
+| WhatsApp | Windows' notification listener. Of a notification only the program it is from, its number and its time are read, and of WhatsApp's newest new one the heading (the first text of its generic binding): who wrote, or the group's name. It is shown, held only while the message waits, and nowhere logged, saved or sent; never a word of the message. The wake-up is a change of Windows' notification state, which is undocumented; should it go, no message is heard of and nothing else breaks. |
+| Calls | WhatsApp's program is looked for every 10 s, and only its windows are watched. A window of the ringing window's size that comes up over the others is moved off the screen at once, and a helper (`island.exe --call`) looks in it, through Windows' accessibility interface, for one button that accepts and one that declines; without them within 1.5 s the window goes back. The helper reads the caller's name and presses the button you clicked. After Accept on a voice call it stays: once a second it looks for the hang-up and the microphone button (by their AutomationIds, the same in every language), presses them when the island says so, and the window is kept away. The hang-up button missing for 2 s ends that: with a rating or a "call again" button the call is over and the window is asked to close, else it goes back to its place. It comes back too if the island or the helper dies (if both did, at the island's next start). The island itself never loads that interface. |
 | Allow, Deny | The add-on starts `island.exe --ask` from `C:\Program Files\Dynamic Island`, where only an administrator can write; it hands the question to the running island through a named pipe and waits for your click. Both check that the other is that same program. |
 | Charger, battery, headphones, microphone, camera | Windows' own messages; nothing is polled. Only that they are in use is looked at, never sound or picture. |
 | Next meeting | A small script in your own Google account that hands out the starts and titles of the next 24 hours; the island asks its secret address every 5 minutes. No Google password, no login in the island. |
-| Big pointer | Raw input only as the sign that the mouse moves, then a look at where the pointer is, 60 times a second at most, until it rests. No mouse hook. The arrow has a click-through window of its own, and the real pointer is hidden meanwhile with Windows' Magnification API, which leaves your pointer settings alone. |
+| Big pointer | Raw input only as the sign that the mouse moves, then a look at where the pointer is, 60 times a second at most, until it rests. With the pointer near the island it stays on, which is how the wheel is heard there; while it is, the island's own wheel message is left alone. No mouse hook. The arrow has a click-through window of its own, and the real pointer is hidden meanwhile with Windows' Magnification API, which leaves your pointer settings alone. |
 
 **The Claude add-on**
 - It is one folder with three small files in your Claude skills folder. `settings.json` stays as it is, which is simpler than the change you approved earlier.
@@ -188,4 +215,8 @@ Asked separately, when we get there: installing the Claude add-on, and turning o
 - Windows' media controls free the state of a player while another thread reads it: a program that asks beside the player's own updates dies within 2 seconds (`0xc0000374`). The island did ask that way in batches 1 to 5 and crashed once in a test. Now it reads only inside the handlers of those updates. One read is left outside, for a player that has said nothing for 100 ms; it can in theory still meet an update.
 - Memory: private bytes 5.9 MB with only the line, 9.3 with a song, 9.9 after everything was used, 9.4 back at the line (five runs of a minute each). A full day of real use is not measured yet, and nobody has looked on a real screen at the 33 ms the island needs to wake after a rest.
 - Of the nine new things only you can show: a real charger, headphones, microphone and camera; a real drag of a screenshot into Claude; Allow and Deny in the desktop app; your real limits; your calendar.
+- Calls: nothing of them has been tried with a real call. They were tried against a made-up WhatsApp whose windows lie off every screen. Unproven on the real one: the ringing window's size, that it lies over the others, that its buttons and the caller's name can be read and pressed while it is off the screen, and that it speaks Windows' language or English. Of a voice call that stays in the island also: that the accepted call goes on in the same window, that its buttons carry the names read from WhatsApp's files and stay there while it is off the screen, that muting and hanging up reach the other side, that the logo's click brings the window to the front, and what a long call costs in memory and wakes.
+- Dictation: built against a stand-in for Groq. Not tried in those tests: a real microphone and voice, Groq itself, a paste into a real window. Windows lets nothing be pasted into a program that runs as administrator. Known flaw: a WhatsApp message can cover the wave in the main pill for its 5 seconds.
+- Who wrote on WhatsApp and the scrolling near the island: tried with made-up notifications and with recorded swipes of a real touchpad, not yet with a real message or a real mouse wheel.
+- Discord: the card can show a Discord call, but nothing hears one yet.
 - The monitor choice was built with made-up monitors, as only one is connected to this PC. Not tried: the island moving to a real second one, pulling its cable, whether Windows keeps the monitor's name over a restart or another port, and a Store app's film in full screen there.

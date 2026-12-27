@@ -171,6 +171,7 @@ struct Window::Impl {
     bool full = false, deskFull = false, dark = false, reduced = false, settling = false;
     bool through = false;            // see-through: pale, and no mouse
     bool real = false;               // the move, press or release at hand is the mouse's own
+    bool pad = false;                // the wheel at hand is a touchpad's
     bool glowing = false;            // a spark runs: its glow reaches past the outline, and below the line
     float alpha = 255, fadeFrom = 255;   // of the picture window
     ULONGLONG fadeAt = 0;
@@ -216,7 +217,15 @@ struct Window::Impl {
         SetWindowPos(picture, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         SetWindowPos(input, picture, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
-    // Once a second, and the only thing that puts the island back on top: what lies over its shape as it shows now?
+    // Back over the others. Windows reports a pointer resting here as the island comes back over it. Under the other
+    // window it was not ours to hear of, so say where it lies first, as fitInput does.
+    void comeUp() {
+        POINT now{};
+        if (GetCursorPos(&now) && WindowFromPoint(now) != input) fireAt(ev.seen, now);
+        topmost();
+        covered = 0;
+    }
+    // Once a second, and, a call aside, the only thing that puts the island back on top: what lies over its shape as it shows now?
     // Nothing: the window order is left alone. A menu: it stays on top for as long as it is open. Anything else: after
     // kPatience seconds without a break. Counted in looks, as a clock read at a look can fall a few ms short of them.
     void keepOnTop() {
@@ -231,14 +240,7 @@ struct Window::Impl {
             menu = menu || isMenu(h);
         }
         covered = over ? covered + 1 : 0;
-        if (covered > kPatience && !menu) {
-            // Windows reports a pointer resting here as the island comes back over it. Under the other window it was not
-            // ours to hear of, so say where it lies first, as fitInput does.
-            POINT now{};
-            if (GetCursorPos(&now) && WindowFromPoint(now) != input) fireAt(ev.seen, now);
-            topmost();
-            covered = 0;
-        }
+        if (covered > kPatience && !menu) comeUp();
     }
 
     // ---------- watchers ----------
@@ -503,6 +505,8 @@ struct Window::Impl {
             fire(ev.cancel);
             return 0;
         case WM_MOUSEWHEEL: {   // in screen pixels, unlike the other mouse messages; a sideways wheel is nobody's
+            INPUT_MESSAGE_SOURCE from{};
+            pad = GetCurrentInputMessageSource(&from) && from.deviceType == IMDT_TOUCHPAD;
             const POINTFLOAT p = local({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
             fire(ev.wheel, p.x, p.y, (int)GET_WHEEL_DELTA_WPARAM(w));
             return 0;
@@ -646,6 +650,7 @@ HWND Window::picture() const { return d->picture; }
 HWND Window::input() const { return d->input; }
 float Window::pxPerDip() const { return d->s; }
 bool Window::real() const { return d->real; }
+bool Window::touchpad() const { return d->pad; }
 void Window::resize(float islandSize) {
     d->islandSize = islandSize;
     d->refresh();
@@ -658,5 +663,7 @@ void Window::moveTo(std::wstring screen) {
     d->checkFullScreen();
 }
 POINTFLOAT Window::local(POINT screen) const { return d->local(screen); }
+POINT Window::onDesk(float x, float y) const { return { d->origin.x + std::lround(x * d->s), d->origin.y + std::lround(y * d->s) }; }
 void Window::update(const Frame& f) { d->update(f); }
 void Window::seeThrough(bool on) { d->seeThrough(on); }
+void Window::raise() { d->comeUp(); }

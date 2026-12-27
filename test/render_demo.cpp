@@ -9,10 +9,14 @@
 //   render_demo --notes <png>      nothing shows: every pill, circle and card of the notes, the dot and the menu, as the
 //                                  logic and the renderer make them on a window that is never shown
 //   render_demo --monitors <png>   nothing shows: the menu with one to four monitors, checked, and a picture
+//   render_demo --calls <png>      nothing shows: every look of a call, ringing and running, over a bright and a dark ground,
+//                                  measured, and <png> with -motion: the cards coming and going frame by frame (25 s)
+//   render_demo --dictation <png>  nothing shows: the dictation's waves, the menu's talk key and its troubles, enlarged
 //   render_demo --blue <png>       no window: what pulsates in blue, counted in the renderer itself, and a picture
 //   render_demo --quiet            no window: when the drawing's caches are emptied and when its device goes (80 s of waiting)
 //   render_demo --card <png>       no window: Claude's card with Deny and Allow, an answer and the limits, checked, and a picture
-//   render_demo --split <png>      no window: how the circle comes out of the pill, and how the large player takes it in,
+//   render_demo --limits <png>     nothing shows: the two limits in Claude's slim pill, its width, colours and repaints, checked
+//   render_demo --split <png>     no window: how the circle comes out of the pill, and how the large player takes it in,
 //                                  frame by frame, in four pictures; and the outline check
 //   render_demo --signs            only shuffle, loop, the "+", the microphone and the time bar: every state, and the
 //                                  mouse on each button (part of --check)
@@ -3538,7 +3542,7 @@ static int monitorSheet(const wchar_t* path) {
         n.logic.rightClick(0, 2, false, n.t), n.wait(1.2);
         pump(300);
         tiles.push_back({ kHigh, readStage(renderer, 520 - kAxis, kWide, kHigh), n.f });
-        const float high = screens > 1 ? 272.f : 232.f;
+        const float high = screens > 1 ? 312.f : 272.f;
         if (std::fabs(n.f.h - high) > .5f) bad++, printf("FAIL %d monitors: the menu is %.1f high, not %.0f\n", screens, n.f.h, high);
         // the white field is on the island's number and at no other place of the row
         for (int i = 0; screens > 1 && i < 4; i++) {
@@ -3553,6 +3557,208 @@ static int monitorSheet(const wchar_t* path) {
     saveSheet(wic.get(), tiles, kWide, path);
     DestroyWindow(hidden);
     printf("%-4s the menu with one to four monitors\n", bad ? "FAIL" : "ok");
+    return bad ? 1 : 0;
+}
+
+// render_demo --calls <png>: a call as the logic and the renderer make it, at 200 %, on a window never shown. A row for
+// each case, over a bright ground on the left and over a dark one on the right: every ringing card, then a running call
+// (its pill, beside a song, as the circle, its card, muted, connecting, ended, the line), and a call that came once the
+// drawing's device had gone. Measured: what is white on each disc of a card lies in its middle; a running call wakes the
+// island once a second and paints one picture then. And <png> with -motion before its ending, at 100 %, 24 pictures 1/60 s
+// apart in each column: a ringing call coming, the running call's card from the pill and to it, and a ringing card going
+// back to the song's pill.
+static uint32_t over(uint32_t p, uint32_t ground) {
+    const uint32_t keep = 255 - (p >> 24);
+    uint32_t out = 0xff000000;
+    for (int bits : { 0, 8, 16 }) out |= std::min(255u, (p >> bits & 255) + ((ground >> bits & 255) * keep + 127) / 255) << bits;
+    return out;
+}
+static void saveRaw(IWICImagingFactory* wic, const std::vector<uint32_t>& px, int wide, int high, const wchar_t* path) {
+    com_ptr<IWICBitmap> bitmap;
+    winrt::check_hresult(wic->CreateBitmapFromMemory(wide, high, GUID_WICPixelFormat32bppPBGRA, wide * 4, (UINT)(wide * high * 4),
+        (BYTE*)px.data(), bitmap.put()));
+    savePng(wic, bitmap.get(), path);
+}
+static void callPress(NoWindow& n, float x, float y) {   // the hand: a move onto it, and a click
+    n.logic.pointer(x, y, n.t), n.wait(.05);
+    n.logic.press(x, y, n.t), n.logic.release(x, y, n.t), n.step();
+}
+
+static void callMotion(IWICImagingFactory* wic, Renderer& renderer, const std::vector<uint32_t>& art, const wchar_t* path) {
+    constexpr int kWide = 430, kHigh = 104, kFrames = 24, kColumns = 4, kAcross = kColumns * (kWide + 4) + 4, kDown = kFrames * (kHigh + 2) + 2;
+    renderer.redraw(1);
+    std::vector<uint32_t> sheet((size_t)kAcross * kDown, 0xff5e6070);
+    unsigned id = 100;
+    for (int column = 0; column < kColumns; column++) {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.title = L"Slow Harbour", n.content.artist = L"Marin Vale";
+        n.content.cover = renderer.cover(art.data(), 64, 64);
+        n.logic.music(Music::Playing, true, n.t), n.wait(2);
+        n.content.call = { ++id, CallApp::WhatsApp, CallKind::Voice, L"Marin Vale" };
+        if (column == 1 || column == 2) {
+            n.content.call.stage = CallStage::Runs, n.content.call.since = n.t - 40;
+            n.logic.call(n.content.call, n.t), n.wait(3);
+        }
+        if (column == 1) n.logic.pointer(0, 29, n.t), n.wait(.24);
+        else if (column == 2) n.logic.pointer(0, 29, n.t), n.wait(2), n.logic.pointerGone(n.t), n.wait(.29);
+        else {
+            n.logic.call(n.content.call, n.t);
+            if (column == 3) n.wait(2), callPress(n, n.f.left + kNoteMain, n.f.top + kNoteCard / 2);
+        }
+        for (int i = 0; i < kFrames; i++) {
+            n.wait(1.0 / 60);
+            pump(60);
+            const int half = (int)std::ceil(260 * 1.f);
+            const std::vector<uint32_t> px = readStage(renderer, half - kWide / 2, kWide, kHigh);
+            for (int y = 0; y < kHigh; y++)
+                for (int x = 0; x < kWide; x++)
+                    sheet[(size_t)(2 + i * (kHigh + 2) + y) * kAcross + 4 + column * (kWide + 4) + x] = over(px[(size_t)y * kWide + x], 0xffe9e9ee);
+        }
+    }
+    saveRaw(wic, sheet, kAcross, kDown, path);
+    printf("%d x %d frames, %d x %d\n", kColumns, kFrames, kAcross, kDown);
+    renderer.redraw(2);
+}
+
+static int callSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr int kWide = 860, kMiddle = 520, kAxis = kWide / 2, kGap = 16;
+    Renderer renderer(hidden, 2);
+    const std::vector<uint32_t> art = madeUpCover();
+    enum With { Alone, Song, Claude };
+    struct Case {
+        CallApp app; CallKind kind; const wchar_t* name; Control lit = Control::None;
+        CallStage stage = CallStage::Rings; With with = Alone; bool card = false, aside = false, muted = false, mic = false, full = false;
+        int ran = 0, high = 236;
+        bool frozen = false;
+    };
+    constexpr CallApp W = CallApp::WhatsApp, D = CallApp::Discord;
+    constexpr CallKind V = CallKind::Voice;
+    constexpr CallStage R = CallStage::Runs;
+    const Case cases[] = {
+        { W, V, L"Marin Vale" },
+        { W, CallKind::Video, L"Marin Vale" },
+        { W, CallKind::Group, L"Sunday football" },
+        { W, V, L"Maria Fernanda de Albuquerque (Lisbon)" },
+        { W, V, L"" },
+        { D, V, L"quiet_harbour" },
+        { W, V, L"Marin Vale", Control::Decline },
+        { D, V, L"Marin Vale", Control::Accept },
+        // the running call: its pill
+        { W, V, L"Marin Vale", {}, R, Alone, false, false, false, false, false, 42, 90 },
+        { W, V, L"Marin Vale", {}, R, Alone, false, false, false, true, false, 3727, 90 },
+        { W, V, L"Marin Vale", {}, R, Song, false, false, false, true, false, 71, 90 },
+        { W, V, L"Marin Vale", {}, R, Claude, false, false, false, false, false, 605, 90 },
+        { D, V, L"quiet_harbour", {}, R, Alone, false, false, false, false, false, 9, 90 },
+        // and as the circle
+        { W, V, L"Marin Vale", {}, R, Song, false, true, false, true, false, 71, 90 },
+        { D, V, L"quiet_harbour", {}, R, Claude, false, true, false, false, false, 71, 90 },
+        // its card
+        { W, V, L"Marin Vale", {}, R, Song, true, false, false, true, false, 42 },
+        { W, V, L"Marin Vale", {}, R, Alone, true, false, true, false, false, 42 },
+        { W, V, L"Maria Fernanda de Albuquerque (Lisbon)", {}, R, Alone, true, false, false, false, false, 3727 },
+        { D, V, L"", {}, R, Alone, true, false, false, false, false, 9 },
+        { W, V, L"Marin Vale", Control::CallMute, R, Alone, true, false, false, false, false, 42 },
+        { W, V, L"Marin Vale", Control::HangUp, R, Alone, true, false, true, false, false, 42 },
+        // connecting, ended, and the line with its green end
+        { W, V, L"Marin Vale", {}, CallStage::Connects, Alone, false, false, false, false, false, 0, 90 },
+        { W, V, L"Marin Vale", {}, CallStage::Ended, Alone, false, false, false, false, false, 42, 90 },
+        { W, V, L"Marin Vale", {}, CallStage::Ended, Song, false, false, false, false, false, 3727, 90 },
+        { W, V, L"Marin Vale", {}, R, Alone, false, false, false, true, true, 42, 40 },
+        { W, V, L"After a freeze", {}, CallStage::Rings, Alone, false, false, false, false, false, 0, 236, true },
+    };
+    constexpr int kRows = (int)std::size(cases), kAcross = 2 * kWide + 3 * kGap;
+    int kDown = kGap;
+    for (const Case& of : cases) kDown += of.high + kGap;
+    std::vector<uint32_t> sheet((size_t)kAcross * kDown, 0xff5e6070);
+    int bad = 0, at_y = kGap;
+    unsigned id = 0;
+    float worst = 0;
+    for (int row = 0; row < kRows; row++) {
+        const Case& of = cases[row];
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            renderer.darkBehind(dark != 0);
+            n.content.version = ++NoWindow::version;
+            n.content.title = L"Slow Harbour", n.content.artist = L"Marin Vale";
+            n.content.cover = renderer.cover(art.data(), 64, 64);
+            if (of.frozen) {   // nothing on, and long enough for the drawing to let its device go
+                n.wait(1);
+                pump(7000);
+                if (renderer.awake()) bad++, printf("FAIL the drawing did not freeze\n");
+            }
+            if (of.with == Song) n.logic.music(Music::Playing, true, n.t), n.wait(2);
+            if (of.with == Claude) n.tell({ at(0, ClaudeState::Working, 0) });
+            if (of.full) n.logic.fullScreen(true, n.t);
+            n.content.call = { ++id, of.app, of.kind, of.name };
+            n.content.call.stage = of.stage == CallStage::Ended ? R : of.stage, n.content.call.muted = of.muted;
+            n.logic.call(n.content.call, n.t);
+            n.logic.device(of.mic, false, n.t);
+            n.wait(2);
+            if (of.aside) callPress(n, n.f.left + n.f.w - 18.35f + 44.2f * n.f.split, 29), n.logic.pointerGone(n.t), n.wait(2);
+            if (of.card) n.logic.pointer(0, 29, n.t), n.wait(2);
+            if (of.lit != Control::None) {
+                const bool first = of.lit == Control::Decline || of.lit == Control::CallMute;
+                n.logic.pointer(n.f.left + (first ? kNoteMain : kNoteStop), n.f.top + kNoteCard / 2, n.t);
+                n.wait(.5);
+                if (n.f.lit != of.lit) bad++, printf("FAIL case %d: its button is not lit\n", row + 1);
+            }
+            if (of.stage == R || of.stage == CallStage::Ended) {   // the time it has run by now
+                n.content.call.since = n.t - of.ran;
+                if (of.stage == CallStage::Ended) n.content.call.stage = CallStage::Ended, n.content.call.until = n.t;
+                n.logic.call(n.content.call, n.t);
+                n.wait(of.stage == R ? .001 : .8);
+            }
+            pump(300);
+            const std::vector<uint32_t> px = readStage(renderer, kMiddle - kAxis, kWide, of.high);
+            const uint32_t ground = dark ? 0xff0b0b0d : 0xffe9e9ee;
+            for (int y = 0; y < of.high; y++)
+                for (int x = 0; x < kWide; x++)
+                    sheet[(size_t)(at_y + y) * kAcross + kGap + dark * (kWide + kGap) + x] = over(px[(size_t)y * kWide + x], ground);
+            // the middle of what is white on each disc of a card, from the disc's own: the logo's and the two buttons'
+            const bool card = n.f.look == Look::Large;
+            if (card != (of.card || of.stage == CallStage::Rings)) bad++, printf("FAIL case %d: the wrong look\n", row + 1);
+            for (const float disc : { 44.f, kNoteMain, kNoteStop }) {
+                if (!card) break;
+                const float cx = kAxis + (n.f.left + disc) * 2, cy = (n.f.top + kNoteCard / 2) * 2;
+                const bool first = of.lit == Control::Decline || of.lit == Control::CallMute;
+                // half way to white on the lit one's neighbour too, which stands at half its strength
+                const int least = of.lit != Control::None && disc != 44.f && disc != (first ? kNoteMain : kNoteStop) ? 100 : 215;
+                int l = kWide, r = -1, t = of.high, b = -1;
+                for (int y = 0; y < of.high; y++)
+                    for (int x = 0; x < kWide; x++) {
+                        if (std::hypot(x + .5f - cx, y + .5f - cy) > 40) continue;
+                        const uint32_t p = px[(size_t)y * kWide + x];
+                        if ((int)(p >> 16 & 255) < least || (int)(p >> 8 & 255) < least || (int)(p & 255) < least) continue;
+                        l = std::min(l, x), r = std::max(r, x + 1), t = std::min(t, y), b = std::max(b, y + 1);
+                    }
+                const float dx = r < 0 ? 99 : ((l + r) / 2.f - cx) / 2, dy = r < 0 ? 99 : ((t + b) / 2.f - cy) / 2;
+                worst = std::max({ worst, std::fabs(dx), std::fabs(dy) });
+                if (!dark && of.card && disc == kNoteMain)
+                    printf("     %s microphone: %.1f x %.1f, off by %+.2f, %+.2f\n", of.muted ? "crossed" : "the", (r - l) / 2.f, (b - t) / 2.f, dx, dy);
+                if (std::fabs(dx) > 1 || std::fabs(dy) > 1) bad++, printf("FAIL case %d, disc at %.0f: off by %+.2f, %+.2f\n", row + 1, disc, dx, dy);
+            }
+            // a running call with nothing else: 3 s are 3 wakes and 3 pictures, none where no second turned
+            if (!dark && of.stage == R && of.with == Alone && !of.mic && !of.full && of.lit == Control::None && of.ran < 100) {
+                n.content.call.since = std::floor(n.t) - of.ran, n.logic.call(n.content.call, n.t), n.wait(1);
+                const NoWindow::Steps s = n.three();
+                if (s.wakes != 3 || s.draws != 3 || s.between) bad++, printf("FAIL case %d: in 3 s %d wakes, %d pictures, %d between seconds\n", row + 1, s.wakes, s.draws, s.between);
+                else printf("     case %d, %s: in 3 s %d wakes and %d pictures\n", row + 1, of.card ? "the card" : "the pill", s.wakes, s.draws);
+            }
+        }
+        at_y += of.high + kGap;
+    }
+    renderer.darkBehind(false);
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    saveRaw(wic.get(), sheet, kAcross, kDown, path);
+    const std::wstring png = path;
+    const size_t dot = png.rfind(L'.');
+    callMotion(wic.get(), renderer, art, (png.substr(0, dot) + L"-motion" + png.substr(dot)).c_str());
+    DestroyWindow(hidden);
+    printf("%-4s %d calls, %d x %d: the farthest from a disc's middle is %.2f DIP\n", bad ? "FAIL" : "ok", kRows, kAcross, kDown, worst);
     return bad ? 1 : 0;
 }
 
@@ -3658,6 +3864,293 @@ static int noteSheet(const wchar_t* path) {
     return circleNumbers(d2f.get(), wic.get()) | (int)high;
 }
 
+// render_demo --limits <png>: Claude's two limits in its slim pill. Checked: the pill's width with both, one and no limit
+// known, as the renderer measures it; that a change of the numbers alone paints the card's row and the pill's rings and
+// nothing else; the rings' colours; and that on a pill still growing they stay off the logo. The picture: the pill as the
+// logic and the renderer make it at 125 %, over a dark and a light ground, twice as large, and six steps of it opening.
+static int limitSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float kScale = 1.25f;
+    constexpr int kWide = 600, kMiddle = 325, kPillHigh = 70, kCardHigh = 172;   // px; the stage's middle at 125 %
+    Renderer renderer(hidden, kScale);
+    const std::vector<uint32_t> art = madeUpCover();
+    const auto W = ClaudeState::Working, N = ClaudeState::Needs, D = ClaudeState::Done;
+    const Limits none, both{ 26, 60 }, full{ 97, 82 };
+    const wchar_t* const longName = L"a-project-whose-name-no-pill-can-hold-at-all";
+
+    int bad = 0;
+    const auto is = [&](const char* what, bool ok, float got) {
+        if (!ok) ++bad, printf("FAIL %s (%g)\n", what, got);
+    };
+    const auto wide = [&](const wchar_t* project, ClaudeState state, const Limits& used) {
+        Content c;
+        c.sessions = { { "a", project, L"", state, 0 } };
+        c.limits = used;
+        return renderer.measure(c).claudeSlim;
+    };
+    // None known: as ever. Known: 14, 5, the number, 10, 14, 5, the number, and 12 to the word; a figure's cell is 7.72.
+    is("none known, a short name: 230 as ever", wide(L"carmonai", W, none) == 230, wide(L"carmonai", W, none));
+    is("none known, a long name: 300 as ever", wide(longName, W, none) == 300, wide(longName, W, none));
+    const struct { const char* what; Limits used; float take; } takes[] = {
+        { "both known", both, 90.9f }, { "100 and 9", { 100, 9 }, 90.9f }, { "the week alone", { -1, 60 }, 83.2f },
+        { "the 5 hours alone", { 26, -1 }, 83.2f } };
+    for (const auto& t : takes) is(t.what, std::fabs(wide(longName, W, t.used) - 300 - t.take) <= 1, wide(longName, W, t.used));
+    const float spare = wide(L"carmonai", W, both);
+    is("the spare room is used first", spare > 230 && spare < 230 + 90, spare);
+    is("a name so short that all fits in 230", wide(L"a", D, both) == 230, wide(L"a", D, both));
+
+    const auto slim = [](float w) {
+        Frame f;
+        f.look = Look::Slim, f.front = Front::Claude, f.left = -w / 2, f.top = 11.3f, f.w = w, f.h = 36.7f, f.rTop = f.rBottom = 18.35f;
+        f.slimClaude = { 1, 0 };
+        return f;
+    };
+    const auto drawn = [&](float w, ClaudeState state, const Limits& used, const wchar_t* project) {
+        Content c;
+        c.version = ++NoWindow::version;
+        c.sessions = { { "a", project, L"", state, 0 } };
+        c.limits = used;
+        renderer.draw(slim(w), c);
+        pump(120);
+        return readStage(renderer, kMiddle - kWide / 2, kWide, kPillHigh);
+    };
+    const auto has = [](const std::vector<uint32_t>& px, uint32_t colour) { return std::find(px.begin(), px.end(), colour) != px.end(); };
+    {
+        Content c;
+        c.sessions = { { "a", L"carmonai", L"", W, 0 } };
+        const auto painted = [&](const Limits& used) {
+            const unsigned before = renderer.draws();
+            c.limits = used, c.version = ++NoWindow::version;
+            renderer.draw(slim(320), c);
+            return (float)(renderer.draws() - before);
+        };
+        painted(both);
+        float n = painted({ 27, 60, L"22:40" });
+        is("new numbers paint the card's row and the pill's rings, nothing else", n == 2, n);
+        n = painted(none);
+        is("none left to say: nothing is painted", n == 0, n);
+    }
+    {
+        const auto red = drawn(391, W, full, L"carmonai"), white = drawn(391, W, both, L"carmonai"), bare = drawn(391, W, none, L"carmonai");
+        is("97 is red and 82 orange", has(red, 0xffff453a) && has(red, 0xffff9f0a), 0);
+        is("26 and 60 are white, with no orange", has(white, 0xffffffff) && !has(white, 0xffff9f0a), 0);
+        is("none known: nothing red or orange", !has(bare, 0xffff453a) && !has(bare, 0xffff9f0a), 0);
+        const auto unknown = drawn(391, W, { -1, 60 }, L"carmonai");
+        is("one not known: a grey dash for its number", has(unknown, 0xff808080) && !has(bare, 0xff808080), 0);
+        // with the drawing's device let go, as after 5 s at rest: rings that go, and rings that come
+        const auto frozen = [&] { pump(7000), is("the drawing lets its device go", !renderer.awake(), 0); };
+        drawn(391, W, full, L"carmonai"), frozen();
+        is("rings that go while it is gone are gone", !has(drawn(391, W, none, L"carmonai"), 0xffff453a), 0);
+        frozen();
+        is("and rings that come are painted", has(drawn(391, W, full, L"carmonai"), 0xffff453a), 0);
+        // on the way from the player's 193 and on: the logo's columns are the same with the rings as without
+        for (const float w : { 120.f, 160.f, 193.f, 215.f, 230.f, 260.f, 300.f, 345.f }) {
+            const auto with = drawn(w, N, full, longName), without = drawn(w, N, none, longName);
+            const int from = kWide / 2 - (int)(w / 2 * kScale), to = from + (int)(31 * kScale);
+            int off = 0;
+            for (int y = 0; y < kPillHigh; y++)
+                for (int x = from; x < to; x++) off += with[(size_t)y * kWide + x] != without[(size_t)y * kWide + x];
+            is("on a pill still growing the rings stay off the logo, at this width", !off, w);
+            // and the name ends before them: what a long name paints lies left of what the rings paint
+            const auto word = drawn(w, N, none, L""), rings = drawn(w, N, full, L""), named = drawn(w, N, full, longName);
+            int nameEnd = 0, ringStart = kWide;
+            for (size_t i = 0; i < named.size(); i++) {
+                if (named[i] != rings[i]) nameEnd = std::max(nameEnd, (int)(i % kWide) + 1);
+                if (rings[i] != word[i]) ringStart = std::min(ringStart, (int)(i % kWide));
+            }
+            is("the name ends before the rings, at this width", nameEnd + 10 <= ringStart, w);
+        }
+    }
+
+    struct Scene { std::wstring what; Tile tile; };
+    std::vector<Scene> scenes;
+    const auto scene = [&](const wchar_t* what, const Limits& used, ClaudeState state, const wchar_t* project = L"carmonai",
+        bool song = false, bool mic = false) {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.limits = used;
+        if (song) {
+            n.content.title = L"Slow Harbour", n.content.artist = L"Marin Vale";
+            n.content.cover = renderer.cover(art.data(), 64, 64);
+            n.logic.music(Music::Playing, true, n.t), n.wait(2);
+        }
+        if (mic) n.logic.device(true, false, n.t);
+        n.tell({ { "a", project, L"Run npm test?", state, n.t, state == N ? 1u : 0u, state == N } });
+        n.wait(2.5);
+        pump(300);
+        scenes.push_back({ what, { kPillHigh, readStage(renderer, kMiddle - kWide / 2, kWide, kPillHigh), n.f } });
+    };
+    // none known comes first: nothing of the limits has been painted yet, and so it is today's picture to the byte
+    scene(L"none known", none, W);
+    scene(L"Working, 26 and 60", both, W);
+    scene(L"Needs you, 84 and 60 (a question with buttons)", { 84, 60 }, N);
+    scene(L"Done, 97 and 82", full, D);
+    scene(L"Working, 100 and 9", { 100, 9 }, W);
+    scene(L"the 5 hours not known, 60", { -1, 60 }, W);
+    scene(L"a long project name", both, W, longName);
+    scene(L"with the song's circle beside it", { 84, 60 }, N, longName, true);
+    scene(L"with the microphone's dot", both, W, L"carmonai", false, true);
+    scene(L"none known again, after all of those", none, W);
+    {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.limits = both;
+        n.tell({ { "a", L"carmonai", L"", W, n.t } });
+        n.wait(2.5);
+        n.logic.pointer(0, 29, n.t);
+        const double from = n.t;
+        for (const double after : { .26, .29, .32, .36, .42, .9 }) {
+            n.to(from + after);
+            pump(300);
+            scenes.push_back({ L"opening into the card, " + std::to_wstring((int)(after * 1000)) + L" ms after the mouse came",
+                { kCardHigh, readStage(renderer, kMiddle - kWide / 2, kWide, kCardHigh), n.f } });
+        }
+    }
+
+    com_ptr<ID2D1Factory> d2f;
+    com_ptr<IWICImagingFactory> wic;
+    com_ptr<IDWriteFactory> dw;
+    com_ptr<IDWriteTextFormat> words;
+    winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    winrt::check_hresult(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw.put())));
+    winrt::check_hresult(dw->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL, 16, L"en", words.put()));
+    constexpr int gap = 16, head = 24, k = 2, width = 2 * k * kWide + 3 * gap;
+    int height = gap;
+    for (const Scene& sc : scenes) height += head + k * sc.tile.high + gap;
+    const std::vector<uint32_t> sheet = inMemory(d2f.get(), wic.get(), width, height, [&](ID2D1DeviceContext* dc) {
+        dc->Clear(D2D1::ColorF(0x9a9aa2));
+        com_ptr<ID2D1SolidColorBrush> ink, dark, light;
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0), ink.put()));
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0x26262b), dark.put()));
+        winrt::check_hresult(dc->CreateSolidColorBrush(D2D1::ColorF(0xececf0), light.put()));
+        int y = gap;
+        for (const Scene& sc : scenes) {
+            dc->DrawText(sc.what.c_str(), (UINT32)sc.what.size(), words.get(), D2D1::RectF((float)gap, (float)y, (float)width, (float)(y + head)), ink.get());
+            y += head;
+            com_ptr<ID2D1Bitmap> b;
+            winrt::check_hresult(dc->CreateBitmap({ (UINT32)kWide, (UINT32)sc.tile.high }, sc.tile.px.data(), kWide * 4,
+                D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), b.put()));
+            for (int i = 0; i < 2; i++) {
+                const D2D1_RECT_F at = D2D1::RectF((float)(gap + i * (k * kWide + gap)), (float)y, (float)(gap + i * (k * kWide + gap) + k * kWide),
+                    (float)(y + k * sc.tile.high));
+                dc->FillRectangle(at, (i ? light : dark).get());
+                dc->DrawBitmap(b.get(), at, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+            }
+            y += k * sc.tile.high + gap;
+        }
+    });
+    saveRaw(wic.get(), sheet, width, height, path);
+    DestroyWindow(hidden);
+    printf("%-4s the limits in Claude's slim pill: %d wrong; the picture is %d x %d\n", bad ? "FAIL" : "ok", bad, width, height);
+    return bad ? 1 : 0;
+}
+
+// render_demo --dictation <png>: the dictation's waves, the menu's talk key and the troubles' notes as the logic and the
+// renderer make them, at 125 %, on a window never shown, enlarged twice, over a bright ground and over a dark one. <png>
+// has all of it; each of its three bands is also written by itself, -1 (the states, two to a row, each bright and dark),
+// -2 (there and back, six steps to a row) and -3 (the menu) before the ending.
+static int dictationSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float kScale = 1.25f;
+    constexpr int kWide = 360, kHigh = 70, kMenuWide = 420, kMenuHigh = 360, kGap = 8;
+    constexpr int kAcross = kGap + 6 * (2 * kWide + kGap);
+    constexpr int kStates = kGap + 4 * (2 * kHigh + kGap), kSteps = kGap + 8 * (2 * kHigh + kGap), kMenus = kGap + 2 * (2 * kMenuHigh + kGap);
+    Renderer renderer(hidden, kScale);
+    const std::vector<uint32_t> art = madeUpCover();
+    std::vector<uint32_t> sheet((size_t)kAcross * (kStates + kSteps + kMenus), 0xff5e6070);
+    // the island as it is now, enlarged, at (x, y) of the sheet
+    const auto put = [&](int x, int y, int wide, int high, bool dark) {
+        pump(100);
+        const std::vector<uint32_t> px = readStage(renderer, (int)std::ceil(260 * kScale) - wide / 2, wide, high);
+        for (int j = 0; j < 2 * high; j++)
+            for (int i = 0; i < 2 * wide; i++)
+                sheet[(size_t)(y + j) * kAcross + x + i] = over(px[(size_t)(j / 2) * wide + i / 2], dark ? 0xff0b0b0d : 0xffe9e9ee);
+    };
+    const auto begin = [&](NoWindow& n, bool dark) {
+        renderer.darkBehind(dark);
+        n.content.version = ++NoWindow::version;
+        n.content.title = L"Slow Harbour", n.content.artist = L"Marin Vale";
+        n.content.cover = renderer.cover(art.data(), 64, 64);
+        n.wait(1);
+    };
+    const auto tell = [](NoWindow& n, Dictating state, unsigned troubles = 0, Trouble trouble = Trouble::None) {
+        Dictation::News news;
+        news.state = state, news.troubles = troubles, news.trouble = trouble;
+        n.logic.dictation(news, n.t), n.step();
+    };
+    float loud = 0;   // as a voice: up and down around it
+    const auto run = [&](NoWindow& n, double seconds) {
+        for (const double end = n.t + seconds; n.t < end - 1e-6;) {
+            n.logic.voice(loud * (.65f + .35f * (float)(std::sin(n.t * 23) * std::sin(n.t * 7.3))));
+            n.wait(std::min(1.0 / 60, end - n.t));
+        }
+    };
+    const auto song = [&](NoWindow& n) { n.logic.music(Music::Playing, true, n.t), n.wait(2); };
+
+    // silent, quiet, loud, writing; beside a song, beside Claude; the six troubles
+    for (int i = 0; i < 12; i++)
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            begin(n, dark != 0);
+            if (i < 6) {
+                loud = i == 0 ? 0.f : i == 1 ? .25f : 1.f;
+                if (i == 4) song(n);
+                if (i == 5) n.tell({ at(0, ClaudeState::Working, 0) }), n.wait(2);
+                tell(n, Dictating::Listening);
+                run(n, 1.5);
+                if (i == 3) tell(n, Dictating::Writing), run(n, 1.4);
+            } else {
+                tell(n, Dictating::No, 1, static_cast<Trouble>(i - 5));
+                n.wait(1.5);
+            }
+            put(kGap + (i % 3 * 2 + dark) * (2 * kWide + kGap), kGap + i / 3 * (2 * kHigh + kGap), kWide, kHigh, dark != 0);
+        }
+    // there and back: from the line and into it, then from a song's pill and back to it
+    constexpr double kAt[] = { .03, .07, .12, .18, .28, .7 };
+    for (int way = 0; way < 4; way++)
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            begin(n, dark != 0);
+            loud = .8f;
+            if (way >= 2) song(n);
+            if (way % 2) tell(n, Dictating::Listening), run(n, 1.5), tell(n, Dictating::No);
+            else tell(n, Dictating::Listening);
+            double passed = 0;
+            for (int step = 0; step < 6; step++) {
+                run(n, kAt[step] - passed), passed = kAt[step];
+                put(kGap + step * (2 * kWide + kGap), kStates + kGap + (way * 2 + dark) * (2 * kHigh + kGap), kWide, kHigh, dark != 0);
+            }
+        }
+    // the menu: the talk key off, chosen, being chosen
+    for (int i = 0; i < 3; i++)
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            begin(n, dark != 0);
+            n.content.menu.key = i == 1 ? L"Right Ctrl" : L"Off", n.content.menu.choosing = i == 2;
+            n.logic.rightClick(0, 2, false, n.t), n.wait(1.5);
+            put(kGap + i * (2 * kMenuWide + kGap), kStates + kSteps + kGap + dark * (2 * kMenuHigh + kGap), kMenuWide, kMenuHigh, dark != 0);
+        }
+    renderer.darkBehind(false);
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    saveRaw(wic.get(), sheet, kAcross, kStates + kSteps + kMenus, path);
+    const std::wstring png = path;
+    const size_t dot = png.rfind(L'.');
+    int from = 0, part = 1;
+    for (const int high : { kStates, kSteps, kMenus }) {
+        const std::vector<uint32_t> band(sheet.begin() + (size_t)from * kAcross, sheet.begin() + (size_t)(from + high) * kAcross);
+        saveRaw(wic.get(), band, kAcross, high, (png.substr(0, dot) + L"-" + std::to_wstring(part++) + png.substr(dot)).c_str());
+        from += high;
+    }
+    DestroyWindow(hidden);
+    printf("ok   the dictation's sheet, %d x %d\n", kAcross, kStates + kSteps + kMenus);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc > 6 && !wcscmp(argv[1], L"--other")) return other(argv[2], { _wtoi(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]), _wtoi(argv[6]) });
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -3673,10 +4166,13 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"--centre")) return centre(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--chat")) return chatSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--notes")) return noteSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--calls")) return callSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--dictation")) return dictationSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--monitors")) return monitorSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--blue")) return pulsing() | blueSheet(argv[2]);
     if (argc > 1 && !wcscmp(argv[1], L"--quiet")) return quietMoment();
     if (argc > 2 && !wcscmp(argv[1], L"--card")) return cardSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--limits")) return limitSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--split")) return split(argv[2]);
     if (argc > 1 && !wcscmp(argv[1], L"--hit")) {
         const int probes = hits();
@@ -3684,6 +4180,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --monitors <png> | --quiet | --card <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --dictation <png> | --monitors <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

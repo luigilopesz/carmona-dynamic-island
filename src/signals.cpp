@@ -110,7 +110,10 @@ public:
                 sessions_.push_back(session);
                 AudioSessionState state = AudioSessionStateInactive;   // asked after listening, so no change falls between
                 const auto more = session.try_as<IAudioSessionControl2>();
-                on |= SUCCEEDED(session->GetState(&state)) && state == AudioSessionStateActive && !(more && more->IsSystemSoundsSession() == S_OK);
+                DWORD program = 0;
+                if (more) more->GetProcessId(&program);   // the island's own, a dictation, is no news to its owner
+                on |= SUCCEEDED(session->GetState(&state)) && state == AudioSessionStateActive && !(more && more->IsSystemSoundsSession() == S_OK) &&
+                      program != GetCurrentProcessId();
             }
         }
         return on;

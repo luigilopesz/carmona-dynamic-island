@@ -406,6 +406,16 @@ void settings() {
     is("110\r\nlyrics\r\n" + name + "\r\n", 110, true, B.name, "three lines");
     is("80\nwave\n" + name, 80, false, B.name, "three lines with other line ends");
     is("banana\r\n\x01\x02\r\n", 100, false, L"", "rubbish");
+    // the fourth line: the dictation's talk key
+    const auto keys = [](const std::string& fourth, const std::vector<int>& want) {
+        put("90\r\nlyrics\r\n\r\n" + fourth);
+        const Prefs p = readPrefs(home());
+        check(p.size == 90 && p.monitor.empty() && p.keys == want, "settings.txt: the talk key \"" + fourth + "\"");
+    };
+    keys("163\r\n", { 163 });
+    keys("162 91\r\n", { 162, 91 });
+    keys("162 91 119", { 162, 91, 119 });
+    for (const char* rubbish : { "", "F8\r\n", "0\r\n", "300\r\n", "162 91 119 120\r\n", "162,91\r\n" }) keys(rubbish, {});
     is("80\r\nwave\r\n" + std::string(200, 'x') + "\r\n", 80, false, L"", "a name longer than Windows has: the first two lines count");
     is("80\r\nwave\r\n" + std::string(5000, 'x'), 100, false, L"", "a file over the limit: as if there were none");
     std::filesystem::remove(home() / L"settings.txt");
@@ -452,7 +462,7 @@ void theProgram() {
         send(app.window.input(), WM_MOUSEMOVE, cursorAt);
         send(app.window.input(), WM_RBUTTONUP, cursorAt);
         turnFor(app, 1);
-        check(!drawn.empty() && std::fabs(drawn.back().h - 384) < .5f, "its menu has the row, over the demo choices");
+        check(!drawn.empty() && std::fabs(drawn.back().h - 424) < .5f, "its menu has the row, over the demo choices");
         const MenuBox box = menuBox(Control::Screen2, true);
         cursorAt = spot(A, s, -kMenuWidth / 2 + box.x + box.w / 2, 11.3f + box.y + box.h / 2);
         send(app.window.input(), WM_MOUSEMOVE, cursorAt);
@@ -509,6 +519,57 @@ void theProgram() {
     send(app.window.input(), WM_MOUSEMOVE, cursorAt);
     turnFor(app, 2);
     check(liesOn(app.window, A, .9f) && !app.logic.pointerMatters(), "a pointer gone to the line it left does not open the line it came to");
+}
+
+// The dictation in the program, with the made-up one: the talk key is kept, and what is clicked reaches it.
+void theDictation() {
+    dpiOf.clear();
+    state = QUNS_ACCEPTS_NOTIFICATIONS;
+    use({ A });
+    put("90\r\nlyrics\r\n\r\n162 91\r\n");
+    cursorAt = { -8000, -4400 };
+    const float s = .9f;
+    {
+        App app(nullptr, home());
+        quiet(app);
+        Frame last;
+        app.drawn = [&](const Frame& f) { last = f; };
+        const auto news = [&](double length) { PostMessageW(app.window.input(), kNews, 0, 0); turnFor(app, length); };
+        const auto move = [&](float x, float y) { cursorAt = spot(A, s, x, y); send(app.window.input(), WM_MOUSEMOVE, cursorAt); };
+        const auto click = [&] { turnFor(app, .2); send(app.window.input(), WM_LBUTTONDOWN, cursorAt); send(app.window.input(), WM_LBUTTONUP, cursorAt); turnFor(app, .5); };
+        news(.5);
+        check(app.demo.dictation.keys == std::vector<int>{ 162, 91 } && app.content.menu.key == keyWords({ 162, 91 }),
+              "the talk key is the dictation's from the start, and on the menu");
+        app.demo.dictation.keys = { 163 };   // another was chosen
+        news(.5);
+        check(got() == "90\r\nlyrics\r\n\r\n163\r\n", "and kept: an empty line where no monitor was chosen");
+
+        // the menu's row
+        move(-70, 29);
+        send(app.window.input(), WM_RBUTTONUP, cursorAt);
+        turnFor(app, 1);
+        const MenuBox box = menuBox(Control::Key);
+        move(-kMenuWidth / 2 + box.x + box.w / 2, 11.3f + box.y + box.h / 2);
+        click();
+        check(app.demo.dictation.choosing && app.content.menu.choosing, "a click on its row: the next keys are the talk key");
+        click();
+        check(!app.demo.dictation.choosing && !app.content.menu.choosing, "and another: as it was");
+        send(app.window.input(), WM_RBUTTONUP, cursorAt);
+
+        // the wave: nothing else on, so it has the pill, and a click on it ends the dictation
+        cursorAt = { -8000, -4400 };
+        app.demo.music = Music::None;
+        app.demo.dictation.state = Dictating::Listening;
+        news(1.5);
+        check(last.front == Front::Voice && last.slimVoice.opacity > .99f, "listening: the wave");
+        move(0, 29);
+        click();
+        check(app.demo.dictation.state == Dictating::No, "a click on the wave ends it");
+        check(last.front != Front::Voice, "and the island has heard of it");
+        app.demo.dictation.keys = {};
+        news(.5);
+    }
+    check(got() == "90\r\nlyrics\r\n", "no talk key: written as before");
 }
 
 // The line goes by what covers the island's monitor; the big pointer, which is on whichever monitor the hand is, by
@@ -582,6 +643,7 @@ int main() {
     fullScreen();
     theProgram();
     theBigPointer();
+    theDictation();
 
     printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

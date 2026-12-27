@@ -38,7 +38,7 @@ function Assert-Alone {
     }
 }
 
-# build.cmd itself builds a copy of the source folder. With -Measured the copy's main is bench.cpp, and four literals
+# build.cmd itself builds a copy of the source folder. With -Measured the copy's main is bench.cpp, and five literals
 # are changed, so that the island follows the made-up player and reaches nothing of the owner's or outside this PC.
 function Build-Copy([string]$to, [switch]$Measured) {
     if (Test-Path $to) { Remove-Item -Recurse -Force $to }
@@ -59,15 +59,16 @@ function Build-Copy([string]$to, [switch]$Measured) {
             @('L"Spotify.exe"', 'L"BenchPl.exe"'),                                   # App makes all its parts only for this player
             @('L"https://lrclib.net"', 'L"http://127.0.0.1:48917"'),                 # no request leaves the PC
             @('L"5319275A.WhatsAppDesktop"', 'L"0000000A.NoSuchProgram00"'),         # no message of the owner's is counted
-            @('make_unique<Shots>(news)', 'make_unique<Shots>(news, folder / L"shots")'))   # not the owner's screenshots
+            @('make_unique<Shots>(news)', 'make_unique<Shots>(news, folder / L"shots")', 'shots.h'),   # not the owner's screenshots
+            @('L"WhatsApp.Root.exe"', 'L"NoSuchProgram00.exe"', 'calls.h'))     # no call of the owner's is seen or touched
         foreach ($swap in $swaps) {
             $found = 0
             foreach ($file in Get-ChildItem "$to\src" -File) {
                 $text = [IO.File]::ReadAllText($file.FullName)
                 if ($text.Contains($swap[0])) { [IO.File]::WriteAllText($file.FullName, $text.Replace($swap[0], $swap[1])); $found++ }
             }
-            # a source from before the screenshots has nothing to swap for them
-            if (-not $found -and ($swap[0] -notlike '*Shots*' -or (Test-Path "$to\src\shots.h"))) {
+            # a source from before the screenshots or the calls, which the third names, has nothing to swap for them
+            if (-not $found -and (-not $swap[2] -or (Test-Path "$to\src\$($swap[2])"))) {
                 throw "bench.ps1: $($swap[0]) is nowhere in $Source\src: the swap must be brought up to date"
             }
         }

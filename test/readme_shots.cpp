@@ -251,7 +251,7 @@ constexpr float kScale = 2;       // 200 %
 constexpr int kStageHalf = 520;   // the stage's middle, the screen's, at that scale: render.cpp's 260 DIP
 
 void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
-    const RECT all{ 0, 0, 2 * kStageHalf, 680 };   // the menu is the tallest of them
+    const RECT all{ 0, 0, 2 * kStageHalf, 720 };   // the menu is the tallest of them
     double now = 100;
     // `rest`: the pointer lies here from then on, and the island answers as to a mouse
     auto shoot = [&](const char* name, Island& island, double until, const Frame* last = nullptr) {
@@ -332,6 +332,7 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
     {
         Island i(renderer, kHarbour, now);
         i.play(now, now + 1);
+        i.content.menu.key = L"Right Ctrl";
         i.content.menu.screens = 2;   // two monitors, the island on the first
         i.logic.screens(2, 0, now + 1);
         i.logic.rightClick(0, 29, false, now + 1);
@@ -339,10 +340,26 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         shoot("menu", i, 0, &f);
     }
     now += 100;
-    {   // a message waits
+    {   // a message has come
         Island i(renderer, kGlasswing, now);
-        i.logic.chat(1, true, now);
-        shoot("whatsapp", i, now + 3.1);   // the spark is over, the circle is out
+        i.content.who = L"Marin Vale";
+        i.measure();
+        i.logic.chat(1, true, now, i.content.who);
+        shoot("whatsapp", i, now + 3.1);   // the spark is over, WhatsApp's pill is out
+    }
+    for (const bool song : { false, true }) {   // a dictation: the wave in the pill, and on the circle beside a song
+        now += 100;
+        Island i(renderer, kHarbour, now);
+        if (!song) i.logic.music(Music::None, false, now);
+        Dictation::News news;
+        news.state = Dictating::Listening;
+        i.logic.dictation(news, now + 1);
+        Frame f{};
+        for (double t = now + 1; t < now + 3; t += 1 / 60.) {
+            i.logic.voice(.1f + .9f * (float)std::abs(std::sin(t * 9) * std::sin(t * 3.7)));
+            f = i.play(t, t + 1 / 60.);
+        }
+        shoot(song ? "dictation-song" : "dictation", i, 0, &f);
     }
     now += 100;
     {   // 25 minutes chosen, seven of them gone

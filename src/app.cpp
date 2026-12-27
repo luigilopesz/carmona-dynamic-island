@@ -4,6 +4,7 @@
 #include <mmsystem.h>
 #include <winrt/base.h>
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <string>
 
@@ -30,6 +31,16 @@ void rgb(float (&to)[3], uint32_t colour) {
 
 // The program's own entry among those Windows starts at sign-in.
 constexpr wchar_t kRun[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", kEntry[] = L"DynamicIsland";
+
+bool down(int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }
+
+// Windows' own setting of the touchpad, only read. 0 or missing: the page follows the fingers ("Down motion scrolls up").
+DWORD readScrollDirection() {
+    DWORD way = 0, size = sizeof way;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad", L"ScrollDirection",
+                 RRF_RT_REG_DWORD | RRF_ZEROONFAILURE, nullptr, &way, &size);
+    return way;
+}
 
 bool readStartup() { return RegGetValueW(HKEY_CURRENT_USER, kRun, kEntry, RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
 
@@ -72,6 +83,18 @@ Prefs readPrefs(const std::filesystem::path& folder) {
         return one;
     };
     const std::string_view size = line(), look = line(), monitor = line();
+    // one to three virtual keys with a space between; anything else: none
+    for (std::string_view keys = line(); !keys.empty();) {
+        int key = 0;
+        const auto [end, error] = std::from_chars(keys.data(), keys.data() + keys.size(), key);
+        keys.remove_prefix(end - keys.data());
+        if (error != std::errc() || key < 1 || key > 254 || p.keys.size() == 3 || (!keys.empty() && keys.front() != ' ')) {
+            p.keys.clear();
+            break;
+        }
+        p.keys.push_back(key);
+        if (!keys.empty()) keys.remove_prefix(1);
+    }
     for (const int percent : { 80, 90, 110 })
         if (size == std::to_string(percent)) p.size = percent;
     p.lyrics = look == "lyrics";
@@ -90,6 +113,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     content.menu.demo = !player;     // the demo choices, where everything is made up
     logic.size(kept.size / 100.0, seconds());
     logic.mode(lyrics = kept.lyrics);
+    talkKeys = demo.dictation.keys = kept.keys;
     startsWithWindows = readStartup;
     startWithWindows = writeStartup;
     // one of Windows' sounds, once; silent where the scheme has none
@@ -107,13 +131,21 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     if (std::wstring_view(player) != L"Spotify.exe") return;
     texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     whatsapp = std::make_unique<WhatsApp>(news);
-    pointer = std::make_unique<BigPointer>();
+    calls = std::make_unique<Calls>(news);
+    calling = [this] { return calls->now(); };
+    pressCall = [this](unsigned id, CallDo what) { calls->press(id, what); };
+    restCalls = [this](bool on) { calls->rest(on); };
+    pointer = std::make_unique<BigPointer>([to = window.input()](int delta, bool touchpad, POINT at) {
+        PostMessageW(to, kWheel, MAKEWPARAM(delta, touchpad), MAKELPARAM(at.x, at.y));
+    });
     allowPointer = [this](bool on) { pointer->allow(on); };
     openWhatsApp = [this] { whatsapp->open(); };
     signals = std::make_unique<Signals>(news);
     screenshots = std::make_unique<Shots>(news);
     meetings = std::make_unique<Meetings>(seconds, news, folder);
     asks = std::make_unique<Asks>(news);
+    dictation = std::make_unique<Dictation>(news);
+    dictation->use(kept.keys);
     openShot = [this] { screenshots->open(); };
     dragShot = [this] { screenshots->drag(window.input()); };
     openMeeting = [this](const std::string& id) { meetings->open(id); };
@@ -128,10 +160,7 @@ Events App::events() {
     e.move = [this](float x, float y) { logic.pointer(x, y, seconds(), window.real()); lookAtKeys(); pointing = dirty = true; };
     e.press = [this](float x, float y) { logic.press(x, y, seconds(), window.real()); lookAtKeys(); pointing = dirty = true; };
     e.wheel = [this](float x, float y, int delta) {
-        logic.pointer(x, y, seconds(), false);   // a turn also says where the pointer is; it is no move of the mouse
-        lookAtKeys();                     // with Ctrl down the turn is not the island's
-        logic.wheel(delta, seconds());
-        pointing = dirty = true;
+        if (!pointer || !pointer->hears()) wheel(x, y, delta, window.touchpad());   // else raw input brings this step too
     };
     e.release = [this](float x, float y) { logic.release(x, y, seconds(), window.real()); pointing = dirty = true; };
     e.cancel = [this] { logic.cancel(seconds()); dirty = true; };
@@ -172,10 +201,22 @@ void App::poll(double now) {
     lookAtKeys();   // Ctrl can go down under a pointer that lies still
 }
 
+// A step of the wheel on the island or near it, from raw input or else from the window's own message.
+void App::wheel(float x, float y, int delta, bool touchpad) {
+    const double now = seconds();
+    if (now - wheeledAt >= .3) scrollDirection = readScrollDirection();   // as a turn begins: a change counts at once
+    wheeledAt = now;
+    logic.pointer(x, y, now, false);   // a turn also says where the pointer is; it is no move of the mouse
+    lookAtKeys();                      // with Ctrl down on the island it is see-through, and the turn is not its own
+    const bool held = down(VK_CONTROL) || down(VK_MENU) || down(VK_LBUTTON) || down(VK_RBUTTON) || down(VK_MBUTTON) ||
+                      down(VK_XBUTTON1) || down(VK_XBUTTON2);
+    logic.wheel(handWay(delta, touchpad, scrollDirection), now, touchpad, held);
+    pointing = dirty = true;
+}
+
 // Ctrl and Alt are only looked at, and only with the pointer on the island: no hook, no focus, nothing at rest.
 void App::lookAtKeys() {
     if (logic.seeThrough() || !logic.onShape()) return;
-    const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
     logic.keys(down(VK_CONTROL), down(VK_MENU), seconds());
     if (logic.seeThrough()) pointing = dirty = true, polled = {};   // the next poll reports whatever it reads
 }
@@ -202,6 +243,15 @@ void App::act(const Action& a, double now) {
         case Action::ShotGone: if (screenshots) screenshots->gone(); break;
         case Action::OpenMeeting: if (openMeeting) openMeeting(a.session); break;
         case Action::Allow: case Action::Deny: if (answer) answer(a.request, a.kind == Action::Allow); break;
+        // the five of a call's card, in the order of CallDo
+        case Action::Accept: case Action::Decline: case Action::HangUp: case Action::Mute: case Action::ShowCall:
+            if (pressCall) pressCall(a.request, static_cast<CallDo>(a.kind - Action::Accept));
+            break;
+        case Action::Finish: if (dictation) dictation->finish(); else demo.dictation.state = Dictating::No; break;
+        case Action::ChooseKey: case Action::StopChoosing:
+            if (dictation) dictation->choose(a.kind == Action::ChooseKey);
+            else demo.dictation.choosing = a.kind == Action::ChooseKey;
+            break;
         case Action::Move:   // the island is its line: nothing jumps
             window.moveTo(monitor);
             logic.fullScreen(fullScreen, now);   // the new monitor's: with a film there it stays the line
@@ -216,7 +266,9 @@ void App::choose(Command command) {
     switch (command) {
         case Command::Pause:
             logic.pauseIsland(islandPaused = !islandPaused, now);
+            if (restCalls) restCalls(islandPaused);
             if (allowPointer) allowPointer(!deskFull && !islandPaused);
+            if (dictation) dictation->allow(!islandPaused);
             break;
         case Command::Quit: PostQuitMessage(0); break;
         case Command::SongLyrics: case Command::SongPlain: case Command::SongLong:
@@ -255,9 +307,24 @@ void App::tell(double now) {
         if (demo.song == 2) shown.canShuffle = shown.canLoop = shown.canSeek = false, shown.saved = Saved::Unknown;
         logic.player(shown, now);
     }
-    if (whatsapp) {   // after the sources: whether WhatsApp needs a pill of its own depends on what else is on
+    if (whatsapp) {   // after the sources: its pill takes nothing from what came with them
         const WhatsApp::News news = whatsapp->now();
-        logic.chat(news.arrived, news.unread, now);
+        if (news.who != content.who) {   // the pill is measured for the name before the logic sizes anything for it
+            content.who = news.who;
+            ++content.version;
+            metrics = renderer.measure(content);
+            metrics.widestLine = widest;
+            logic.metrics(metrics);
+        }
+        logic.chat(news.arrived, news.unread, now, news.who);
+    }
+    if (calling) {
+        const Call c = calling();
+        if (c.id) {   // with none, the last one's words stay while its card goes
+            if (c.id != content.call.id) window.raise();   // once for each call: over the other topmost windows
+            content.call = c;
+        }
+        logic.call(c, now);
     }
     if (signals) {
         const Signals::News n = signals->now();
@@ -283,6 +350,13 @@ void App::tell(double now) {
         }
         logic.meeting(n.id, n.start, n.end, now);
     }
+    // after the sources: whether there is something in the pill decides where the wave goes
+    const Dictation::News said = dictation ? dictation->now() : demo.dictation;
+    if (said.keys != talkKeys) talkKeys = said.keys, remember();   // the owner chose another
+    content.menu.key = keyWords(said.keys), content.menu.choosing = said.choosing;
+    if (dictating == Dictating::No && said.state != Dictating::No) window.raise();   // over the other topmost windows
+    dictating = said.state;
+    logic.dictation(said, now);
     dirty = true;
 }
 
@@ -388,12 +462,19 @@ void App::frame(double now) {
         demo.levels(now, bars);
         logic.levels(bars);
     }
+    if (dictation) logic.voice(dictation->level());
     Frame f = logic.step(now);
     // shown() and the lyric line change by themselves: new text and its sizes first, so no frame has one without the other
     if (refill(now)) f = logic.step(now);
     // it listens only while music plays and the wave can be seen: music in front, not the line, not the lyric pill
     if (sound) sound->listen(f.music == Music::Playing && f.front == Front::Music && f.look != Look::Strip && !(f.look == Look::Slim && f.lyrics));
     window.update(f);
+    if (pointer) {   // where it hears the wheel also while the mouse moves
+        const Logic::Box reach = logic.reach();
+        const POINT from = window.onDesk(static_cast<float>(reach.l), static_cast<float>(reach.t)),
+                    to = window.onDesk(static_cast<float>(reach.r), static_cast<float>(reach.b));
+        pointer->listenIn({ from.x, from.y, to.x, to.y });
+    }
     window.seeThrough(logic.seeThrough());
     renderer.draw(f, content);
     double due = demo.nextWake(now);
@@ -443,11 +524,14 @@ void App::pick(Control item, double now) {
 void App::remember() {
     if (folder.empty()) return;
     if (writer.joinable()) writer.join();
-    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor)] {
+    std::string keys;
+    for (const int key : talkKeys) keys += (keys.empty() ? "" : " ") + std::to_string(key);
+    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor), keys] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
-        // never chosen: two lines, as before
-        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n") + (screen.empty() ? "" : screen + "\r\n"));
+        // never chosen: two lines, as before; a talk key is the fourth, after the monitor's, which may be empty
+        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n") +
+              (screen.empty() && keys.empty() ? "" : screen + "\r\n") + (keys.empty() ? "" : keys + "\r\n"));
     });
 }
 
@@ -457,6 +541,10 @@ bool App::pump() {
         if (m.message == WM_QUIT) return false;
         if (m.message == kChosen && m.hwnd == window.input()) choose(static_cast<Command>(m.wParam));
         else if (m.message == kNews && m.hwnd == window.input()) changed = dirty = true;   // dirty: turn() must not sleep on it
+        else if (m.message == kWheel && m.hwnd == window.input()) {
+            const POINTFLOAT at = window.local({ static_cast<short>(LOWORD(m.lParam)), static_cast<short>(HIWORD(m.lParam)) });
+            wheel(at.x, at.y, static_cast<short>(LOWORD(m.wParam)), HIWORD(m.wParam) != 0);
+        }
         else {
             TranslateMessage(&m);
             DispatchMessageW(&m);

@@ -525,7 +525,7 @@ void theMenu() {
     starts = true;   // as if it had been switched on before
     rightClickAt(last.left + 20, 29);
     turnFor(.9);
-    check(last.look == Look::Large && last.front == Front::Menu && std::fabs(last.w - 300) < .5f && std::fabs(last.h - 344) < .5f && onlyOurs(),
+    check(last.look == Look::Large && last.front == Front::Menu && std::fabs(last.w - 300) < .5f && std::fabs(last.h - 384) < .5f && onlyOurs(),
           "a right click: the island opens into its menu, " + num(last.w) + " x " + num(last.h) + " with the demo choices");
     check((pixelAt(248, 156) & 0x00ff00) > 0x00b000 && !isWhite(pixelAt(248, 156)), "the switch is green, as it was read when the menu opened");
     {   // the mouse is still where it clicked, on no choice: the word at the left of the sizes is there
@@ -616,7 +616,7 @@ void menuPicture(const std::wstring& to) {
     InvalidateRect(backdrop, nullptr, TRUE);
     UpdateWindow(backdrop);
     const float s = app->window.pxPerDip();
-    const int middle = GetSystemMetrics(SM_CXSCREEN) / 2, menuW = static_cast<int>(340 * s), menuH = static_cast<int>(370 * s),
+    const int middle = GetSystemMetrics(SM_CXSCREEN) / 2, menuW = static_cast<int>(340 * s), menuH = static_cast<int>(410 * s),
               pillW = static_cast<int>(240 * s), pillH = static_cast<int>(60 * s), gap = 12, w = 2 * menuW + pillW + 2 * gap;
     std::vector<uint32_t> all(static_cast<size_t>(w) * menuH, 0xffffffff);
     bool clear = true;
@@ -651,7 +651,7 @@ void menuPicture(const std::wstring& to) {
         turnFor(.9);
         onto(Control::Pause);
         turnFor(.4);
-        check(last.front == Front::Menu && std::fabs(last.h - (demo ? 344 : 232)) < .5f, "the menu " + std::string(demo ? "with" : "without") + " demo choices");
+        check(last.front == Front::Menu && std::fabs(last.h - (demo ? 384 : 272)) < .5f, "the menu " + std::string(demo ? "with" : "without") + " demo choices");
         take(menuW, menuH, demo * (menuW + gap), 0);
         rightClickAt(cardX(30), cardY(36));
     }
@@ -848,7 +848,7 @@ void whatsApp() {
     message();
     const double first = seconds();
     check(turnUntil(.5, [] { return last.spark < .9f; }) >= 0, "a WhatsApp message: the spark");
-    turnFor(1.2);
+    turnFor(6.8);   // its own pill has come over the song and gone again
     const float x = circleX(), y = last.top + 18.35f;
     const POINT ring = screenAt(x - 11.6f, y);
     const uint32_t colour = grab({ ring.x, ring.y, ring.x + 1, ring.y + 1 })[0];
@@ -1828,7 +1828,7 @@ int realSources() {
     check(spotifyOpened == 1, "3: the click on Open Spotify goes to Spotify");
     rightButton();
     turnFor(.9);
-    check(last.front == Front::Menu && std::fabs(last.h - 232) < .5f, "1: the menu has no Demo: " + num(last.h) + " high");
+    check(last.front == Front::Menu && std::fabs(last.h - 272) < .5f, "1: the menu has no Demo: " + num(last.h) + " high");
     rightClickAt(cardX(30), cardY(36));
     away();
 

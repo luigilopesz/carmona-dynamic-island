@@ -20,8 +20,8 @@ CORNERS = ((19, 31, 72), (37, 29, 90), (17, 22, 60), (58, 30, 101))
 WARM = (255, 128, 92)
 ROUND = 28  # the picture's corners, px
 STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu",
-          "whatsapp", "timer", "meeting", "headphones", "limits")
-SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones")  # only a pill, or little of it: a lower picture
+          "whatsapp", "timer", "meeting", "headphones", "limits", "dictation", "dictation-song")
+SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones", "dictation", "dictation-song")  # only a pill, or little of it: a lower picture
 
 INK, SOFT = (255, 255, 255), (214, 210, 240)  # text: white, and a quieter one
 
@@ -179,7 +179,7 @@ def social():
 
 def main():
     for name in STILLS:
-        high = 240 if name in SLIM else 680 if name == "menu" else 600
+        high = 240 if name in SLIM else 720 if name == "menu" else 600
         lay(960, high, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
     hero()
     split()

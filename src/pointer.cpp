@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <thread>
 
 #pragma comment(lib, "user32.lib")
@@ -80,10 +81,14 @@ double seconds() {
 }
 
 // At rest it waits for one sign from raw input that the mouse moves, and for nothing else. Then raw input is given up,
-// so that a fast mouse wakes nobody, and a timer looks where the pointer is until it lies still. No hook anywhere.
+// so that a fast mouse wakes nobody (but for the area of listenIn(), where its wheel is wanted), and a timer looks where
+// the pointer is until it lies still. No hook anywhere.
 struct BigPointer::Impl {
-    std::atomic<bool> allowed = true, ending = false;
-    const HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // one of the two changed
+    std::atomic<bool> allowed = true, ending = false, listening = false;
+    const HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // allowed or ending changed
+    std::function<void(int, bool, POINT)> wheel;
+    std::mutex lock;
+    RECT area{};   // of listenIn(), under lock
 
     // the thread's own from here
     HWND window = nullptr;
@@ -100,12 +105,29 @@ struct BigPointer::Impl {
     std::thread thread;
 
     void listen(bool to) {
+        if (to == listening) return;
         const RAWINPUTDEVICE mouse{ 1, 2, (DWORD)(to ? RIDEV_INPUTSINK : RIDEV_REMOVE), to ? window : nullptr };
-        RegisterRawInputDevices(&mouse, 1, sizeof mouse);
+        if (RegisterRawInputDevices(&mouse, 1, sizeof mouse)) listening = to;
+    }
+    bool inArea(POINT p) {
+        const std::lock_guard held(lock);
+        return PtInRect(&area, p) != FALSE;
+    }
+    // A step of the wheel with the pointer in the area is handed on. The sideways wheel has another flag.
+    void read(HRAWINPUT report) {
+        RAWINPUT in;
+        UINT size = sizeof in;
+        POINT p;
+        if (!wheel || GetRawInputData(report, RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1 || in.header.dwType != RIM_TYPEMOUSE ||
+            !(in.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) || !GetCursorPos(&p) || !inArea(p)) return;
+        // No device comes with a precision touchpad's report (RAWINPUTHEADER). ponytail: nor with a wheel that a program
+        // injects, which is then taken for a touchpad's.
+        wheel(static_cast<SHORT>(in.data.mouse.usButtonData), !in.header.hDevice, p);
     }
     void rouse() {
         if (awake || !on) return;
-        listen(false);
+        POINT p;
+        listen(GetCursorPos(&p) && inArea(p));
         awake = true;
         movedAt = seconds();
         const LARGE_INTEGER atOnce{ .QuadPart = -1 };
@@ -177,6 +199,7 @@ struct BigPointer::Impl {
             forget();
             return rest();
         }
+        listen(inArea(p));
         const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
         CURSORINFO c{ sizeof c };
         // while it is hidden by us, Windows is not asked whether a program hides it
@@ -194,7 +217,7 @@ struct BigPointer::Impl {
 
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        if (self && m == WM_INPUT) self->rouse();   // DefWindowProc frees the report
+        if (self && m == WM_INPUT) self->read(reinterpret_cast<HRAWINPUT>(l)), self->rouse();   // DefWindowProc frees the report
         if (self && m == WM_WTSSESSION_CHANGE && (w == WTS_SESSION_LOCK || w == WTS_CONSOLE_DISCONNECT || w == WTS_REMOTE_DISCONNECT)) {
             self->forget();
             self->rest();
@@ -241,7 +264,8 @@ struct BigPointer::Impl {
     }
 };
 
-BigPointer::BigPointer() : d(std::make_unique<Impl>()) {
+BigPointer::BigPointer(std::function<void(int, bool, POINT)> wheel) : d(std::make_unique<Impl>()) {
+    d->wheel = std::move(wheel);
     d->thread = std::thread([p = d.get()] { p->run(); });
 }
 
@@ -250,6 +274,16 @@ BigPointer::~BigPointer() {
     SetEvent(d->wake);
     d->thread.join();
     CloseHandle(d->wake);
+}
+
+void BigPointer::listenIn(const RECT& area) {
+    const std::lock_guard held(d->lock);
+    d->area = area;
+}
+
+bool BigPointer::hears() const {
+    POINT p;
+    return d->listening && GetCursorPos(&p) && d->inArea(p);
 }
 
 void BigPointer::allow(bool on) {

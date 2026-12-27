@@ -75,6 +75,17 @@ std::wstring oneLine(std::wstring s, bool breaks = false) {
 }
 // The Claude card ends in the limits: only where a number is known and there are no buttons
 bool limited(const CardTop& top, const Limits& used) { return !top.deny && (used.hours >= 0 || used.week >= 0); }
+const wchar_t* troubleWords(Trouble t) {
+    switch (t) {
+        case Trouble::NoKey: return L"No Groq key yet";
+        case Trouble::KeyRefused: return L"Groq key not accepted";
+        case Trouble::Limit: return L"Groq limit reached";
+        case Trouble::Offline: return L"No connection to Groq";
+        case Trouble::NoMicrophone: return L"No microphone";
+        case Trouble::MicrophoneBlocked: return L"Microphone is blocked";
+        default: return L"";
+    }
+}
 std::wstring minSec(double t) {
     const int s = std::max(0, (int)t);
     return std::to_wstring(s / 60) + (s % 60 < 10 ? L":0" : L":") + std::to_wstring(s % 60);
@@ -129,8 +140,24 @@ const char* burst() {
 }
 // WhatsApp's: the path of assets/whatsapp-logo.svg as it is there, its 256 box scaled into the 20 units of the places.
 constexpr uint32_t kChatGreen = 0x25d366;
-const char* whatsapp() {
-    return "<path transform='scale(.078125)' fill='#25d366' d='M14 186.1A128 128 0 1 1 69.9 242L0 256ZM73.8 216.2A103.5 103.5 0 1 0 39.8 182.2L31.3 224.7ZM83.5 67.2L91.5 67.3C94.6 67.9 96.5 70.5 97.5 73.4L107.4 96.9C109.3 101 107.4 104.1 105.5 107.2L100.3 113.5C98.3 115.4 96.5 117.6 98.5 120.1C104.2 129.8 111.6 138.4 120.4 145.3C126.8 150.3 134.1 153.9 141.5 157C143.3 158.3 145.5 158.1 146.9 156.5L157.4 143.6C158.7 140.7 162.1 141 164.8 141.8L190.4 154C193.1 155.3 194.6 157.5 194.1 160.5C193.9 167.6 192 175.1 186.5 179.4C180.2 184.8 173.2 188.3 164.1 188.8C148.8 188.9 132.3 181.4 118.3 173.7C100.6 162.4 85.3 146.1 73.6 128.5C67.1 118.9 62.3 108 62.9 96.5C63.2 89.9 64.9 84 68.5 78.6C72.3 73.2 76.5 67.4 83.5 67.2Z'/>";
+std::string whatsapp(const char* colour = "#25d366") {   // white on the green disc of a call's card
+    return std::string("<path transform='scale(.078125)' fill='") + colour + "' d='M14 186.1A128 128 0 1 1 69.9 242L0 256ZM73.8 216.2A103.5 103.5 0 1 0 39.8 182.2L31.3 224.7ZM83.5 67.2L91.5 67.3C94.6 67.9 96.5 70.5 97.5 73.4L107.4 96.9C109.3 101 107.4 104.1 105.5 107.2L100.3 113.5C98.3 115.4 96.5 117.6 98.5 120.1C104.2 129.8 111.6 138.4 120.4 145.3C126.8 150.3 134.1 153.9 141.5 157C143.3 158.3 145.5 158.1 146.9 156.5L157.4 143.6C158.7 140.7 162.1 141 164.8 141.8L190.4 154C193.1 155.3 194.6 157.5 194.1 160.5C193.9 167.6 192 175.1 186.5 179.4C180.2 184.8 173.2 188.3 164.1 188.8C148.8 188.9 132.3 181.4 118.3 173.7C100.6 162.4 85.3 146.1 73.6 128.5C67.1 118.9 62.3 108 62.9 96.5C63.2 89.9 64.9 84 68.5 78.6C72.3 73.2 76.5 67.4 83.5 67.2Z'/>";
+}
+// Discord's mark, its own shape in a 24 box, white.
+constexpr uint32_t kBlurple = 0x5865f2;
+const char* const kDiscord = "<path d='M20.317 4.3698a19.7913 19.7913 0 0 0 -4.8851 -1.5152 0.0741 0.0741 0 0 0 -0.0785 0.0371c-0.211 0.3753 -0.4447 0.8648 -0.6083 1.2495 -1.8447 -0.2762 -3.68 -0.2762 -5.4868 0 -0.1636 -0.3933 -0.4058 -0.8742 -0.6177 -1.2495a0.077 0.077 0 0 0 -0.0785 -0.037 19.7363 19.7363 0 0 0 -4.8852 1.515 0.0699 0.0699 0 0 0 -0.0321 0.0277C0.5334 9.0458 -0.319 13.5799 0.0992 18.0578a0.0824 0.0824 0 0 0 0.0312 0.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a0.0777 0.0777 0 0 0 0.0842 -0.0276c0.4616 -0.6304 0.8731 -1.2952 1.226 -1.9942a0.076 0.076 0 0 0 -0.0416 -0.1057c-0.6528 -0.2476 -1.2743 -0.5495 -1.8722 -0.8923a0.077 0.077 0 0 1 -0.0076 -0.1277c0.1258 -0.0943 0.2517 -0.1923 0.3718 -0.2914a0.0743 0.0743 0 0 1 0.0776 -0.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a0.0739 0.0739 0 0 1 0.0785 0.0095c0.1202 0.099 0.246 0.1981 0.3728 0.2924a0.077 0.077 0 0 1 -0.0066 0.1276 12.2986 12.2986 0 0 1 -1.873 0.8914 0.0766 0.0766 0 0 0 -0.0407 0.1067c0.3604 0.698 0.7719 1.3628 1.225 1.9932a0.076 0.076 0 0 0 0.0842 0.0286c1.961 -0.6067 3.9495 -1.5219 6.0023 -3.0294a0.077 0.077 0 0 0 0.0313 -0.0552c0.5004 -5.177 -0.8382 -9.6739 -3.5485 -13.6604a0.061 0.061 0 0 0 -0.0312 -0.0286zM8.02 15.3312c-1.1825 0 -2.1569 -1.0857 -2.1569 -2.419 0 -1.3332 0.9555 -2.4189 2.157 -2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332 -0.9555 2.4189 -2.1569 2.4189zm7.9748 0c-1.1825 0 -2.1569 -1.0857 -2.1569 -2.419 0 -1.3332 0.9554 -2.4189 2.1569 -2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332 -0.946 2.4189 -2.1568 2.4189Z'/>";
+// A telephone's receiver (the "call" of Material's icons, Apache 2.0) in the 48 of a round button, up as it is lifted;
+// turned by 135 degrees it lies down, as it is hung up.
+std::string receiver(const char* place) {
+    return std::string("<path transform='") + place + " scale(1.2) translate(-12 -12)' d='M20.01 15.38c-1.23 0 -2.42 -0.2 -3.53 -0.56 -0.35 -0.12 -0.74 -0.03 -1.01 0.24l-1.57 1.97c-2.83 -1.35 -5.48 -3.9 -6.89 -6.83l1.95 -1.66c0.27 -0.28 0.35 -0.67 0.24 -1.02 -0.37 -1.11 -0.56 -2.3 -0.56 -3.53 0 -0.54 -0.45 -0.99 -0.99 -0.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c0.71 0 0.99 -0.63 0.99 -1.18v-3.45c0 -0.54 -0.45 -0.99 -0.99 -0.99z'/>";
+}
+
+// A microphone, and the same one crossed ("mic" and "mic_off" of Material's icons, Apache 2.0), in the 48 of a round button.
+std::string microphone(bool crossed) {
+    return std::string("<path transform='translate(24 24) scale(1.2) translate(-12 -11.5)' d='") + (crossed
+        ? "M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99z"
+          "M4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z"
+        : "M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z") + "'/>";
 }
 
 com_ptr<ID2D1SolidColorBrush> solid(ID2D1DeviceContext* dc, uint32_t colour, float a = 1) {
@@ -152,6 +179,12 @@ void svg(ID2D1DeviceContext* dc, float x, float y, float w, float h, const char*
     dc->SetTransform(Matrix3x2F::Translation(x, y) * *static_cast<Matrix3x2F*>(&old));
     dc5->DrawSvgDocument(parsed.get());
     dc->SetTransform(old);
+}
+
+// A call's app, its logo in its own colour, `side` wide from (x, y): on a running call's pill and on its circle
+void appLogo(ID2D1DeviceContext* dc, CallApp app, float x, float y, float side) {
+    if (app == CallApp::Discord) svg(dc, x, y, side, side, "24 24", std::string("<g fill='#5865f2'>") + kDiscord + "</g>");
+    else svg(dc, x, y, side, side, "20 20", whatsapp());
 }
 
 // ---------- the two interfaces the compositor wants from us ----------
@@ -297,7 +330,7 @@ struct Renderer::Impl {
     com_ptr<IDWriteFactory6> dw;
     com_ptr<IDWriteInMemoryFontFileLoader> loader;
     com_ptr<IDWriteRenderingParams3> textParams;
-    Style title, sub, lyric, name, small_, ask, time, bubble;
+    Style title, sub, lyric, name, small_, ask, time, bubble, strong;   // strong: a limit's number in the slim pill
     Style huge, ring11, ten, percent;   // the notes': the timer's digits, those in a ring, a ring's number, the battery's
     CompositionEffectFactory blur{ nullptr };
     std::vector<CompositionVisualSurface> sources;   // of every group's blur
@@ -321,9 +354,19 @@ struct Renderer::Impl {
     Group mg;                            // the right-click menu
     Button choice[kChoices], sizeWord, timerWord, screenWord;   // its choices, in the order of Control from Size80 on, and the words
     Group nt, nl;                        // a note's slim pill and its card
+    // a dictation's wave, white bars mirrored about the middle one: in the pill, and five of them on the circle
+    Group vw;
+    struct Talk { ShapeVisual v{ nullptr }; std::vector<CompositionRoundedRectangleGeometry> bar; } talkPill, talkCircle;
     Img noteMark, noteEnd, noteCard;     // the pill's left end, what goes with its right end, the card
     Button noteMain, noteStop, noteSign; // the card's two buttons, and what a note puts on the circle
+    Button callNo, callYes;              // Decline and Accept: a call's card has them where the others' buttons are
+    Button callMic, callEnd;             // and mute and hang up, once it runs
+    int callDrawn = -1;                  // what is on those: 0 the first two; 1, 2 the others, not muted and muted
+    int markDrawn = -1;                  // whose logo noteMark has, and in which stage; -1: no call's
     std::wstring markKey, cardKey, signKey;   // what is on them
+    std::wstring menuKey;                // and the talk key on the menu
+    std::wstring onChat;                      // who WhatsApp's pill says, as it was painted
+    CallApp signedApp{};                 // of the call whose logo the circle has
     float endIn = 0;                     // how far the middle of noteEnd is from the pill's right end
     Frame signed_;                       // what noteSign was painted from
     std::vector<uint32_t> shotPixels;
@@ -348,6 +391,7 @@ struct Renderer::Impl {
     Button answer[2];                     // Deny and Allow: pic[0] the capsule, pic[1] the same with its word grown
     Img limit;                            // Claude's limits, the card's last row
     Img mark, project, status;           // Claude's slim pill
+    Img tally;                            // and on it the two limits, a ring and a number each
     Img headWord, rowBlue[4], orbit[2];  // the other blue of a session at work: see Part. orbit: the circle's ring, on glyph's pictures
     Button spotify, glyph, badge;        // "Open Spotify", and what sits on the circle
     std::vector<Button*> buttons;        // every one of the above, for the mouse
@@ -371,6 +415,8 @@ struct Renderer::Impl {
     UINT32 pixelW = 0, pixelH = 0;
     Content now_;
     float titleW = 0, stateW = 0, nameW = 0, claudeH = 200, rowsTop = 83;
+    float tallyTake = 0;                  // what the limits take of the slim pill, the 12 to the state word with them; 0: none known
+    CardTop cardsTop;                     // of the card as it is painted
     float across = 0;                     // as phase, sideways: the fraction of a pixel the circle's pictures are painted with
     float circleX = 0;                    // where the circle's box is, px: no whole pixel
     winrt::Windows::System::DispatcherQueueTimer still{ nullptr };   // fires once the circle has lain still
@@ -449,7 +495,7 @@ struct Renderer::Impl {
 
     // Nothing but the line: no pill, no card, no circle, no spark. None of it is on a surface.
     static bool lineAlone(const Frame& f) {
-        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote })
+        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice })
             if (l->opacity > .01f) return false;
         return f.look == Look::Strip && f.h <= 14 && f.split <= .15f && f.spark >= .9f;
     }
@@ -642,6 +688,7 @@ struct Renderer::Impl {
         lyric = style(14.5f, 500, 17, 20.3f);
         name = style(14.5f, 600, 17, 20.3f);
         small_ = style(12.6f, 400, 17, 15.75f);
+        strong = style(12.6f, 600, 17, 15.75f);
         ask = style(14.5f, 400, 17, 19);
         time = style(11.62f, 400, 14, 16.27f);
         bubble = style(12, 600, 14, 16.27f);
@@ -767,10 +814,10 @@ struct Renderer::Impl {
         stage.Children().InsertAtTop(inside);
 
         lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside); sw = group(inside);
-        nt = group(inside); nl = group(inside);
+        nt = group(inside); nl = group(inside); vw = group(inside);
         art = group(inside); wave = group(inside); circle = group(inside);
         mg = group(inside);
-        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &art, &wave, &circle, &mg };
+        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &art, &wave, &circle, &mg };
         above = c.CreateContainerVisual();
         inside.Children().InsertAtTop(above);
         tag = img(above);
@@ -785,6 +832,10 @@ struct Renderer::Impl {
         noteCard = img(nl.content);
         button(noteMain, Control::NoteMain, nl.content);
         button(noteStop, Control::NoteStop, nl.content);
+        button(callNo, Control::Decline, nl.content);
+        button(callYes, Control::Accept, nl.content);
+        button(callMic, Control::CallMute, nl.content);
+        button(callEnd, Control::HangUp, nl.content);
         button(timerWord, Control::None, mg.content);
         for (int i = 0; i < kChoices; i++) button(choice[i], (Control)((int)Control::Size80 + i), mg.content);
         button(sizeWord, Control::None, mg.content);
@@ -825,12 +876,21 @@ struct Renderer::Impl {
         mark = img(cl.content);
         project = img(cl.content);
         status = img(cl.content);
+        tally = img(cl.content);
         button(spotify, C::Spotify, sn.content);
         button(glyph, C::Circle, circle.content);
         for (int g = 0; g < 2; g++) orbit[g] = img(glyph.pic[g].v);
         button(badge, C::Circle, circle.content);
         button(chatSign, C::Circle, circle.content);
         button(noteSign, C::Circle, circle.content);
+        const auto talk = [&](Talk& t, int count, ContainerVisual const& parent) {
+            const auto white = c.CreateColorBrush(rgba(0xffffff));
+            t.v = c.CreateShapeVisual();
+            for (int i = 0; i < count; i++) t.bar.push_back(c.CreateRoundedRectangleGeometry()), filled(t.v, t.bar.back(), white);
+            parent.Children().InsertAtTop(t.v);
+        };
+        talk(talkPill, 25, vw.content);
+        talk(talkCircle, 5, circle.content);
         chatMark = img(sw.content);
         chatName = img(sw.content);
         chatState = img(sw.content);
@@ -872,6 +932,8 @@ struct Renderer::Impl {
         inside.Size(whole);
         speck.Size(whole);
         fill.Size(whole);
+        talkPill.v.Size(whole);
+        talkCircle.v.Size(whole);
         light.Size(whole);
         caster.Size(whole);
         shadowMask.SourceSize(whole);
@@ -978,14 +1040,31 @@ struct Renderer::Impl {
 
     // ---------- WhatsApp's own pill, laid out as Claude's: logo, name, and its news where Claude's state is ----------
     void chatLogo(ID2D1DeviceContext* dc) { svg(dc, 10, 8.35f, 20, 20, "20 20", whatsapp()); }
-    void chatWho(ID2D1DeviceContext* dc) { html(dc, L"WhatsApp", name, 38, 8.2f + name.baseline, 0xffffff); }
+    // the name is who wrote, or with none known "WhatsApp"; the room for it is what the widest pill has
+    static std::wstring chatWords(const std::wstring& who) { return who.empty() ? L"WhatsApp" : oneLine(who); }
+    float chatRoom() const { return kChatPillMost - 38 - 12 - chatStateW - 14; }
+    void chatWho(ID2D1DeviceContext* dc, const std::wstring& who = {}) {
+        const auto l = layout(chatWords(who), name, chatRoom());
+        com_ptr<IDWriteInlineObject> dots;   // a name that does not fit ends in them
+        check_hresult(dw->CreateEllipsisTrimmingSign(name.format.get(), dots.put()));
+        const DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        l->SetTrimming(&trim, dots.get());
+        dc->DrawTextLayout({ 38, row_(dc, 8.2f + name.baseline, -.15f) - name.baseline }, l.get(), solid(dc, 0xffffff).get(),
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
     // x: the words' left end; top: of their line
     void chatNews(ID2D1DeviceContext* dc, float x, float top) { html(dc, L"New message", name, x, top + name.baseline, kChatGreen); }
-    // Its words are always the same: painted once, and again when everything is.
+    // The name is painted when it is another one (frame); the rest is always the same: painted once, and again when
+    // everything is.
+    void chatNamePicture() {
+        const float w = std::min(textWidth(chatWords(onChat), name), chatRoom());
+        put(chatName, 38, 0, w + 2, 36.7f, [&](ID2D1DeviceContext* dc) { chatWho(dc, onChat); });
+    }
     void chatPictures() {
         chatStateW = textWidth(L"New message", name);
         put(chatMark, 10, 8.35f, 20, 20, [&](ID2D1DeviceContext* dc) { chatLogo(dc); });
-        put(chatName, 38, 0, textWidth(L"WhatsApp", name) + 2, 36.7f, [&](ID2D1DeviceContext* dc) { chatWho(dc); });
+        chatNamePicture();
         sprite(chatState, chatStateW + 2, 22, [&](ID2D1DeviceContext* dc) { chatNews(dc, -chatStateW / 2, -10.15f); });
         chatSignPicture();
     }
@@ -1172,14 +1251,21 @@ struct Renderer::Impl {
 
     // The slim pill: noteMark stays by the left end, noteEnd goes with the right one. Painted when what it says changes.
     void notePill(const Frame& f, const Content& k) {
+        const bool call = f.note == NoteKind::Call;
+        if (call && k.call.stage == CallStage::Rings) return;   // a ringing call has no pill
+        const bool ended = call && k.call.stage == CallStage::Ended;
         const Power& p = k.power;
         const std::wstring key = std::to_wstring((int)f.note) + L" " + std::to_wstring(p.percent) + (p.plugged ? L"p" : L"") + (p.saver ? L"s" : L"") + L" " +
             std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + std::to_wstring((int)(f.timerShare * 500)) + L" " +
-            std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) + L" " + std::to_wstring(k.devicePercent) + L" " + k.device;
+            std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) + L" " + std::to_wstring(k.devicePercent) + L" " + k.device +
+            std::to_wstring((int)f.trouble) +
+            (call ? std::to_wstring((int)k.call.app) + std::to_wstring((int)k.call.stage) + L" " + std::to_wstring(f.callTime) : L"");
         if (key == markKey) return;
         markKey = key;
         const bool headphones = f.note == NoteKind::Headphones;
-        put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
+        // a call's left end is not painted again for its time
+        const int looks = call ? 10 * (int)k.call.app + (int)k.call.stage : -1;
+        if (!call || looks != markDrawn) put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
             switch (f.note) {
                 case NoteKind::Power: {   // "82%" ends where the drawing's does, before the battery at 66.7
                     const uint32_t colour = p.plugged ? kGreen : p.saver ? kYellow : kRed;
@@ -1206,10 +1292,21 @@ struct Renderer::Impl {
                     break;
                 case NoteKind::Meeting: svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar); break;
                 case NoteKind::Shot: shotAt(dc, 9.4f, 6.65f, 23.4f, 5.7f); break;
+                case NoteKind::Call:
+                    appLogo(dc, k.call.app, 10, 8.35f, 20);
+                    if (ended) html(dc, L"Call ended", name, 38, 8.2f + name.baseline, 0xffffff);
+                    break;
+                case NoteKind::Trouble: {
+                    const wchar_t* const words = troubleWords(f.trouble);
+                    html(dc, words, name, (193 - textWidth(words, name)) / 2, 8.2f + name.baseline, 0xffffff);
+                    break;
+                }
                 default: break;
             }
         });
-        noteEnd.v.IsVisible(f.note != NoteKind::Power && !(headphones && k.devicePercent < 0));
+        markDrawn = looks;
+        noteEnd.v.IsVisible(f.note != NoteKind::Power && f.note != NoteKind::Trouble && !(headphones && k.devicePercent < 0));
+        if (f.note == NoteKind::Trouble) return;
         if (headphones) {
             endIn = 9.4f + 11.7f;
             sprite(noteEnd, 26, 26, [&](ID2D1DeviceContext* dc) {
@@ -1219,13 +1316,16 @@ struct Renderer::Impl {
             });
             return;
         }
-        const bool digits = f.note == NoteKind::Timer;
-        const std::wstring end = digits ? minSec(f.timerLeft) : f.note == NoteKind::Meeting ? minutes(f.meetingIn) : L"Screenshot";
+        // digits in cells of one width, so that no second moves anything
+        const bool digits = f.note == NoteKind::Timer || (call && k.call.stage != CallStage::Connects);
+        const std::wstring end = call ? (digits ? callClock(f.callTime) : L"Connecting")
+            : digits ? minSec(f.timerLeft) : f.note == NoteKind::Meeting ? minutes(f.meetingIn) : L"Screenshot";
+        const uint32_t colour = call ? (ended ? 0x808080 : kGreen) : digits ? kOrange : 0xffffff;
         const float w = digits ? cellsWidth(end, name.size) : textWidth(end, name);
         endIn = 14 + w / 2;
         sprite(noteEnd, w + 2, 22, [&](ID2D1DeviceContext* dc) {
-            if (digits) cells(dc, end, -w / 2, -10.15f + name.baseline, kOrange, 1, &name);
-            else html(dc, end, name, -w / 2, -10.15f + name.baseline, 0xffffff);
+            if (digits) cells(dc, end, -w / 2, -10.15f + name.baseline, colour, 1, &name);
+            else html(dc, end, name, -w / 2, -10.15f + name.baseline, colour);
         });
     }
     // the screenshot, a square of `side` with round corners, from (x, y)
@@ -1237,15 +1337,51 @@ struct Renderer::Impl {
         dc->SetTransform(old);
     }
 
+    // A call's card: the app's logo on its colour, who calls, and what it is; with no name, that alone, in the middle. Once
+    // it runs, its time is below the name, or below what it is.
+    void callPicture(ID2D1DeviceContext* dc, const Call& of, int ran) {
+        const bool discord = of.app == CallApp::Discord;
+        dc->FillEllipse({ { 44, 44 }, 24, 24 }, solid(dc, discord ? kBlurple : kChatGreen).get());
+        if (discord) svg(dc, 29, 29, 30, 30, "24 24", kDiscord);
+        else svg(dc, 30, 30, 28, 28, "20 20", whatsapp("#fff"));
+        const wchar_t* const what = discord ? L"Discord call" : of.kind == CallKind::Video ? L"WhatsApp video call"
+            : of.kind == CallKind::Group ? L"WhatsApp group call" : L"WhatsApp call";
+        const bool rings = of.stage == CallStage::Rings;
+        if (rings && of.name.empty()) return html(dc, what, title, 80, 44 + .364f * title.size, 0xffffff);
+        fading(dc, of.name.empty() ? std::wstring(what) : oneLine(of.name), title, 80, 19.4f + title.baseline, 270);
+        if (rings) html(dc, what, sub, 80, 44.4f + sub.baseline, 0x808080);
+        else cells(dc, callClock(ran), 80, 44.4f + sub.baseline, kGreen, 1, &sub);
+    }
+    // A call's two round buttons, apart from its words: these are painted only when they change, the time every second
+    void callButtons(const Call& of) {
+        const bool rings = of.stage == CallStage::Rings;
+        const int now = rings ? 0 : of.muted ? 2 : 1;
+        if (now == callDrawn) return;
+        callDrawn = now;
+        // lying, the receiver's back sticks up: 1.3 lower, it is in the disc's middle
+        const std::string down = disc("#ff453a", "1", receiver("translate(24 25.3) rotate(135)"));
+        const auto at = [&](Button& b, float x, const std::string& picture) { iconAt(b, x, kNoteCard / 2, 48, 48, "48 48", picture); };
+        if (rings) at(callNo, kNoteMain, down), at(callYes, kNoteStop, disc("#30d158", "1", receiver("translate(24 24)")));
+        else at(callMic, kNoteMain, disc(of.muted ? "#ff453a" : "#3a3a3c", "1", microphone(of.muted))), at(callEnd, kNoteStop, down);
+    }
     // The card: a round picture, two lines or the timer's digits, two round buttons.
     void noteLarge(const Frame& f, const Content& k) {
-        const bool timer = f.note == NoteKind::Timer;
-        if (!timer && f.note != NoteKind::Meeting) return;
-        const std::wstring key = !timer ? L"m " + k.meeting + L"|" + k.meetingTime
+        if (f.look != Look::Large) return;   // on its way out it keeps what it says
+        const bool timer = f.note == NoteKind::Timer, call = f.note == NoteKind::Call;
+        if (!timer && !call && f.note != NoteKind::Meeting) return;
+        if (call) callButtons(k.call);
+        const std::wstring key = call ? L"c " + std::to_wstring((int)k.call.app) + std::to_wstring((int)k.call.kind) + std::to_wstring((int)k.call.stage) +
+                                            std::to_wstring(f.callTime) + L" " + k.call.name
+            : !timer ? L"m " + k.meeting + L"|" + k.meetingTime
             : std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : f.timerPaused ? L"p" : L"") + std::to_wstring((int)(f.timerShare * 500));
         if (key == cardKey) return;
         cardKey = key;
+        const bool rings = call && k.call.stage == CallStage::Rings;
+        for (Button* b : { &noteMain, &noteStop }) b->node.IsVisible(!call);
+        for (Button* b : { &callNo, &callYes }) b->node.IsVisible(rings);
+        for (Button* b : { &callMic, &callEnd }) b->node.IsVisible(call && !rings);
         put(noteCard, 0, 0, 270, kNoteCard, [&](ID2D1DeviceContext* dc) {
+            if (call) return callPicture(dc, k.call, f.callTime);
             if (!timer) {
                 dc->FillEllipse({ { 44, 44 }, 24, 24 }, solid(dc, 0x1c1c1e).get());
                 svg(dc, 32, 32, 24, 24, "24 24", kCalendar);
@@ -1257,6 +1393,7 @@ struct Renderer::Impl {
             if (f.timerEnded) html(dc, L"Timer ended", title, 80, 44 + .364f * title.size, 0xffffff);
             else cells(dc, minSec(f.timerLeft), 80, 44 + .364f * huge.size, kOrange, 1, &huge);
         });
+        if (call) return;
         std::string main;
         if (!timer) main = disc("#30d158", "1", kArrowOut);
         else {
@@ -1271,10 +1408,14 @@ struct Renderer::Impl {
 
     // What a note puts on the circle: the timer's ring with its time, the meeting's with its minutes, or the screenshot.
     void noteSignPicture() {
-        onTheCircle(noteSign, shape::kPill, [&](ID2D1DeviceContext* dc) { signAt(dc, signed_); });
+        onTheCircle(noteSign, shape::kPill, [&](ID2D1DeviceContext* dc) { signAt(dc, signed_, signedApp); });
     }
-    void signAt(ID2D1DeviceContext* dc, const Frame& f) {
+    void signAt(ID2D1DeviceContext* dc, const Frame& f, CallApp app = CallApp::WhatsApp) {
         const float mid = onCircle::kMid;
+        if (f.sign == Sign::Call) {   // a running call put aside: its logo in a ring of the call's green
+            dc->DrawEllipse({ { mid, mid }, 11.6f, 11.6f }, solid(dc, kGreen).get(), 2.5f);
+            return appLogo(dc, app, mid - onCircle::kChatLogo / 2, mid - onCircle::kChatLogo / 2, onCircle::kChatLogo);
+        }
         if (f.sign == Sign::Shot) return shotAt(dc, mid - 11, mid - 11, 22, 5.5f);
         // The minutes left, rounded up, while a minute or more is left, then the seconds alone, "0" at the end; from an hour
         // on "1h". Two signs are 12 px and three 10, which keeps them clear of the ring.
@@ -1436,43 +1577,83 @@ struct Renderer::Impl {
         zoom(dc, z, cx, cy);
         html(dc, word, name, cx - textWidth(word, name) / 2, cy + .364f * name.size, allow ? 0 : 0xffffff);
     }
-    // 24 high from y: at the left the 5 hours and when they end, at the right the week. Each has a ring 14 across that
-    // fills clockwise, white, orange from 80 %, red from 95.
+    // A limit's colour: white, orange from 80 %, red from 95.
+    static uint32_t hue(long n) { return n >= 95 ? kRed : n >= 80 ? kOrange : 0xffffffu; }
+    // Its ring, 14 across around (x, mid), filling clockwise to n percent; 0: the track alone.
+    static void dial(ID2D1DeviceContext* dc, float x, float mid, long n) {
+        dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, 0x3a3a3c).get(), 2);
+        const float turn = std::min(1.f, n / 100.f) * 6.2831853f;
+        if (turn <= 0) return;
+        if (n >= 100) return dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, hue(n)).get(), 2);
+        com_ptr<ID2D1Factory> factory;
+        com_ptr<ID2D1PathGeometry> arc;
+        com_ptr<ID2D1GeometrySink> sink;
+        dc->GetFactory(factory.put());
+        check_hresult(factory->CreatePathGeometry(arc.put()));
+        check_hresult(arc->Open(sink.put()));
+        sink->BeginFigure({ x, mid - 6 }, D2D1_FIGURE_BEGIN_HOLLOW);
+        sink->AddArc({ { x + 6 * std::sin(turn), mid - 6 * std::cos(turn) }, { 6, 6 }, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            turn > 3.1415927f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL });
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        check_hresult(sink->Close());
+        dc->DrawGeometry(arc.get(), solid(dc, hue(n)).get(), 2);
+    }
+    // 24 high from y: at the left the 5 hours and when they end, at the right the week, each with its ring.
     void limitPicture(ID2D1DeviceContext* dc, const Limits& used, float y) {
         const float mid = y + 12, baseline = mid + .364f * small_.size;
-        const auto colour = [](long n) { return n >= 95 ? 0xff453au : n >= 80 ? 0xff9f0au : 0xffffffu; };
-        const auto dial = [&](float x, long n) {
-            dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, 0x3a3a3c).get(), 2);
-            const float turn = std::min(1.f, n / 100.f) * 6.2831853f;
-            if (turn <= 0) return;
-            if (n >= 100) return dc->DrawEllipse({ { x, mid }, 6, 6 }, solid(dc, colour(n)).get(), 2);
-            com_ptr<ID2D1Factory> factory;
-            com_ptr<ID2D1PathGeometry> arc;
-            com_ptr<ID2D1GeometrySink> sink;
-            dc->GetFactory(factory.put());
-            check_hresult(factory->CreatePathGeometry(arc.put()));
-            check_hresult(arc->Open(sink.put()));
-            sink->BeginFigure({ x, mid - 6 }, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink->AddArc({ { x + 6 * std::sin(turn), mid - 6 * std::cos(turn) }, { 6, 6 }, 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
-                turn > 3.1415927f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL });
-            sink->EndFigure(D2D1_FIGURE_END_OPEN);
-            check_hresult(sink->Close());
-            dc->DrawGeometry(arc.get(), solid(dc, colour(n)).get(), 2);
-        };
         if (used.hours >= 0) {
             const long n = std::lround(used.hours);
             const std::wstring label = L"5 h " + std::to_wstring(n) + L" %";
-            dial(30.5f, n);
-            html(dc, label, small_, 41.5f, baseline, colour(n));
+            dial(dc, 30.5f, mid, n);
+            html(dc, label, small_, 41.5f, baseline, hue(n));
             if (!used.until.empty()) html(dc, L"until " + used.until, small_, 41.5f + textWidth(label, small_) + 8, baseline, 0x808080);
         }
         if (used.week >= 0) {
             const long n = std::lround(used.week);
             const std::wstring label = L"Week " + std::to_wstring(n) + L" %";
             const float x = kLW - 23.5f - textWidth(label, small_);
-            dial(x - 11, n);
-            html(dc, label, small_, x, baseline, colour(n));
+            dial(dc, x - 11, mid, n);
+            html(dc, label, small_, x, baseline, hue(n));
         }
+    }
+
+    // ---------- the two limits in the slim pill: the 5 hours, then the week, each a ring and its number ----------
+    static std::wstring figure(float used) { return used < 0 ? L"\u2013" : std::to_wstring(std::lround(used)); }
+    // What they take of the pill: ring 14, 5, number, 10, ring 14, 5, number, and 12 to the state word. 0: none known.
+    float tallyWidth(const Limits& used) const {
+        if (used.hours < 0 && used.week < 0) return 0;
+        return std::ceil(14 + 5 + cellsWidth(figure(used.hours), strong.size) + 10 + 14 + 5 + cellsWidth(figure(used.week), strong.size)) + 12;
+    }
+    // Around its own middle, `wide` across; the numbers in cells of one width, on the name's and the state word's baseline.
+    void tallyPicture(ID2D1DeviceContext* dc, const Limits& used, float wide) {
+        const float baseline = row_(dc, -10.15f + name.baseline, -.15f);
+        float x = -wide / 2;
+        for (const float u : { used.hours, used.week }) {
+            const long n = u < 0 ? 0 : std::lround(u);
+            const std::wstring of = figure(u);
+            dial(dc, x + 7, 0, n);
+            cells(dc, of, x + 19, baseline, u < 0 ? 0x808080 : hue(n), 1, &strong);
+            x += 19 + cellsWidth(of, strong.size) + 10;
+        }
+    }
+    // nothing to show in it: no surface is held for it
+    void forget(Img& i) {
+        if (!i.brush.Surface()) return;   // holds none
+        if (freezing) unfreeze();
+        std::erase(pictures, &i), std::erase(held, &i);
+        i.brush.Surface(nullptr), i.surface = nullptr;
+    }
+    // Claude's limits, the card's last row and the slim pill's rings: all that new numbers alone paint anew.
+    void spent(const Content& k) {
+        if (k.sessions.empty()) return;
+        const bool ends = limited(cardsTop, k.limits);
+        claudeH = claudeHeight(cardsTop.lines, std::min<int>(4, (int)k.sessions.size() - 1), cardsTop.deny, ends);
+        limit.v.IsVisible(ends);
+        if (ends) put(limit, 23.5f, claudeH - 38, kLW - 47, 24, [&](ID2D1DeviceContext* dc) { limitPicture(dc, k.limits, claudeH - 38); });
+        tallyTake = tallyWidth(k.limits);
+        tally.v.IsVisible(tallyTake > 0);
+        if (tallyTake == 0) return forget(tally);
+        sprite(tally, tallyTake - 10, 22, [&](ID2D1DeviceContext* dc) { tallyPicture(dc, k.limits, tallyTake - 12); });
     }
 
     void claude(const Content& k) {
@@ -1487,6 +1668,7 @@ struct Renderer::Impl {
             for (Button& r : row) r.node.IsVisible(false);
             for (Button& b : answer) b.node.IsVisible(false);
             limit.v.IsVisible(false);
+            tally.v.IsVisible(false);
             return;
         }
         const Session& first = k.sessions[0];
@@ -1520,11 +1702,9 @@ struct Renderer::Impl {
             row[i].node.IsVisible(i < others);
             rowKey[i].clear();
         }
-        claudeH = claudeHeight(top.lines, others, top.deny, limited(top, k.limits));
+        cardsTop = top;
         rowsTop = claudeRows(top.lines, top.deny);
-        limit.v.IsVisible(limited(top, k.limits));
-        if (limited(top, k.limits))
-            put(limit, 23.5f, claudeH - 38, kLW - 47, 24, [&](ID2D1DeviceContext* dc) { limitPicture(dc, k.limits, claudeH - 38); });
+        spent(k);
 
         // the slim pill and the circle
         nameW = textWidth(who, name);
@@ -1554,13 +1734,13 @@ struct Renderer::Impl {
 
     // The right-click menu: 300 wide, in the middle of the large look's 408. Redrawn only when it says something else.
     void drawMenu(const MenuText& m) {
-        const int key = ((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1;
+        const int key = (((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1) * 2 + m.choosing;
         const bool several = m.screens > 1;   // and only then the row of the monitors
-        if (key == menuDrawn) return;
-        menuDrawn = key;
+        if (key == menuDrawn && m.key == menuKey) return;
+        menuDrawn = key, menuKey = m.key;
         constexpr float x0 = (kLW - kMenuWidth) / 2;
         const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60", L"1", L"2", L"3", L"4",
-            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Quit",
+            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Dictation key", L"Quit",
             L"With lyrics", L"No lyrics", L"Long title", L"Playing", L"Paused", L"No music", L"Working", L"Needs you", L"Done", L"Two sessions", L"No Claude" };
         // the baseline that puts capitals in the middle of a box
         auto middle = [](const Style& st, float y, float high) { return y + high / 2 + .364f * st.size; };
@@ -1585,6 +1765,10 @@ struct Renderer::Impl {
                 const float field = x + (r.w - 42) / 2;   // the white field is narrower than its choice, so that neighbours keep apart
                 if (chosen) dc->FillRoundedRectangle({ { field, r.y, field + 42, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0xffffff).get());
                 html(dc, labels[i], st, onRow ? x + 23.5f : x + (r.w - textWidth(labels[i], st)) / 2, middle(st, r.y, r.h), chosen ? 0 : 0xffffff);
+                if (b.is == Control::Key) {   // the talk key at the right, where the switch ends; being chosen: what to do
+                    const std::wstring at = m.choosing ? L"Press a key" : m.key;
+                    html(dc, at, st, x + 280 - textWidth(at, st), middle(st, r.y, r.h), m.choosing ? 0xffffff : 0x808080);
+                }
                 if (b.is != Control::Startup) return;
                 const float left = x + 240, top = r.y + 8;   // the switch ends where the last size's field ends
                 dc->FillRoundedRectangle({ { left, top, left + 40, top + 24 }, 12, 12 }, solid(dc, m.startup ? 0x30d158 : 0x3a3a3c).get());
@@ -1652,6 +1836,20 @@ struct Renderer::Impl {
 
     // ---------- every frame ----------
     float X(float x) const { return std::round(half + x * s); }
+
+    // A dictation's wave about (cx, cy), px of its parent: the middle bar is the voice now, further out is a moment ago,
+    // every `step`th of Frame::voice. Round ends, as wide as the song's wave has them; a silent one is a dot, on whole pixels.
+    void talking(Talk& t, const Frame& f, int step, float cx, float cy, float pitch, float high) {
+        const float wide = std::max(1.f, std::round(2.333f * s)), apart = std::round(pitch * s);
+        const int side = (int)t.bar.size() / 2;
+        const float left = std::round(cx - wide / 2) - side * apart, middle = std::round(cy - wide / 2) + wide / 2;
+        for (int i = 0; i < (int)t.bar.size(); i++) {
+            const float h = std::max(wide, f.voice[std::abs(i - side) * step] * high * s);
+            t.bar[i].Offset({ left + i * apart, middle - h / 2 });
+            t.bar[i].Size({ wide, h });
+            t.bar[i].CornerRadius({ wide / 2, wide / 2 });
+        }
+    }
 
     void show(Group& g, float opacity, float blurDip, float w, float h) {
         const bool visible = opacity > .01f, soft = visible && blurDip > .2f;
@@ -1816,19 +2014,24 @@ struct Renderer::Impl {
         atRest = line;
         singing = f.lyrics && f.music == Music::Playing && f.look != Look::Strip;
         if (!hovered && f.lit != Control::None) hovered = dirty = true;   // paint it all again, grown ones too
+        // another name is taken while the pill is there; as it goes, the last one stays on it
+        const bool renamed = f.front == Front::Chat && k.who != onChat;
+        if (renamed) onChat = k.who;
         if (dirty) {
             timesKey.clear();
             markKey.clear(), cardKey.clear(), signKey.clear();
-            menuDrawn = -1;
+            menuDrawn = callDrawn = markDrawn = -1;
             haveShape = false;
             chatPictures();
             onLines[2] = onLines[3] = L"\n";   // no line has a break in it: painted when next seen
-        }
+        } else if (renamed) chatNamePicture();
         if (dirty || k.version != version) {
             words_(k);
             if (dirty) buttonPictures();
             // Claude's pill and card too: a lyric line is a new version, and the sessions are as they were
-            if (dirty || k.sessions != onCard || k.limits != onLimits) claude(k), onCard = k.sessions, onLimits = k.limits;
+            if (dirty || k.sessions != onCard) claude(k);
+            else if (k.limits != onLimits) spent(k);
+            onCard = k.sessions, onLimits = k.limits;
             version = k.version;
         }
         if ((f.largeMusic.opacity > .01f && f.ly > .5f) || (f.slimMusic.opacity > .01f && f.lm > .5f)) lines_(k);
@@ -1921,9 +2124,14 @@ struct Renderer::Impl {
         show(cl, f.slimClaude.opacity, f.slimClaude.blur, f.w, 36.7f);
         if (f.slimClaude.opacity > .01f) {
             cl.node.Offset({ X(f.left), y, 0 });
-            const float room = std::max(0.f, pillW - 38 - 12 - stateW - 14);
+            const float room = std::max(0.f, pillW - 38 - 12 - stateW - 14 - tallyTake);
             project.v.Size({ std::min((float)project.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)project.h });
             centre(status, pillW - 14 - stateW / 2, 8.2f + 10.15f);
+            if (tallyTake > 0) {   // on a pill still growing they wait until they are clear of the logo
+                const float left = pillW - 14 - stateW - tallyTake;
+                centre(tally, left + (tallyTake - 12) / 2, 8.2f + 10.15f);
+                tally.v.Opacity(clamp01((left - 32) / 10));
+            }
         }
         show(sn, f.slimNone.opacity, f.slimNone.blur, f.w, 36.7f);
         if (f.slimNone.opacity > .01f) {
@@ -1937,6 +2145,12 @@ struct Renderer::Impl {
             const float room = std::max(0.f, pillW - 38 - 12 - chatStateW - 14);
             chatName.v.Size({ std::min((float)chatName.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)chatName.h });
             centre(chatState, pillW - 14 - chatStateW / 2, 8.2f + 10.15f);
+        }
+
+        show(vw, f.slimVoice.opacity, f.slimVoice.blur, f.w, 36.7f);
+        if (f.slimVoice.opacity > .01f) {
+            vw.node.Offset({ X(f.left), y, 0 });
+            talking(talkPill, f, 1, pillW / 2 * s, 18.35f * s + phase, 7, 23);
         }
 
         // cover and wave: the same elements in both looks, always in the top left and top right corners
@@ -1995,11 +2209,15 @@ struct Renderer::Impl {
             opacity(glyph, (1 - f.circleCover) * (1 - f.circleSign));
             opacity(badge, f.circleCover * (1 - f.circleSign));
             opacity(chatSign, f.sign == Sign::Chat ? f.circleSign : 0);
-            const bool ours = f.sign != Sign::None && f.sign != Sign::Chat;
+            const bool voice = f.sign == Sign::Voice;
+            talkCircle.v.Opacity(voice ? f.circleSign : 0);
+            if (voice) talking(talkCircle, f, 4, onCircle::kMid * s + across, onCircle::kMid * s + phase, 3.667f, 18);
+            const bool ours = f.sign != Sign::None && f.sign != Sign::Chat && !voice;
             if (ours) {
                 const std::wstring key = std::to_wstring((int)f.sign) + L" " + std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + L" " +
-                    std::to_wstring((int)(f.timerShare * 500)) + L" " + std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot);
-                if (key != signKey) signKey = key, signed_ = f, noteSignPicture();
+                    std::to_wstring((int)(f.timerShare * 500)) + L" " + std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) +
+                    std::to_wstring((int)k.call.app);
+                if (key != signKey) signKey = key, signed_ = f, signedApp = k.call.app, noteSignPicture();
             }
             opacity(noteSign, ours ? f.circleSign : 0);
         }
@@ -2080,11 +2298,16 @@ Metrics Renderer::measure(const Content& c) {
     if (!c.sessions.empty()) {
         const Session& s = c.sessions[0];
         const float who = d->textWidth(oneLine(s.project), d->name), state = d->textWidth(stateWord(s.state), d->name);
-        m.claudeSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(state) + 14 + 12, 230.f, 300.f);
+        const float take = d->tallyWidth(c.limits);   // the limits use the spare room first, then widen the pill
+        m.claudeSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(state) + 14 + 12 + take, 230.f, 300.f + take);
         m.claudeLines = d->textLines(s);
         const CardTop top = cardTop(s, m.claudeLines);
         m.claudeLimit = limited(top, c.limits);
         m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.deny, m.claudeLimit);
+    }
+    if (!c.who.empty()) {   // laid out as Claude's; "WhatsApp" fits the pill as it is
+        const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);
+        m.chatSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(news) + 14 + 12, kChatPill, kChatPillMost);
     }
     return m;
 }

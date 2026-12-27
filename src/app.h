@@ -1,11 +1,13 @@
 // The island: its two windows, the logic, the renderer, what it shows (Spotify with its sound, lyrics and "+", the
 // Claude sessions and their questions, WhatsApp's news, the charger, headphones, microphone and camera, screenshots and
-// meetings, or with --demo the made-up ones), the big pointer, what the right-click menu does and the loop. It joins them;
+// meetings, or with --demo the made-up ones), the dictation, the big pointer, what the right-click menu does and the loop. It joins them;
 // what to show and when is the logic's business.
 #pragma once
 #include "asks.h"
+#include "calls.h"
 #include "claude.h"
 #include "demo.h"
+#include "dictation.h"
 #include "library.h"
 #include "logic.h"
 #include "lyrics.h"
@@ -29,6 +31,8 @@
 // A choice made from outside, posted to the island's input window as (kChosen, Command): the live test's way in.
 constexpr UINT kChosen = WM_APP + 1;
 constexpr UINT kNews = WM_APP + 2;   // Spotify or the sessions have something new: posted there from their threads
+// a step of the wheel as BigPointer heard it, posted there: the delta and whether it is a touchpad's, and the pointer
+constexpr UINT kWheel = WM_APP + 3;
 enum class Command : UINT {
     Pause, Quit,
     SongLyrics, SongPlain, SongLong,      // in the order of kSongs
@@ -39,9 +43,10 @@ enum class Command : UINT {
 double seconds();      // the one clock: logic, sessions and renderer
 bool claimIsland();    // false: an island is running already
 
-// What is remembered from one run to the next: <folder>\settings.txt, three lines. Missing or rubbish: 100 %, wave and
-// Windows' main monitor. The third line, the chosen monitor's name, is there once one was chosen.
-struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; };
+// What is remembered from one run to the next: <folder>\settings.txt, four lines. Missing or rubbish: 100 %, wave,
+// Windows' main monitor and no talk key. The third line, the chosen monitor's name, is there once one was chosen; it is
+// empty where only the fourth is: the dictation's talk key, its virtual keys with spaces between.
+struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys; };
 Prefs readPrefs(const std::filesystem::path& folder);
 
 struct App {
@@ -67,6 +72,9 @@ struct App {
     std::function<void(const std::string&)> openMeeting;
     std::function<std::vector<Asks::Request>()> requests;    // Claude's questions that wait for Allow or Deny
     std::function<void(unsigned, bool)> answer;              // the owner's click on one
+    std::function<Call()> calling;                           // the call that rings, or was accepted here; id 0: none
+    std::function<void(unsigned, CallDo)> pressCall;         // the owner's click on a button of its card
+    std::function<void(bool)> restCalls;                     // the island is paused: WhatsApp's window is its own, and comes back
     std::function<void(bool)> allowPointer;                  // the big pointer on or off; empty: there is none
     Content content;                 // what is drawn
     Metrics metrics;                 // what the logic was last told about it
@@ -84,8 +92,12 @@ struct App {
     std::shared_ptr<const Cover> cover;   // the picture content.cover was made from; null: the dark square
     bool settings = false, fullScreen = false, deskFull = false, darkBehind = false, reducedMotion = false;   // from the window
     bool pointing = false, islandPaused = false;
+    double wheeledAt = 0;            // the wheel's last step
+    DWORD scrollDirection = 0;       // the touchpad's setting, as read when the running turn began
     bool lyrics = false;             // the wave/lyrics choice: the logic only says that it was changed
     std::wstring monitor;            // the chosen monitor's name; empty: never chosen
+    std::vector<int> talkKeys;       // the dictation's talk key as settings.txt has it
+    Dictating dictating = Dictating::No;   // as last told
     double drawAt = 0, pollAt = 0;
     std::vector<Session> told;       // the sessions as the logic was last told of them
     unsigned plugged = 0, low = 0, connected = 0, shots = 0;   // the sources' counters as last read
@@ -116,11 +128,14 @@ struct App {
     std::unique_ptr<Shots> screenshots;
     std::unique_ptr<Meetings> meetings;
     std::unique_ptr<Asks> asks;
+    std::unique_ptr<Calls> calls;
+    std::unique_ptr<Dictation> dictation;   // only the real program's; else demo.dictation stands for it
 
 private:
     Events events();
     bool pump();
     void poll(double now);
+    void wheel(float x, float y, int delta, bool touchpad);
     void lookAtKeys();
     void act(const Action& action, double now);
     void choose(Command command);

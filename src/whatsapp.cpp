@@ -43,19 +43,46 @@ LONG NTAPI heard(ULONG64, ULONG, void*, void* event, const void*, ULONG) {
 
 using Ids = std::set<std::pair<uint32_t, long long>>;   // of a notification: its number and when it was made
 
+// A name as the island shows it: one line without the invisible marks of a direction (U+200D joins an emoji and stays), at
+// most 100 units and no half of a pair. Nothing but blanks is no name.
+std::wstring plain(std::wstring_view heading) {
+    std::wstring name;
+    for (const wchar_t c : heading)
+        if (c != 0x200E && c != 0x200F && (c < 0x202A || c > 0x202E) && (c < 0x2066 || c > 0x2069))
+            name += c < 0x20 || c == 0x85 || c == 0x2028 || c == 0x2029 ? L' ' : c;
+    if (name.size() > 100) name.resize(IS_HIGH_SURROGATE(name[99]) ? 99 : 100);
+    if (name.find_first_not_of(L' ') == std::wstring::npos) name.clear();
+    return name;
+}
+
+// Who wrote: the first text of the toast's generic binding. That element and no other is read.
+std::wstring sender(const UserNotification& n) {
+    try {
+        if (const auto binding = n.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric()))
+            if (const auto texts = binding.GetTextElements(); texts.Size()) return plain(texts.GetAt(0).Text());
+    } catch (const winrt::hresult_error&) {}
+    return {};
+}
+
 // The app's notifications that lie in the notification centre. Of each, only which program it is from, its number and
-// when it was made are read. Nothing: Windows did not answer.
-std::optional<Ids> listed(const UserNotificationListener& listener, const std::wstring& app) {
+// when it was made are read, and into `who` the sender of the newest that is not in `seen`. Nothing: Windows did not answer.
+std::optional<Ids> listed(const UserNotificationListener& listener, const std::wstring& app, const std::optional<Ids>& seen, std::wstring& who) {
     std::optional<Ids> found;
     try {
         const auto asking = listener.GetNotificationsAsync(NotificationKinds::Toast);
         if (asking.wait_for(std::chrono::seconds(5)) == winrt::Windows::Foundation::AsyncStatus::Completed) {
             Ids all;
+            UserNotification newest{ nullptr };
+            uint32_t last = 0;   // by the number, which rises: toasts made in one go have the very same time
             for (const auto& n : asking.GetResults())
                 try {
-                    if (const auto from = n.AppInfo(); from && std::wstring_view(from.AppUserModelId()).starts_with(app))
-                        all.emplace(n.Id(), n.CreationTime().time_since_epoch().count());
+                    if (const auto from = n.AppInfo(); from && std::wstring_view(from.AppUserModelId()).starts_with(app)) {
+                        const std::pair one{ n.Id(), static_cast<long long>(n.CreationTime().time_since_epoch().count()) };
+                        all.insert(one);
+                        if (seen && !seen->contains(one) && one.first > last) newest = n, last = one.first;
+                    }
                 } catch (const winrt::hresult_error&) {}   // one of a program that is gone
+            if (newest) who = sender(newest);
             found = std::move(all);
         } else asking.Cancel();
     } catch (const winrt::hresult_error&) {}
@@ -116,7 +143,7 @@ struct WhatsApp::Impl {
         {
             std::lock_guard lock(mutex);
             if (!news.unread) return;
-            news.unread = false;
+            news.unread = false, news.who.clear();
         }
         changed();
     }
@@ -133,7 +160,8 @@ struct WhatsApp::Impl {
         const auto subscribe = reinterpret_cast<Subscribe>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlSubscribeWnfStateChangeNotification")));
         const auto unsubscribe = reinterpret_cast<Unsubscribe>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlUnsubscribeWnfNotificationWaitForCompletion")));
         if (!subscribe || !unsubscribe) return;
-        auto seen = listed(listener, app);   // what lies there at the start is no news
+        std::wstring none;   // nothing is read at the start
+        auto seen = listed(listener, app, {}, none);   // what lies there at the start is no news
         void* subscriptions[std::size(kStates)]{};
         // from stamp 0, so it speaks at once: what came since the look above is heard too
         for (size_t i = 0; i < std::size(kStates); ++i) subscribe(&subscriptions[i], kStates[i], 0, heard, added, nullptr, 0, 0);
@@ -150,7 +178,8 @@ struct WhatsApp::Impl {
             for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&m);   // `came` is called in here
             if (due && GetTickCount64() >= due) {
                 due = 0;
-                if (auto found = listed(listener, app)) {
+                std::wstring who;   // of this round alone: a name that is no news goes with it
+                if (auto found = listed(listener, app, seen, who)) {
                     unsigned more = 0;
                     if (seen)
                         for (const auto& one : *found) more += !seen->contains(one);
@@ -158,7 +187,7 @@ struct WhatsApp::Impl {
                     if (more && !theApps(GetForegroundWindow())) {   // in front: the owner is reading it
                         {
                             std::lock_guard lock(mutex);
-                            news.arrived += more, news.unread = true;
+                            news.arrived += more, news.unread = true, news.who = std::move(who);
                         }
                         changed();
                     }
@@ -187,7 +216,7 @@ WhatsApp::News WhatsApp::now() const {
 void WhatsApp::open() {
     {
         std::lock_guard lock(d->mutex);
-        d->news.unread = false;
+        d->news.unread = false, d->news.who.clear();
     }
     SetEvent(d->opened);
     std::thread([app = d->app] {   // the disk and the shell may take their time

@@ -9,7 +9,8 @@ constexpr double kRatio = 4;       // the way gone against the diagonal of the b
 constexpr double kBox = 60;        // a smaller box is a tremble
 constexpr double kSpeed = 450;     // DIP a second along that way: slower is a wiggle while reading
 constexpr double kStep = 10;       // a change of direction is seen from steps this long
-constexpr double kHold = .22;      // large for this long after the last one (Mac: 0.10 to 0.25)
+constexpr double kTurn = .22;      // a change of direction this soon after the one before is shaking (Mac: 0.10 to 0.25)
+constexpr double kHold = 2;        // large for this long after the last of those: the owner's wish, the Mac shrinks at once
 constexpr double kGrow = .08;      // each step smoothly, as agreed, where the Mac jumps
 constexpr double kShrink = .12;    // Mac: 0.07 to 0.17, fastest first
 }
@@ -26,7 +27,10 @@ void Shake::pointer(double x, double y, double scale, bool busy, double now) {
     bool turn = false;
     const double sx = x - mark_.x, sy = y - mark_.y;
     if (std::hypot(sx, sy) >= kStep * scale) {
-        turn = sx * dx_ + sy * dy_ < 0;   // back against the step before; round a circle it never is
+        if (sx * dx_ + sy * dy_ < 0) {   // back against the step before; round a circle it never is
+            turn = now - back_ <= kTurn;
+            back_ = now;
+        }
         dx_ = sx, dy_ = sy, mark_ = { x, y, now };
     }
     if (to_ == 1) {

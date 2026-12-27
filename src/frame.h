@@ -1,27 +1,36 @@
 #pragma once
+#include "call.h"
+#include "dictation.h"   // Dictating, Trouble
 #include "library.h"   // Saved: the state of the "+"
 #include <algorithm>
 #include <string>
 #include <vector>
 
 enum class Look { Strip, Slim, Large };
-enum class Front { None, Music, Claude, Menu, Chat, Note };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's
-enum class Sign { None, Chat, Shot, Meeting, Timer };                    // on the circle
-enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer };   // in the pill, with Front::Note
+enum class Front { None, Music, Claude, Menu, Chat, Note, Voice };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's. Voice: the wave of a dictation
+enum class Sign { None, Chat, Shot, Meeting, Timer, Call, Voice };       // on the circle
+// with Front::Note; a ringing call: its card only. Trouble: a dictation that went wrong, a short note
+enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer, Call, Trouble };
 enum class ClaudeState { Working, Needs, Done };
 enum class Music { None, Paused, Playing };
 enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
     Allow, Deny,          // on Claude's card
     NoteMain, NoteStop,   // the two round buttons of a note's card
-    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its three rows, and
+    Decline, Accept,      // and of a call's, in the same two places
+    CallMute, HangUp,     // and of a call that runs
+    CallShow,             // and its logo and name: WhatsApp's window comes back
+    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its four rows, and
     // from Demo on the made-up player's choices
-    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Quit, Demo, DemoEnd = Demo + 10 };
+    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Key, Quit, Demo, DemoEnd = Demo + 10 };   // Key: the dictation's
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
 
-// WhatsApp's own slim pill: its words are always the same, and so is its width.
-constexpr float kChatPill = 246;
+// WhatsApp's own slim pill says who wrote: this wide at least, growing with the name to kChatPillMost.
+constexpr float kChatPill = 246, kChatPillMost = 340;
+
+// The bars of a dictation's wave from its middle outwards: the middle one is now, further out is a moment ago.
+constexpr int kVoice = 13;
 
 // A closing island this low has closed: moving back no longer reopens it, and the second circle comes out of it.
 constexpr float kClosed = 45;
@@ -65,7 +74,7 @@ struct MenuBox { float x, y, w, h; };
 constexpr float kMenuWidth = 300;
 inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::DemoEnd; }
 // monitors: there is more than one, and so a row of their numbers under the timer's, with what follows it 40 lower
-inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 344.f : 232.f) + (monitors ? 40 : 0); }
+inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 384.f : 272.f) + (monitors ? 40 : 0); }
 inline MenuBox menuBox(Control c, bool monitors = false) {
     // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
     if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
@@ -74,7 +83,7 @@ inline MenuBox menuBox(Control c, bool monitors = false) {
     const float down = monitors ? 40.f : 0;
     if (c <= Control::Quit) return { 0, 96 + down + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
     const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
-    return { 16 + 268 / 3.f * (i % 3), 216 + down + 28.f * (i / 3), 268 / 3.f, 28 };
+    return { 16 + 268 / 3.f * (i % 3), 256 + down + 28.f * (i / 3), 268 / 3.f, 28 };
 }
 
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
@@ -82,7 +91,8 @@ constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 
 // What the menu says. screens: how many monitors it offers, with one there is no row for them; screen: the one the
 // island is on, from the left, from 0 (-1: none of those).
-struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; };
+// key: the dictation's talk key, as written; choosing: the next keys pressed become it
+struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; std::wstring key = L"Off"; bool choosing = false; };
 
 struct Layer { float opacity = 0, blur = 0; };
 
@@ -114,6 +124,12 @@ inline MenuBox answerBox(Control c, const CardTop& top) {
     return { c == Control::Allow ? 208.f : 23.5f, claudeRows(top.lines), top.allow ? 176.5f : 361.f, 44 };
 }
 
+// A call's time as it is written: "0:42", from an hour on "1:02:07".
+inline std::wstring callClock(int seconds) {
+    const auto two = [](int n) { return (n < 10 ? L":0" : L":") + std::to_wstring(n); };
+    return (seconds < 3600 ? std::to_wstring(seconds / 60) : std::to_wstring(seconds / 3600) + two(seconds / 60 % 60)) + two(seconds % 60);
+}
+
 // Changes rarely. The renderer redraws text only when `version` changes.
 struct Content {
     unsigned version = 0;
@@ -128,11 +144,13 @@ struct Content {
     unsigned shot = 0;                            // renderer's handle of the screenshot
     std::wstring meeting, meetingTime;            // the next one's title, and the time below it
     Limits limits;
+    Call call;                                    // the one its card says; the last one's words stay while the card goes
+    std::wstring who;                             // who wrote last on WhatsApp, or the group's name; empty: not known
 };
 
 // What the renderer measured, fed back to the logic whenever Content changes.
 // claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
-struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; };
+struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill; };
 
 // Everything that moves, for one frame.
 struct Frame {
@@ -152,10 +170,14 @@ struct Frame {
     Layer slimChat;                               // WhatsApp's own pill
     NoteKind note = NoteKind::None;               // what the pill and the card show with Front::Note
     Layer slimNote, largeNote;
+    Layer slimVoice;                              // the wave in the pill
+    float voice[kVoice] = {};                     // its bars, 0..1, and the circle's
+    Trouble trouble = Trouble::None;              // what the short note of NoteKind::Trouble says
     int timerLeft = 0;                            // seconds
     float timerShare = 0;                         // of the timer still to run, 1..0
     bool timerPaused = false, timerEnded = false;
     int meetingIn = 0;                            // minutes to the meeting's start; 0: now
+    int callTime = 0;                             // seconds a running call has run, or an ended one ran
     float dot = 0;                                // microphone or camera: how much of the dot is seen
     bool dotGreen = false;                        // the camera
     float paused = 0, amp = 1, bars[6] = {};

@@ -49,12 +49,16 @@ public:
     float pxPerDip() const;
     // Whether the move, press or release being reported came from a mouse or pad, not from a program. Only inside those.
     bool real() const;
+    // Whether the wheel being reported was turned on a precision touchpad. Only inside that.
+    bool touchpad() const;
     void resize(float islandSize);   // from now on every length goes through this one; all is drawn again
     std::wstring screenName(int at) const;   // of the monitor at that place from the left; empty: none there
     void moveTo(std::wstring screen);        // the chosen one from now on: there at once, and all is drawn again
     POINTFLOAT local(POINT screen) const;    // a point of the desk in island coordinates
+    POINT onDesk(float x, float y) const;    // and back
     void update(const Frame& f);   // fits both windows to this frame; call it before drawing the frame
     void seeThrough(bool on);      // the island fades to 20 % (0.12 s), and the mouse goes to the window below
+    void raise();                  // back over the other windows, those that lie over the others too
 private:
     struct Impl;
     std::unique_ptr<Impl> d;

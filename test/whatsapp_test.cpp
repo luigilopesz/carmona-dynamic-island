@@ -50,9 +50,11 @@ double seconds() {
 
 // ====================================================================== the notifications the test makes
 
-void show(const wchar_t* app, const std::wstring& tag) {
+// heading, text: as XML has them
+void show(const wchar_t* app, const std::wstring& tag, const std::wstring& heading = L"island test", const std::wstring& text = L"") {
     winrt::Windows::Data::Xml::Dom::XmlDocument xml;
-    xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>island test</text></binding></visual><audio silent=\"true\"/></toast>");
+    xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>" + heading + L"</text>" +
+                (text.empty() ? std::wstring() : L"<text>" + text + L"</text>") + L"</binding></visual><audio silent=\"true\"/></toast>");
     ToastNotification toast(xml);
     toast.SuppressPopup(true);
     toast.Tag(tag);
@@ -349,6 +351,62 @@ void inFront() {
     sweep();
 }
 
+// Who wrote: the heading of the newest new notification, and nothing else of it. Every name here is made up.
+void names() {
+    Watched w;
+    unsigned sent = 0;
+    const auto arrives = [&](const std::wstring& heading, const std::wstring& text = L"") {
+        show(kApp, L"n" + std::to_wstring(sent), heading, text);
+        ++sent;
+        w.until([&](const auto& n) { return n.arrived == sent; });
+        check(w.now().arrived == sent, "it is heard of: " + said(w.now()));
+        return w.now().who;
+    };
+    check(arrives(L"Marin Vale", L"the words of the message") == L"Marin Vale", "who wrote: the heading, and not a word of the text");
+
+    // often: about one go in twenty, Windows gives two of them the same time
+    int newest = 0;
+    for (int go = 0; go < 40; ++go) {
+        for (const wchar_t* who : { L"Ada Brook", L"Ben Cole", L"Cora Dunn" }) show(kApp, L"n" + std::to_wstring(sent++), who);
+        w.until([&](const auto& n) { return n.arrived == sent; }, 3000);
+        newest += w.now().arrived == sent && w.now().who == L"Cora Dunn";
+    }
+    check(newest == 40, "several in one go: the newest one's, " + std::to_string(newest) + " times of 40");
+
+    // the marks of direction are dropped and a break is a blank; what joins an emoji stays
+    check(arrives(L"\x200E\x202AMarin\x202C \x2067Vale\x2069\nGroup \x200F\U0001F469\x200D\U0001F4BB") == L"Marin Vale Group \U0001F469\x200D\U0001F4BB",
+          "invisible marks dropped, one line, the emoji whole");
+    check(arrives(L"+55 11 90000-0000") == L"+55 11 90000-0000", "a number that is not in the contacts");
+    check(arrives(std::wstring(99, L'a') + L"\U0001F600b") == std::wstring(99, L'a'), "100 at most, and no half of a pair");
+    check(arrives(std::wstring(200, L'b')) == std::wstring(100, L'b'), "a longer one ends there");
+    check(arrives(L"", L"the words of the message").empty(), "an empty heading: no name, and not the text in its place");
+    check(arrives(L"Marin Vale") == L"Marin Vale" && arrives(L"\x200E ", L"the words").empty(), "nothing but blanks and marks: no name");
+
+    check(arrives(L"Marin Vale") == L"Marin Vale", "again a name");
+    Watched other(kOther);
+    show(kOther, L"other", L"Sam Elsewhere");
+    other.until([](const auto& n) { return n.arrived == 1; });
+    Sleep(400);
+    check(w.now().who == L"Marin Vale", "another program's notification changes no name");
+
+    comesToFront(true);
+    w.until([](const auto& n) { return !n.unread; });
+    check(!w.now().unread && w.now().who.empty(), "the app has been in front: the name is gone");
+    show(kApp, L"seen", L"Ada Brook");
+    Sleep(800);
+    check(w.now().arrived == sent && w.now().who.empty(), "one that arrives while the app is in front leaves none");
+    appInFront = false;
+    sweep();
+    Sleep(500);
+
+    if (!canOpen) return;
+    check(arrives(L"Ben Cole") == L"Ben Cole", "and the next one has its name again");
+    w.part->open();
+    check(!w.now().unread && w.now().who.empty(), "open(): the name is gone at once");
+    Sleep(300);
+    sweep();
+}
+
 // at every step of a piece of news: not yet said, being gathered, being asked for, counted
 void destroyed() {
     const int after[] = { 0, 20, 60, 150, 220, 250, 280, 310, 340, 600 };
@@ -409,6 +467,7 @@ int main(int argc, char** argv) {
         speed();
         inFront();
         opening();
+        names();
         destroyed();
         nothingLeft();
     } catch (const winrt::hresult_error& e) {

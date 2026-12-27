@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <intrin.h>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -103,7 +104,7 @@ struct Run {
 Run run(const Keys& path, int rate, double scale, bool everyReport = false, bool busy = false) {
     Shake shake;
     Run r;
-    const double end = path.back().t + 1, look = everyReport ? 1.0 / rate : .017;
+    const double end = path.back().t + 2.5, look = everyReport ? 1.0 / rate : .017;
     for (double t = 0; t < end; t += look) {
         const Key p = at(path, std::floor(t * rate + 1e-9) / rate);
         shake.pointer(std::round(p.x), std::round(p.y), scale, busy, t);
@@ -165,7 +166,7 @@ void ordinaryUseDoesNot() {
         }
 }
 
-// The fast shake against docs/research/mac-pointer.md; smooth, as agreed, where the Mac steps.
+// The fast shake against docs/research/mac-pointer.md; smooth, as agreed, where the Mac steps, and 2 s before it shrinks.
 void sizeOverTime() {
     test = "size over time";
     const Keys path = shaken(600, .075, 16);
@@ -191,7 +192,7 @@ void sizeOverTime() {
     CHECK(between);                             // no jump straight to 3x
     CHECK(!fell);                               // unbroken shaking only grows it
     WITHIN(most, 0, 1.3);                       // times per 1/60 s; the Mac's fastest shrink frame is 1
-    WITHIN(shrinking - lastTurn, .10, .27);     // Mac: 0.10 to 0.25, plus one look of the program
+    WITHIN(shrinking - lastTurn, 1.98, 2.06);   // the owner's 2 s, plus the looks that see the turn and the end
     WITHIN(gone - shrinking, .06, .17);         // Mac: 0.07 to 0.17
 
     test = "a button takes it away at once";
@@ -204,6 +205,41 @@ void sizeOverTime() {
     CHECK(shake.size(t) > 3);
     shake.pointer(900, 500, 1, true, t);
     CHECK(shake.size(t) == 1);
+}
+
+// Large for 2 s after the shake's last turn. Moving about meanwhile, turning less often than a shake does, changes nothing;
+// shaken again, the 2 s start over.
+void staysAfterwards() {
+    // the size just after the last turn, how far from it until 1.9 s after, and how long after that turn it is 1 again
+    const auto after = [](const Keys& path, double lastTurn) {
+        float held = 0;
+        double off = 0, gone = 0;
+        for (auto [t, s] : run(path, 1000, 1).sizes) {
+            if (t < lastTurn + .15) held = s;
+            else if (t < lastTurn + 1.9) off = std::max(off, (double)std::fabs(s - held));
+            if (t > lastTurn && !gone && s == 1) gone = t - lastTurn;
+        }
+        CHECK(held > 3 && held < Shake::kLargest);   // there is room to grow
+        WITHIN(off, 0, 0);
+        WITHIN(gone, 2.1, 2.18);   // 2 s, the shrink, and two looks: one sees the turn, one the end
+    };
+
+    test = "stays, moved about with a turn every 0.4 s";
+    Keys path = shaken(600, .075, 8);   // the last stroke goes left: on that way first, then to and fro
+    const Key end = path.back();
+    const double lastTurn = path[path.size() - 2].t;
+    for (int i = 0; i < 8; i++) path.push_back({ path.back().t + .4, i % 2 ? end.x : end.x - 300, end.y });
+    after(path, lastTurn);
+
+    test = "stays, shaken again 1 s later";
+    path = shaken(600, .075, 8);
+    const Keys again = shaken(600, .075, 6, path.back().t + 1);
+    path.insert(path.end(), again.begin(), again.end());
+    const Run r = run(path, 1000, 1);
+    double gone = 0;
+    for (auto [t, s] : r.sizes)
+        if (t > 1 && !gone && s == 1) gone = t;
+    WITHIN(gone - path[path.size() - 2].t, 2.1, 2.18);
 }
 
 // ---------- the arrow ----------
@@ -361,6 +397,21 @@ BOOL WINAPI madeRawInput(PCRAWINPUTDEVICE d, UINT, UINT) {
     return TRUE;
 }
 
+// Raw input's reports, made up: the message says where the report lies, and the island's reading of it is this.
+UINT WINAPI madeReport(HRAWINPUT report, UINT, LPVOID data, PUINT, UINT) {
+    if (!report) return (UINT)-1;
+    std::memcpy(data, report, sizeof(RAWINPUT));
+    return sizeof(RAWINPUT);
+}
+RAWINPUT made(USHORT flags, int delta, bool device) {
+    RAWINPUT r{};
+    r.header.dwType = RIM_TYPEMOUSE;
+    r.header.hDevice = device ? (HANDLE)1 : nullptr;   // a precision touchpad has none
+    r.data.mouse.usButtonFlags = flags;
+    r.data.mouse.usButtonData = (USHORT)delta;
+    return r;
+}
+
 // ---------- the Windows part ----------
 HWND pointerWindow() {
     for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, L"CarmonaPointer", nullptr)) != nullptr;) {
@@ -382,7 +433,7 @@ void shakeFor(double howLong) {
 }
 void letRest() {
     moving = Moving::Still;
-    Sleep(800);
+    Sleep(2600);   // the arrow's 2 s and its shrink, then lying still long enough to sleep again
 }
 // the processor time of the thread, in per cent of one core
 double cost(HANDLE thread, double howLong) {
@@ -408,6 +459,73 @@ void listensForReal() {
     }));
 }
 
+// The wheel near the island (13-scroll.md): the area is told, the pointer is made up, and so are the reports.
+struct Step { int delta; bool touchpad; POINT at; };
+void hearsTheWheel() {
+    static const RAWINPUT pad = made(RI_MOUSE_WHEEL, -37, false), notch = made(RI_MOUSE_WHEEL, 120, true),
+                          sideways = made(RI_MOUSE_HWHEEL, 120, true), move = made(0, 0, true);
+    static std::mutex lock;
+    static std::vector<Step> steps;
+    const auto send = [](const RAWINPUT& r) { PostMessageW(pointerWindow(), WM_INPUT, 0, (LPARAM)&r); };
+    const auto count = [] { std::lock_guard held(lock); return steps.size(); };
+    const auto is = [](size_t i, int delta, bool touchpad, long x, long y) {
+        std::lock_guard held(lock);
+        return i < steps.size() && steps[i].delta == delta && steps[i].touchpad == touchpad && steps[i].at.x == x && steps[i].at.y == y;
+    };
+    moving = Moving::Still;
+    atX = 600, atY = 400;
+    BigPointer pointer([](int delta, bool touchpad, POINT at) {
+        std::lock_guard held(lock);
+        steps.push_back({ delta, touchpad, at });
+    });
+    pointer.listenIn({ 500, 300, 700, 500 });
+
+    test = "the wheel: the first step out of rest";
+    CHECK(soon([] { return pointerWindow() && listens; }));
+    CHECK(pointer.hears());
+    send(pad);
+    CHECK(soon([&] { return count() == 1; }));
+    CHECK(is(0, -37, true, 600, 400));
+
+    test = "the wheel: awake in the area";
+    Sleep(60);             // awake, and the timer has looked
+    CHECK(listens && pointer.hears());
+    send(notch), send(pad);
+    CHECK(soon([&] { return count() == 3; }));
+    CHECK(is(1, 120, false, 600, 400) && is(2, -37, true, 600, 400));   // the mouse's and the touchpad's
+    send(sideways), send(move);
+    Sleep(50);
+    CHECK(count() == 3);   // one turn, counted once, and only up and down
+
+    test = "the wheel: outside the area";
+    Sleep(500);            // at rest again
+    send(move);            // the mouse moves
+    atX = 900;
+    CHECK(soon([] { return !listens; }, .1));   // as ever: a fast mouse wakes nobody
+    CHECK(!pointer.hears());
+    send(pad);
+    Sleep(30);
+    CHECK(count() == 3);
+    atX = 610;             // and back, while it is still awake
+    CHECK(soon([] { return listens.load(); }, .1));
+    CHECK(pointer.hears());
+    send(notch);
+    CHECK(soon([&] { return count() == 4; }));
+    CHECK(is(3, 120, false, 610, 400));
+    Sleep(500);
+    atX = 900;             // put there while it rests: it listens as at rest, and the wheel there is nobody's
+    CHECK(listens && !pointer.hears());
+    send(notch);
+    Sleep(50);
+    CHECK(count() == 4);
+
+    test = "the wheel: not allowed";
+    atX = 600;
+    CHECK(soon([&] { return pointer.hears(); }, .1));
+    pointer.allow(false);  // full screen, or paused: the window's own message is the one that counts
+    CHECK(soon([&] { return !pointer.hears(); }, .1));
+}
+
 void theWindowsPart() {
     listensForReal();
     redirect("GetCursorPos", (void*)madePointer);
@@ -419,6 +537,8 @@ void theWindowsPart() {
     redirect("ShowWindow", (void*)madeShow);
     realLayered = (decltype(realLayered))redirect("UpdateLayeredWindow", (void*)countedLayered);
     redirect("RegisterRawInputDevices", (void*)madeRawInput);
+    redirect("GetRawInputData", (void*)madeReport);
+    hearsTheWheel();
     {
         BigPointer pointer;
         test = "at rest";
@@ -778,14 +898,14 @@ int screen() {
         const double stopped = seconds();
         std::printf("heights after the last jump:");
         int last = 0;
-        while (seconds() - stopped < 1 && arrowOnScreen()) {
+        while (seconds() - stopped < 3 && arrowOnScreen()) {
             RECT window{};
             GetWindowRect(pointerWindow(), &window);
             if (window.bottom - window.top != last) std::printf(" %d (%.0f ms)", last = window.bottom - window.top, (seconds() - stopped) * 1000);
             pumpFor(.004);
         }
         std::printf("; gone after %.0f ms\n", (seconds() - stopped) * 1000);
-        WITHIN(seconds() - stopped, .1, .6);
+        WITHIN(seconds() - stopped, 1.9, 2.5);
         pumpFor(.3);
         const int after = pointerFlags();
         std::printf("what Windows says about your pointer: %d before, %d while large, %d after (1 showing, 0 hidden)\n", before, during, after);
@@ -881,6 +1001,7 @@ int main(int argc, char** argv) {
     shakesGrowIt();
     ordinaryUseDoesNot();
     sizeOverTime();
+    staysAfterwards();
     theArrow();
     sheet();
     theWindowsPart();

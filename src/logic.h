@@ -6,14 +6,22 @@
 #include <limits>
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
-    Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
+    Finish, ChooseKey, StopChoosing } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
-// OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for
+// OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
+// HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)
+// Finish: a click on the dictation's wave. ChooseKey, StopChoosing: the menu's "Dictation key".
 // Move: another monitor was chosen (a Menu action, earlier) and the island is only its line now: put it there, then
 // call moved().
 
+// The hand's way from a wheel's delta, up above 0. A touchpad's page follows the fingers, so
+// its delta is turned round, unless the owner has set "Down motion scrolls down": ScrollDirection, 0 or missing: follows.
+constexpr int handWay(int delta, bool touchpad, unsigned long scrollDirection) { return touchpad && !scrollDirection ? -delta : delta; }
+
 class Logic {
 public:
+    struct Box { double l, t, r, b; };
     Logic();
     void music(Music m, bool hasLyrics, double now);          // state from the player
     void track(double pos, double dur, double now);           // position is extrapolated while playing
@@ -22,7 +30,14 @@ public:
     void line(double now);                                    // the lyric line changed
     void sessions(const std::vector<Session>& s, double now);  // `since` must not change while the state does not
     // WhatsApp, told whenever something changed. arrived counts up with each message; unread: not opened since.
-    void chat(unsigned arrived, bool unread, double now);
+    void chat(unsigned arrived, bool unread, double now, const std::wstring& who = {});   // who: of the newest one
+    // A call, told whenever it changes; id 0: none. While it rings it goes over everything else;
+    // accepted, it has the pill for as long as it runs. since and until: as `now`.
+    void call(const Call& c, double now);
+    // Dictation, told whenever its news changes. While there is one the wave is on
+    // screen: in the pill with nothing else on or only the line, else on the circle. One more trouble: a short note.
+    void dictation(const Dictation::News& n, double now);
+    void voice(float level);                                  // 0..1, the newest loudness, as levels()
     // The notes, the timer and the dot, told when something changed. What each does: docs/plan.md, section 2.
     void notice(NoteKind kind, double seconds, double now);   // Power or Headphones: a short note in the pill
     void timer(double seconds, double now);                   // starts one; 0: none
@@ -52,9 +67,13 @@ public:
     void keys(bool ctrl, bool alt, double now);
     bool seeThrough() const { return through_; }
     bool onShape() const;                                     // the pointer is on the pill, the circle or the card
-    // The wheel turned on the island (tell where the pointer is first): a turn tucks it away into the line, one there
-    // or on the pill that comes out brings it back.
-    void wheel(int delta, double now);
+    // The wheel turned on the island or near it (tell where the pointer is first): a turn up tucks it away into the line,
+    // one down there or on the pill that comes out brings it back. delta: the hand's way, see handWay(). touchpad: inside
+    // a swipe a turn round counts from its second step. held: Ctrl, Alt or a mouse button is down, and then only what the
+    // island shows takes the turn.
+    void wheel(int delta, double now, bool touchpad = false, bool held = false);
+    // Where the pointer can be for wheel() to take a turn: near the slim pill, and on what the island shows.
+    Box reach() const;
     // A right click there: the island opens into its menu, in any look, and a second one takes the menu away. demo: with
     // the made-up player's choices. What is chosen comes out of actions() as Menu; a size and the switch leave it open.
     void rightClick(float x, float y, bool demo, double now);
@@ -83,8 +102,7 @@ private:
 
     struct Spring { double x = 0, v = 0, to = 0; };
     enum { W, H, RT, RB, Y, P, LY, LM, Split, Dx, Springs };
-    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Ramps };
-    struct Box { double l, t, r, b; };
+    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Ramps };
 
     // Where everything is heading: the island "as it will be when the motion ends".
     struct Target {
@@ -146,16 +164,30 @@ private:
     Box from_{};                              // what it showed when that began
     bool tucked_ = false;                     // tucked away by the wheel: as in full screen, until the wheel again
     bool gone_ = false;                       // just tucked: moving onto what still shows does not bring it back
+    Box hid_{};                               // near it as the wheel last hid it
     int screens_ = 1, screen_ = 0;            // the monitors, as screens() said
     // Another monitor was chosen: only the line, and not in use, until moved(). asked_: Move is out.
     bool going_ = false, asked_ = false;
     double wheelAt_ = -Never;                 // the wheel's last step
     int steps_ = 0;                           // of a turn that has not made its change yet
     int way_ = 0;                             // of the turn that made the last change: 1, -1, or 0 once the wheel was still
+    int run_ = 0;                             // the way the running turn goes: 1, -1, or 0 once the wheel was still
+    bool against_ = false;                    // a touchpad's last step went the other way, and counted for nothing yet
     bool menu_ = false, demo_ = false;        // the menu is open, and with the demo choices
     bool menuLeft_ = false;                   // it is closing because the pointer left: moving back onto it brings it back
     double size_ = 1;                         // what every length is multiplied by
     std::vector<std::string> kept_;           // the sessions as the Claude card has them until it has closed; empty: no card
+
+    // A call: the one that was last told of, id 0: none, and the one last answered or
+    // declined here, whose ringing card is gone
+    Call call_;
+    unsigned answered_ = 0;
+    bool rang_ = false;                       // the card of a ringing call has the island
+    bool overCall_ = false;                   // the menu was opened from the line while it rang: the card waits for it
+    bool away_ = false;                       // scrolled up: the line, for this call alone
+    bool aside_ = false;                      // a running call was put aside by a click on its circle: it is the circle
+    double deafUntil_ = 0;                    // its card has just gone: until then a click on what came instead does nothing
+    double overAt_ = 0;                       // when an ended call was told of
 
     // Deny and Allow on the open card (docs/plan.md, section 2): the request they answer and what places them,
     // as they have been lying still since restedAt_. over_: what a hardware move since they armed is on.
@@ -164,6 +196,7 @@ private:
         std::wstring ask;
         int lines = 0;
         bool allow = false;
+        int call = 0;                         // of a call's card, request: the call's id; 1: Decline and Accept, 2: mute and hang up
         bool operator==(const Buttons&) const = default;
     };
     Buttons rested_;
@@ -173,11 +206,23 @@ private:
     Buttons buttons() const;                  // what is on the card now
     void arm();                               // after every aim()
 
+    // Dictation, as last told
+    Dictating dictating_ = Dictating::No;
+    unsigned troubles_ = 0;
+    Trouble trouble_ = Trouble::None;
+    bool choosing_ = false;                   // the menu says "Press a key"
+    bool waveMain_ = false;                   // the wave has the pill, and keeps it: what starts meanwhile waits
+    // the stream of loudness, 30 a second, [0] now, and the bars that follow it (or the ripple, while the text is written)
+    float voiceLevel_ = 0, heard_[kVoice] = {};
+    double heardAt_ = 0, writingAt_ = 0, voice_[kVoice] = {};
+
     // WhatsApp
     unsigned arrived_ = 0;                    // as last told
     bool waiting_ = false;                    // a message arrived and WhatsApp has not been opened since
+    std::wstring who_;                        // who wrote the newest, as last told
     double chatSpark_ = -Never;               // its last spark: the next one 5 s later at the earliest
-    double chatAt_ = Never, chatUntil_ = 0;   // its own pill: comes when the spark has run, and is out until then; 0: not out
+    // its own pill: comes when the spark has run, and is out, or waits for its turn, until then; 0: neither
+    double chatAt_ = Never, chatUntil_ = 0;
 
     // the notes
     NoteKind short_ = NoteKind::None;         // Power or Headphones: waits for its turn or has it, until shortUntil_
@@ -225,6 +270,7 @@ private:
     void leave(double now);
     void openUp();
     void closeMenu();                         // by a choice or a second right click
+    void stopChoosing();                      // by another click, or as the menu closes
     void fire(double now);
     double due() const;
     void act(Control c);
@@ -238,8 +284,15 @@ private:
     void dropMeeting() { meetingUntil_ = meetingPill_ = 0, meetingAt_ = Never; }
     // the timer has ended and has not been clicked away
     bool rings() const { return timerTotal_ != 0 && timerEnd_ == Never && timerRest_ == 0; }
+    bool phoneRings() const { return call_.id != 0 && call_.stage == CallStage::Rings && call_.id != answered_ && !off_; }
+    // a call that was accepted has the pill or the circle: it connects, it runs, or "Call ended" stands for its 2 s
+    bool talks() const { return call_.id != 0 && call_.stage != CallStage::Rings && !off_ && (call_.stage != CallStage::Ended || t_ < overAt_ + 2); }
+    bool live() const { return talks() && call_.stage != CallStage::Ended; }
+    bool opens(NoteKind kind) const;          // there is a card behind that note's pill
+    bool repeats() const { return anyNeeds() || rings() || phoneRings(); }   // the spark comes every 5 s
     bool finished() const;                    // the session in front is Done
     Box place() const;                        // the slim pill and its circle
+    Box around() const;                       // what counts as near it, for the wheel
     double share() const;                     // of the circle's room that the pill has given way for
     bool onlyTheLine() const { return full_ || tucked_; }
     bool inside() const;
@@ -247,6 +300,7 @@ private:
     bool wanted(int ramp) const;
     bool moving() const;
     bool waveVisible() const;
+    bool voiceLive() const;                   // the dictation's bars move, or are about to
     bool blueSeen() const;                    // something of a session at work, which pulsates
     void reveal(Tracked& e, double now);
     void comeBack(double now);

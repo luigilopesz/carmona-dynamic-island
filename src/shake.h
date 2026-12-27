@@ -1,5 +1,5 @@
 // When the pointer is being shaken, and how large it is then: the Mac's "shake to locate", with its measured numbers
-// (docs/research/mac-pointer.md). Time comes in as `now`, in seconds; nothing here knows Windows.
+// (docs/research/mac-pointer.md), but for staying large 2 s. Time comes in as `now`, in seconds; nothing here knows Windows.
 #pragma once
 #include <deque>
 
@@ -20,7 +20,8 @@ private:
     Point mark_{};              // where the last step ended
     double dx_ = 0, dy_ = 0;    // that step
     float from_ = 1, to_ = 1;   // the size is on its way from the one to the other since since_
-    double since_ = 0, turned_ = 0;
+    double since_ = 0, turned_ = 0;   // turned_: the last turn that counted
+    double back_ = 0;                 // the last change of direction, counted or not
     bool shaking(double scale) const;
     float shown(double now) const;
     void aim(float size, double now);
