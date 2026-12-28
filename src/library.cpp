@@ -1,10 +1,6 @@
 #include "library.h"
 #include "files.h"
-#include <winsock2.h>
-#include <windows.h>
-#include <bcrypt.h>
-#include <wincrypt.h>
-#include <dpapi.h>
+#include "login.h"
 #include <objbase.h>
 #include <shellapi.h>
 #include <winhttp.h>
@@ -14,7 +10,6 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -23,24 +18,16 @@
 #include <utility>
 #include <vector>
 
-#pragma comment(lib, "bcrypt.lib")
-#pragma comment(lib, "crypt32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "windowsapp.lib")
 #pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "ws2_32.lib")
 
 namespace {
 
 namespace json = winrt::Windows::Data::Json;
 constexpr double Never = std::numeric_limits<double>::infinity();
-constexpr size_t MostAnswer = 256 * 1024, MostVisit = 4096, MostVisitors = 16;
-
-double seconds() {
-    using namespace std::chrono;
-    return duration<double>(steady_clock::now().time_since_epoch()).count();
-}
+constexpr size_t MostAnswer = 256 * 1024;
 
 // ---------------------------------------------------------------- files
 
@@ -54,38 +41,6 @@ std::string clientId(const std::filesystem::path& path) {
     return line.size() == 32 && line.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos ? line : "";
 }
 
-// Encrypted for this Windows user, written beside and then swapped in: a crash leaves the old one or the new one.
-void seal(const std::filesystem::path& to, const std::string& token) {
-    DATA_BLOB in{ static_cast<DWORD>(token.size()), reinterpret_cast<BYTE*>(const_cast<char*>(token.data())) }, out{};
-    if (!CryptProtectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return;
-    std::filesystem::path beside = to;
-    beside += L".new";
-    const HANDLE h = CreateFileW(beside.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-    if (h != INVALID_HANDLE_VALUE) {
-        DWORD n = 0;
-        const bool whole = WriteFile(h, out.pbData, out.cbData, &n, nullptr) && n == out.cbData && FlushFileBuffers(h);
-        CloseHandle(h);
-        if (whole) MoveFileExW(beside.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-    }
-    LocalFree(out.pbData);
-}
-
-// A token goes into a header, a form and a file: printable ASCII without spaces.
-bool token_like(std::string_view s) {
-    return std::all_of(s.begin(), s.end(), [](char c) { return c > ' ' && c <= '~'; });
-}
-
-// What seal() wrote. Nothing: there is no file, or it cannot be had just now. Empty: it is there and is no login.
-std::optional<std::string> unseal(const std::filesystem::path& from) {
-    const auto sealed = slurp(from, 65536);
-    if (!sealed) return {};
-    DATA_BLOB in{ static_cast<DWORD>(sealed->size()), reinterpret_cast<BYTE*>(const_cast<char*>(sealed->data())) }, out{};
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return "";
-    std::string token(reinterpret_cast<char*>(out.pbData), out.cbData);
-    LocalFree(out.pbData);
-    return token_like(token) ? token : "";
-}
-
 // ---------------------------------------------------------------- text
 
 // ASCII only, both ways: addresses, ids and tokens.
@@ -96,50 +51,6 @@ std::string narrow(std::wstring_view s) {
     return out;
 }
 bool alnum(wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); }
-
-std::string encoded(std::string_view s) {
-    std::string out;
-    for (const unsigned char c : s) {
-        if (alnum(c) || c == '-' || c == '.' || c == '_' || c == '~') out += static_cast<char>(c);
-        else out += '%', out += "0123456789ABCDEF"[c >> 4], out += "0123456789ABCDEF"[c & 15];
-    }
-    return out;
-}
-
-// The value of `name` in a query, as it is written there.
-std::string parameter(std::string_view query, std::string_view name) {
-    for (size_t at = 0; at < query.size();) {
-        const size_t end = std::min(query.find('&', at), query.size());
-        const std::string_view one = query.substr(at, end - at);
-        if (one.size() > name.size() && one.starts_with(name) && one[name.size()] == '=') return std::string(one.substr(name.size() + 1));
-        at = end + 1;
-    }
-    return {};
-}
-
-std::string base64url(const BYTE* data, DWORD bytes) {
-    DWORD n = 0;
-    CryptBinaryToStringA(data, bytes, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, nullptr, &n);
-    std::string out(n, '\0');
-    CryptBinaryToStringA(data, bytes, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, out.data(), &n);
-    out.resize(n);
-    std::erase(out, '=');
-    std::replace(out.begin(), out.end(), '+', '-');
-    std::replace(out.begin(), out.end(), '/', '_');
-    return out;
-}
-// empty if Windows has none to give
-std::string random(ULONG bytes) {
-    BYTE b[64];
-    if (BCryptGenRandom(nullptr, b, bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return {};
-    return base64url(b, bytes);
-}
-std::string sha256(std::string_view s) {
-    BYTE hash[32]{};
-    BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(s.data())), static_cast<ULONG>(s.size()), hash,
-               sizeof hash);
-    return base64url(hash, sizeof hash);
-}
 
 // ---------------------------------------------------------------- answers
 
@@ -159,11 +70,7 @@ std::wstring text(const json::IJsonValue& v) {
     return v && v.ValueType() == json::JsonValueType::String ? std::wstring(v.GetString()) : std::wstring();
 }
 // the string, if it can be a token
-std::string secret(const json::IJsonValue& v) {
-    const std::wstring s = text(v);
-    const bool ascii = std::all_of(s.begin(), s.end(), [](wchar_t c) { return c < 128; });
-    return ascii && token_like(narrow(s)) ? narrow(s) : std::string();
-}
+std::string secret(const json::IJsonValue& v) { return asToken(text(v)); }
 
 std::wstring_view trimmed(std::wstring_view s) {
     while (!s.empty() && iswspace(s.front())) s.remove_prefix(1);
@@ -231,40 +138,7 @@ void CALLBACK heard(HINTERNET, DWORD_PTR context, DWORD what, void*, DWORD lengt
     SetEvent(x.done);
 }
 
-// ---------------------------------------------------------------- the login page's way back
-
-struct Visitor {
-    SOCKET socket;
-    double until;
-    std::string in;
-    bool answered = false;
-};
-
-SOCKET listenOn(unsigned short port, unsigned short& got) {
-    const SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    const BOOL mine = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&mine), sizeof mine);
-    sockaddr_in a{};
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);   // this PC only
-    a.sin_port = htons(port);
-    int n = sizeof a;
-    if (bind(s, reinterpret_cast<sockaddr*>(&a), n) || listen(s, 16) || getsockname(s, reinterpret_cast<sockaddr*>(&a), &n)) {
-        closesocket(s);
-        return INVALID_SOCKET;
-    }
-    got = ntohs(a.sin_port);
-    return s;
-}
-
-// One plain line and no more: nothing of the request goes into it.
-void reply(SOCKET s, const char* status, std::string_view line) {
-    const std::string out = std::string("HTTP/1.1 ") + status +
-                            "\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: " +
-                            std::to_string(line.size()) + "\r\n\r\n" + std::string(line);
-    send(s, out.data(), static_cast<int>(out.size()), 0);
-    shutdown(s, SD_SEND);
-}
+// ---------------------------------------------------------------- the login page
 
 void browse(const std::wstring& url) {
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -308,8 +182,7 @@ struct Library::Impl {
 
     std::atomic<Saved> state{ Saved::Off };
     std::atomic<bool> fresh{ false };      // `state` was changed and `changed` has not been told
-    const HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr), wake = CreateEventW(nullptr, FALSE, FALSE, nullptr),
-                 net = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // something came to the login's sockets
+    const HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr), wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     std::mutex mutex;                      // over what follows; never held during a request, a file or `changed`
     std::string client, refresh;
@@ -323,10 +196,7 @@ struct Library::Impl {
     std::string access;
     double accessUntil = 0;
     HINTERNET session = nullptr;
-    SOCKET listener = INVALID_SOCKET;
-    std::vector<Visitor> visitors;
-    std::string verifier, loginState, redirect;
-    double loginUntil = Never;
+    Login way{ setup.visit };       // the login's way back from the browser
 
     std::thread worker;
 
@@ -337,7 +207,6 @@ struct Library::Impl {
         worker.join();
         CloseHandle(stop);
         CloseHandle(wake);
-        CloseHandle(net);
     }
 
     // under `mutex`
@@ -345,7 +214,7 @@ struct Library::Impl {
         if (client.empty()) return Saved::Off;
         if (blocked) return Saved::Unknown;
         if (refresh.empty()) return Saved::Login;
-        if (seconds() < quiet) return Saved::Unknown;
+        if (steadyNow() < quiet) return Saved::Unknown;
         for (const Kept& k : kept)
             if (k.serial == playing.serial) return k.want ? Saved::Yes : Saved::No;
         return Saved::Unknown;
@@ -354,9 +223,9 @@ struct Library::Impl {
     void click(unsigned id) {
         const Saved s = derive();
         if (s == Saved::Login) return void(wantLogin = true);
-        if (s == Saved::Off || blocked || refresh.empty() || seconds() < quiet) return;
+        if (s == Saved::Off || blocked || refresh.empty() || steadyNow() < quiet) return;
         if (id == playing.id && playing.gaveUp) {   // no answer last time: ask again
-            playing.gaveUp = playing.again = false, playing.asks = 0, playing.due = seconds();
+            playing.gaveUp = playing.again = false, playing.asks = 0, playing.due = steadyNow();
             return;
         }
         // the newest track found for that song
@@ -377,9 +246,7 @@ struct Library::Impl {
     }
 
     void run() {
-        WSADATA wsa;
-        WSAStartup(MAKEWORD(2, 2), &wsa);
-        const HANDLE waits[] = { stop, wake, net };
+        const HANDLE waits[] = { stop, wake, way.net };
         bool first = true;
         while (WaitForSingleObject(stop, 0) != WAIT_OBJECT_0) {
             double next = Never;
@@ -389,14 +256,11 @@ struct Library::Impl {
             } catch (...) {   // whatever it is, it takes the "+" and not the program
                 block();
             }
-            const double wait = next - seconds();
+            const double wait = next - steadyNow();
             announce();
             if (wait > 0) WaitForMultipleObjects(3, waits, FALSE, wait == Never ? INFINITE : static_cast<DWORD>(std::ceil(wait * 1000)));
         }
-        endLogin();
-        for (const Visitor& v : visitors) closesocket(v.socket);
         if (session) WinHttpCloseHandle(session);
-        WSACleanup();
     }
 
     void load() {
@@ -413,17 +277,16 @@ struct Library::Impl {
 
     // Does what is due and returns when to be called again if nothing happens.
     double step() {
-        serve();
-        bool read, login;
+        way.serve("Spotify", "Click the + to try again.", [this](const std::string& form) { return traded(form); });
+        bool read, open;
         {
             const std::lock_guard lock(mutex);
             read = std::exchange(newSong, false) && client.empty();
-            login = std::exchange(wantLogin, false) && refresh.empty();   // not if one has worked meanwhile
+            open = std::exchange(wantLogin, false) && refresh.empty();   // not if one has worked meanwhile
         }
         if (read) load();
-        if (login) beginLogin();
-        double next = loginUntil;
-        for (const Visitor& v : visitors) next = std::min(next, v.until);
+        if (open) beginLogin();
+        double next = way.due();
 
         // the next request: a click's first, then what the song needs
         std::optional<Kept> click;
@@ -432,17 +295,17 @@ struct Library::Impl {
             const std::lock_guard lock(mutex);
             publish();   // a wait after a 429 may be over
             if (client.empty() || refresh.empty() || blocked) return next;
-            if (quiet > seconds()) return std::min(next, quiet);
+            if (quiet > steadyNow()) return std::min(next, quiet);
             for (const Kept& k : kept) {
                 if (!k.owed()) continue;
-                if (k.due <= seconds()) {
+                if (k.due <= steadyNow()) {
                     click = k;
                     break;
                 }
                 next = std::min(next, k.due);
             }
             if (!click) {
-                if (playing.due > seconds()) return std::min(next, playing.due);
+                if (playing.due > steadyNow()) return std::min(next, playing.due);
                 song = playing;
             }
         }
@@ -459,7 +322,7 @@ struct Library::Impl {
         for (Kept& k : kept) {
             if (k.serial == click.serial) {
                 if (got == Got::Again && !k.again) {
-                    k.again = true, k.due = seconds() + setup.retry;
+                    k.again = true, k.due = steadyNow() + setup.retry;
                     continue;
                 }
                 if (got == Got::Fine) k.has = click.want;
@@ -485,7 +348,7 @@ struct Library::Impl {
             if (got != Got::Fine) return failed(got);
             playing.again = false;   // each request has its own one more try
             if (track.empty()) {   // at a song change Spotify can still name the old one
-                playing.due = playing.asks < 2 ? seconds() + setup.again[playing.asks] : Never;
+                playing.due = playing.asks < 2 ? steadyNow() + setup.again[playing.asks] : Never;
                 ++playing.asks;
                 return;
             }
@@ -541,11 +404,11 @@ struct Library::Impl {
     }
 
     void exchange(HINTERNET request, Exchange& x, const std::wstring& headers, Reply& out) {
-        const double deadline = seconds() + setup.timeout;
+        const double deadline = steadyNow() + setup.timeout;
         const auto done = [&] {   // waits for the callback; false: it failed, took too long, or the program ends
             const HANDLE waits[] = { x.done, stop, wake };
             for (;;) {
-                const double left = std::max(0.0, deadline - seconds());
+                const double left = std::max(0.0, deadline - steadyNow());
                 const DWORD woke = WaitForMultipleObjects(3, waits, FALSE, static_cast<DWORD>(std::ceil(left * 1000)));
                 if (woke == WAIT_OBJECT_0) return !x.failed;
                 if (woke != WAIT_OBJECT_0 + 2) return false;
@@ -587,7 +450,7 @@ struct Library::Impl {
     void failed(Got got) {
         const bool passing = got == Got::Again || got == Got::Later;
         if (passing && !playing.again) {   // once more: in a while, or as soon as the wait after a 429 is over
-            playing.again = true, playing.due = got == Got::Later ? quiet : seconds() + setup.retry;
+            playing.again = true, playing.due = got == Got::Later ? quiet : steadyNow() + setup.retry;
             return;
         }
         playing.gaveUp = passing;
@@ -610,7 +473,7 @@ struct Library::Impl {
         const bool number = !after.empty() && after.find_first_not_of(L"0123456789") == std::wstring::npos;
         const double wait = number ? std::min(static_cast<double>(wcstoull(after.c_str(), nullptr, 10)), setup.most) : setup.quiet;
         const std::lock_guard lock(mutex);
-        quiet = seconds() + wait;
+        quiet = steadyNow() + wait;
         forget();
         publish();
     }
@@ -622,7 +485,7 @@ struct Library::Impl {
     }
     bool barred() {
         const std::lock_guard lock(mutex);
-        return blocked || seconds() < quiet;
+        return blocked || steadyNow() < quiet;
     }
     // The login is of no use any more: a new one is offered.
     void lose() {
@@ -636,7 +499,7 @@ struct Library::Impl {
     // A request to the API, with an access token that is renewed when it has run out, or once when it is refused.
     Got api(const wchar_t* method, const std::wstring& path, Reply& out) {
         for (bool once = false;; once = true) {
-            if (access.empty() || seconds() >= accessUntil) {
+            if (access.empty() || steadyNow() >= accessUntil) {
                 const Got got = renew();
                 if (got != Got::Fine) return got;
             }
@@ -680,7 +543,7 @@ struct Library::Impl {
         access = next;
         const auto life = member(body, L"expires_in");
         const double length = life && life.ValueType() == json::JsonValueType::Number ? life.GetNumber() : 3600;
-        accessUntil = seconds() + std::clamp(length - 30, 0.0, 86400.0);
+        accessUntil = steadyNow() + std::clamp(length - 30, 0.0, 86400.0);
         if (!lasting.empty()) {
             seal(folder / L"spotify-login.bin", lasting);
             const std::lock_guard lock(mutex);
@@ -693,112 +556,35 @@ struct Library::Impl {
     // ------------------------------------------------------------ login
 
     void beginLogin() {
-        if (listener == INVALID_SOCKET) {
-            verifier = random(64);
-            loginState = random(16);
-            if (verifier.empty() || loginState.empty()) return;
-            unsigned short port = 0;
-            listener = listenOn(setup.port, port);
-            if (listener == INVALID_SOCKET) listener = listenOn(0, port);
-            if (listener == INVALID_SOCKET) return;
-            WSAEventSelect(listener, net, FD_ACCEPT);
-            redirect = "http://127.0.0.1:" + std::to_string(port) + "/callback";
-            loginUntil = seconds() + setup.login;
-        }
         std::string id;
         {
             const std::lock_guard lock(mutex);
             id = client;
         }
-        const std::wstring url = setup.accounts + wide("/authorize?client_id=" + id + "&response_type=code&redirect_uri=" + encoded(redirect) +
-                                                       "&state=" + loginState +
-                                                       "&scope=user-read-currently-playing%20user-library-read%20user-library-modify"
-                                                       "&code_challenge_method=S256&code_challenge=" + sha256(verifier));
-        if (setup.open) setup.open(url);
-        else browse(url);
+        const std::string url = way.page(narrow(setup.accounts) + "/authorize?client_id=" + id +
+                                               "&scope=user-read-currently-playing%20user-library-read%20user-library-modify",
+                                           setup.port, setup.login);
+        if (url.empty()) return;
+        if (setup.open) setup.open(wide(url));
+        else browse(wide(url));
     }
 
-    void endLogin() {
-        if (listener != INVALID_SOCKET) closesocket(listener);
-        listener = INVALID_SOCKET;
-        loginUntil = Never;
-        std::erase_if(visitors, [](const Visitor& v) {
-            if (!v.answered) closesocket(v.socket);
-            return !v.answered;
-        });
-    }
-
-    // The connections to the listener, none of which is waited for.
-    void serve() {
-        ResetEvent(net);
-        const double now = seconds();
-        if (listener != INVALID_SOCKET)
-            for (SOCKET s; (s = accept(listener, nullptr, nullptr)) != INVALID_SOCKET;) {
-                WSAEventSelect(s, net, FD_READ | FD_CLOSE);
-                if (visitors.size() >= MostVisitors) {   // the oldest makes room
-                    closesocket(visitors.front().socket);
-                    visitors.erase(visitors.begin());
-                }
-                visitors.push_back({ s, now + setup.visit });
-            }
-        SOCKET back = INVALID_SOCKET;
-        std::string query;
-        for (size_t i = 0; i < visitors.size();) {
-            Visitor& v = visitors[i];
-            bool gone = now >= v.until;
-            if (!gone && !v.answered) {
-                char buffer[MostVisit];
-                const int n = recv(v.socket, buffer, static_cast<int>(MostVisit - v.in.size()), 0);
-                if (n > 0) v.in.append(buffer, n);
-                else gone = n == 0 || WSAGetLastError() != WSAEWOULDBLOCK;
-                if (!gone && (v.in.find("\r\n\r\n") != std::string::npos || v.in.size() >= MostVisit)) {
-                    // only the first line counts: GET /callback?... with the state this login was given
-                    const std::string_view line = std::string_view(v.in).substr(0, v.in.find("\r\n"));
-                    const size_t end = line.find(' ', 4);
-                    const std::string_view asked = line.starts_with("GET /callback?") && end != std::string_view::npos
-                                                       ? line.substr(14, end - 14)
-                                                       : std::string_view();
-                    if (back == INVALID_SOCKET && listener != INVALID_SOCKET && parameter(asked, "state") == loginState) {
-                        back = v.socket;
-                        query = asked;
-                        visitors.erase(visitors.begin() + i);
-                        continue;
-                    }
-                    reply(v.socket, "404 Not Found", "Not found.");
-                    v.answered = true;
-                }
-            }
-            if (gone) {
-                closesocket(v.socket);
-                visitors.erase(visitors.begin() + i);
-            } else ++i;
-        }
-        if (back != INVALID_SOCKET) finishLogin(back, query);
-        if (now >= loginUntil) endLogin();
-    }
-
-    // The browser is back: the listening ends, the code is traded, and the page says how that went.
-    void finishLogin(SOCKET s, const std::string& query) {
-        const std::string code = parameter(query, "code");
-        const bool clean = std::all_of(code.begin(), code.end(), [](unsigned char c) { return alnum(c) || strchr("-._~%+", c); });
-        endLogin();
+    // The browser is back with a code. True: logged in.
+    bool traded(const std::string& form) {
         access.clear();
         std::string id;
         {
             const std::lock_guard lock(mutex);
             id = client;
         }
-        const bool in = !code.empty() && clean &&
-                        token("grant_type=authorization_code&code=" + code + "&redirect_uri=" + encoded(redirect) + "&client_id=" + id +
-                                  "&code_verifier=" + verifier, true) == Got::Fine;
+        const bool in = token(form + "&client_id=" + id, true) == Got::Fine;
         if (in) {   // the song that is playing has not been asked about
             const std::lock_guard lock(mutex);
             playing.track.clear(), playing.asks = 0, playing.again = playing.gaveUp = false;
-            playing.due = playing.title.empty() ? Never : seconds();
+            playing.due = playing.title.empty() ? Never : steadyNow();
         }
         announce();
-        reply(s, "200 OK", in ? "Done. You can close this tab." : "Not connected. Click the + to try again.");
-        visitors.push_back({ s, seconds() + setup.visit, {}, true });
+        return in;
     }
 };
 
@@ -812,7 +598,7 @@ void Library::song(unsigned id, std::wstring title, std::wstring artist) {
         Playing& p = d->playing;
         if (id == p.id && title == p.title && artist == p.artist) return;
         p = { id, p.serial + 1, std::move(title), std::move(artist) };
-        if (!p.title.empty()) p.due = seconds() + d->setup.settle, d->newSong = true;
+        if (!p.title.empty()) p.due = steadyNow() + d->setup.settle, d->newSong = true;
         d->publish();
     }
     SetEvent(d->wake);

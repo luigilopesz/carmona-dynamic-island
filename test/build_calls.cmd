@@ -10,7 +10,7 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 if not exist build\calls mkdir build\calls
 rc /nologo /fo build\calls\island.res src\island.rc || exit /b 1
 set /p LINK=<src\link.txt
-cl @src\cl.rsp /MP4 /Fobuild\calls\ /Febuild\calls\calls_test.exe src\app.cpp src\asks.cpp src\assistant.cpp src\calls.cpp src\claude.cpp src\demo.cpp src\dictation.cpp src\hands.cpp src\keys.cpp src\library.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\post.cpp src\render.cpp src\ring.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\update.cpp src\whatsapp.cpp src\window.cpp test\calls_test.cpp /link build\calls\island.res || exit /b 1
+cl @src\cl.rsp /MP4 /Fobuild\calls\ /Febuild\calls\calls_test.exe src\app.cpp src\asks.cpp src\assistant.cpp src\calls.cpp src\claude.cpp src\demo.cpp src\dictation.cpp src\hands.cpp src\keys.cpp src\library.cpp src\login.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\post.cpp src\render.cpp src\ring.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\update.cpp src\whatsapp.cpp src\window.cpp test\calls_test.cpp /link build\calls\island.res || exit /b 1
 if "%~1"=="build" exit /b 0
 build\calls\calls_test.exe %*
 if errorlevel 1 exit /b 1

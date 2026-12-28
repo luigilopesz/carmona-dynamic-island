@@ -82,7 +82,7 @@ struct App {
     std::function<void(bool)> restCalls;                     // the island is paused: WhatsApp's window is its own, and comes back
     std::function<void(bool)> allowPointer;                  // the big pointer on or off; empty: there is none
     std::function<void(const wchar_t*)> openPage;            // the API keys page's Get: in the browser
-    std::function<void(int)> anew;                           // Spotify's Client ID (2) or the calendar's address (3) changed
+    std::function<void()> anew;                              // Spotify's Client ID changed
     std::function<void()> checkUpdate;                       // the menu's update row, clicked
     std::filesystem::path self;                              // this program's file as it was at the start: what an update replaces
     bool updated = false;                                    // a newer one is in its place: the island quits, and main starts it

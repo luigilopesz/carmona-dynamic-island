@@ -13,8 +13,6 @@ namespace json = winrt::Windows::Data::Json;
 
 namespace {
 
-constexpr size_t MostAnswer = 256 * 1024;
-
 double seconds() {
     LARGE_INTEGER t, per;
     QueryPerformanceCounter(&t);
@@ -74,7 +72,7 @@ Key::Is Key::read(const wchar_t* name) {
 }
 
 Reply post(const std::wstring& api, const wchar_t* path, std::initializer_list<std::wstring_view> headers, std::string body,
-           double within, HANDLE quit) {
+           double within, HANDLE quit, size_t most) {
     Reply out;
     URL_COMPONENTS u{ sizeof u };
     u.dwHostNameLength = static_cast<DWORD>(-1);
@@ -118,7 +116,7 @@ Reply post(const std::wstring& api, const wchar_t* path, std::initializer_list<s
                     out.status = status;
                     break;
                 }
-                if (out.body.size() + x->read > MostAnswer) break;   // too much to be an answer
+                if (out.body.size() + x->read > most) break;   // too much to be an answer
                 out.body.append(x->buffer, x->read);
             }
         SecureZeroMemory(lines.data(), lines.size() * sizeof(wchar_t));

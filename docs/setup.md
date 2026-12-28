@@ -11,7 +11,7 @@ Two minutes for the island itself. Everything after that is optional, and you ca
 | [5. Dictation](#5-dictation) | Hold a key, speak, and the text is typed | a Groq key | 3 min |
 | [6. The assistant](#6-the-assistant) | Ask about your screen, or let it click for you | a Groq key and a Claude key | 5 min |
 | [7. The "+"](#7-the--that-saves-a-song) | Saves the song that plays | Spotify Premium | 5 min |
-| [8. Meetings](#8-meetings) | Your next Google Calendar meeting | a Google account | 5 min |
+| [8. Meetings](#8-meetings) | Your next Google Calendar meeting | a Google account | 1 min |
 
 Also here: [bringing it up to date](#bring-it-up-to-date), [when something does not work](#when-something-does-not-work) and [taking it off again](#take-it-off-again).
 
@@ -102,10 +102,10 @@ The island shows who wrote. The message itself it neither shows nor reads.
 
 ## 4. API keys
 
-The dictation, the assistant, the "+" and the meetings use services that want to know who is asking. Each one gives you a key, and all of them go in the same way, with no typing and no hidden files:
+The dictation, the assistant and the "+" use services that want to know who is asking. Each one gives you a key, and all of them go in the same way, with no typing and no hidden files:
 
 <div align="center">
-<img src="readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, Calendar is still empty, with the buttons Get and Paste">
+<img src="readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, and Calendar has its Connect button">
 </div>
 
 1. **Right-click the island, API keys.**
@@ -125,7 +125,7 @@ A Groq or Claude key is tried at once, which costs nothing: **Works** means just
 
 **Remove**, clicked twice, takes one out again.
 
-**Where they are:** the Groq and the Claude key lie in Windows' own Credential Manager, encrypted for your account. The Client ID of Spotify and the calendar's address are files in `%USERPROFILE%\.dynamic-island`. The island never shows a key, writes it into no log, and sends it to nobody but the service it belongs to. Treat them like passwords anyway.
+**Where they are:** the Groq and the Claude key lie in Windows' own Credential Manager, encrypted for your account. The Client ID of Spotify is a file in `%USERPROFILE%\.dynamic-island`; so are your sign-ins at Spotify and Google, encrypted for your Windows account. The island never shows a key, writes it into no log, and sends it to nobody but the service it belongs to. Treat them like passwords anyway.
 
 ---
 
@@ -191,7 +191,24 @@ About every six months Spotify asks again: click the "+" and approve.
 
 ## 8. Meetings
 
-You put a small script into your own Google account, and the island asks it for your next meetings. It never sees your password. [The steps, one by one](calendar/README.md).
+1. Right-click the island, **API keys**, and press **Connect** at Calendar.
+2. Your browser opens Google's own sign-in. Choose the account whose calendar you want to see.
+3. Google says that it **hasn't verified this app**: this is a small free program, and Google has not looked at it yet. Press **Advanced**, then **Go to Dynamic Island for Windows (unsafe)**.
+4. Press **Continue** or **Allow**. The island says "Calendar connected".
+
+From ten minutes before a meeting the island now shows it. The arrow on its card joins a Google Meet, Zoom or Teams call, or else opens your calendar.
+
+- **What it may see:** the events of calendars you own, and nothing else in your account. It can change nothing. It asks Google itself, for the next 24 hours of your main calendar, and shows no all-day events and none you declined.
+- **Your password** goes to Google only; the island never sees it.
+- **To end it:** **Remove** at Calendar, clicked twice. That also takes the island off the list in your [Google account](https://myaccount.google.com/connections).
+- A work or school account may not allow it. That is for whoever looks after the account to decide.
+- **Built the island yourself?** Google wants a key with every sign-in, and only the ready-made `island.exe` carries it: in yours, **Connect** opens this page. Use the ready-made one, or register your own desktop app at Google and put its ID into `src/meetings.cpp` and its secret into `src/google_secret.h`:
+
+  ```cpp
+  inline constexpr const char* kGoogleSecret = "your secret";
+  ```
+
+[What the island does with your calendar](privacy.md), in plain words.
 
 ---
 
@@ -223,12 +240,13 @@ If you build it yourself: quit the island, `git pull`, then `.\build.cmd`.
 | "Groq limit reached", "Claude limit reached" | Too much in a short time. Wait a little |
 | "No API credit left" | [The assistant needs credit](#6-the-assistant) at the Claude Console |
 | "Microphone is blocked" | Windows' **Settings**, **Privacy & security**, **Microphone**: let desktop apps use it |
+| Calendar says "Connect again" | Google has ended the sign-in, for example because you took the island off your account's list. Press **Connect** |
 | The assistant says "This one is yours to click" | It thinks the button pays, signs in, installs or permits something. Click it yourself |
 | The island is in the way | Scroll up on it, or hold <kbd>Ctrl</kbd> to click through it |
 
 ## Take it off again
 
-1. Right-click the island: switch **Start with Windows** off, take out your keys under **API keys**, then **Quit**.
+1. Right-click the island: switch **Start with Windows** off, take out your keys and the calendar under **API keys**, then **Quit**.
 2. Delete `C:\Program Files\Dynamic Island` (or where you put it) and, if you added it, `%USERPROFILE%\.claude\skills\dynamic-island`.
 3. Delete `%USERPROFILE%\.dynamic-island`: your settings, saved lyrics and what your Claude sessions were doing.
 

@@ -1350,17 +1350,17 @@ struct Renderer::Impl {
                     appLogo(dc, k.call.app, 10, 8.35f, 20);
                     if (ended) html(dc, L"Call ended", name, 38, 8.2f + name.baseline, 0xffffff);
                     break;
-                case NoteKind::Trouble: case NoteKind::Updated: {   // words alone, in the middle
-                    const bool anew = f.note == NoteKind::Updated;
-                    const wchar_t* const words = anew ? L"Updated to " L"" ISLAND_VERSION : troubleWords(f.trouble, f.helpTrouble);
-                    html(dc, words, name, ((anew ? 193 : wide) - textWidth(words, name)) / 2, 8.2f + name.baseline, 0xffffff);
+                case NoteKind::Trouble: case NoteKind::Updated: case NoteKind::Connected: {   // words alone, in the middle
+                    const wchar_t* const words = f.note == NoteKind::Updated ? L"Updated to " L"" ISLAND_VERSION
+                                                 : f.note == NoteKind::Connected ? L"Calendar connected" : troubleWords(f.trouble, f.helpTrouble);
+                    html(dc, words, name, ((f.note == NoteKind::Trouble ? wide : 193.f) - textWidth(words, name)) / 2, 8.2f + name.baseline, 0xffffff);
                     break;
                 }
                 default: break;
             }
         });
         markDrawn = looks;
-        const bool alone = f.note == NoteKind::Trouble || f.note == NoteKind::Updated;
+        const bool alone = f.note == NoteKind::Trouble || f.note == NoteKind::Updated || f.note == NoteKind::Connected;
         noteEnd.v.IsVisible(f.note != NoteKind::Power && !alone && !(headphones && k.devicePercent < 0));
         if (alone) return;
         if (headphones) {
@@ -1814,9 +1814,8 @@ struct Renderer::Impl {
         // the slim pill and the circle
         nameW = textWidth(who, name);
         stateW = textWidth(state, name);
-        // with a pin, what the others say is a dot on the logo, as an app's badge: orange they ask, green they have finished
-        const bool pinned = std::any_of(k.sessions.begin(), k.sessions.end(), [](const Session& of) { return of.pinned; });
-        const ClaudeState others_ = pinned ? urgent(k.sessions, 1) : ClaudeState::Working;
+        // what those below the top one say is a dot on the logo, as an app's badge: orange they ask, green they have finished
+        const ClaudeState others_ = urgent(k.sessions, 1);
         put(mark, 10, 6, 24, 23, [&](ID2D1DeviceContext* dc) {
             svg(dc, 10, 8.35f, 20, 20, "20 20", burst());
             if (others_ == ClaudeState::Working) return;
@@ -1892,24 +1891,26 @@ struct Renderer::Impl {
             });
             const wchar_t* const names[kKeys] = { L"Groq", L"Claude", L"Spotify", L"Calendar" };
             const wchar_t* const unset[kKeys] = { L"For your voice", L"For the assistant", L"For the \x201C+\x201D", L"For meetings" };
-            const wchar_t* const copy[kKeys] = { L"Copy the key first", L"Copy the key first", L"Copy the ID first", L"Copy the address first" };
+            const wchar_t* const copy[kKeys] = { L"Copy the key first", L"Copy the key first", L"Copy the ID first", L"" };   // the calendar: no Paste
             for (int i = 0; i < kKeys; i++) {
                 const float y = 56 + 54.f * i;
                 const KeyLine l = p.line[i];
                 // in the order of KeyLine
-                const wchar_t* const under[] = { unset[i], L"Checking\x2026", L"Works", L"Saved", L"Set in Windows", copy[i], L"Not accepted", L"Needs one workspace" };
+                const wchar_t* const under[] = { unset[i], L"Checking\x2026", i == kCalendarKey ? L"Connected" : L"Works", L"Saved", L"Set in Windows",
+                    L"Finish in the browser", L"Not connected", L"Connect again", copy[i], L"Not accepted", L"Needs one workspace" };
                 put(keyWord[i].pic[0], x0, y, 168, 54, [&](ID2D1DeviceContext* dc) {
                     html(dc, names[i], lyric, x0 + 23.5f, middle(lyric, y + 8, 20), 0xffffff);
                     float x = x0 + 23.5f;
                     if (l == KeyLine::Works) bent(dc, { x + 1, y + 38 }, { x + 4, y + 41 }, { x + 9.5f, y + 34.5f }, 0x30d158), x += 14;
                     html(dc, under[static_cast<int>(l)], small_, x, middle(small_, y + 30, 16),
-                         l == KeyLine::Copy ? 0xffffff : l >= KeyLine::Refused ? 0xff9f0a : 0x808080);
+                         l == KeyLine::Copy ? 0xffffff : l == KeyLine::Failed || l == KeyLine::Ended || l >= KeyLine::Refused ? 0xff9f0a : 0x808080);
                 });
                 for (Button* b : { &keyGet[i], &keyDo[i] }) {
                     const MenuBox r = keysBox(b->is, p.line);
                     b->node.IsVisible(r.w > 0);
                     if (r.w <= 0) continue;
-                    const wchar_t* const word = b == &keyGet[i] ? L"Get" : !hasRemove(l) ? L"Paste" : p.sure == i ? L"Sure?" : L"Remove";
+                    const wchar_t* const word = b == &keyGet[i] ? L"Get" : hasRemove(l) ? (p.sure == i ? L"Sure?" : L"Remove")
+                                                : i == kCalendarKey ? L"Connect" : L"Paste";
                     put(b->pic[0], x0 + r.x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
                         dc->FillRoundedRectangle({ { x0 + r.x, r.y, x0 + r.x + r.w, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0x3a3a3c).get());
                         html(dc, word, lyric, x0 + r.x + (r.w - textWidth(word, lyric)) / 2, middle(lyric, r.y, r.h), 0xffffff);

@@ -72,7 +72,7 @@ const fs::path folder = fs::absolute(L"build\\claude\\sessions");
 
 struct File {
     std::string id = "s1", status = "busy", ask, waitingFor, entry = "cli", host, project = "lantern-shop";
-    bool finished = false;
+    bool finished = false, resting = false;
     int asks = 0;
     DWORD pid = 0;
     double ago = 0;            // seconds since this status began
@@ -98,6 +98,7 @@ std::string json(const File& f) {
                       ",\"since\":" + std::to_string(f.since ? f.since : at - static_cast<long long>(f.ago * 1000)) +
                       ",\"at\":" + std::to_string(at);
     if (!f.host.empty()) out += ",\"host\":" + quoted(f.host);
+    if (f.resting) out += ",\"resting\":true";
     if (f.pid) out += ",\"pid\":" + std::to_string(f.pid);
     if (!f.waitingFor.empty()) out += ",\"waitingFor\":" + quoted(f.waitingFor);
     if (!f.ask.empty()) out += ",\"ask\":" + quoted(f.ask);
@@ -329,6 +330,17 @@ void done() {
     }
     check(!wasDone && s && s->state == ClaudeState::Working, "idle for a moment between two pieces of work is never Done");
     check(s && s->since == second, "and since does not move for it");
+
+    // answered, while an agent of its still works: a finish, though the session says busy
+    put({ .finished = true });
+    pause(1200);
+    all = island.now();
+    s = find(all, "s1");
+    const bool without = s && s->state == ClaudeState::Working;
+    put({ .finished = true, .resting = true });
+    from = seconds();
+    const bool rests = island.until(shows("s1", ClaudeState::Done), 2000);
+    check(without && rests && seconds() - from > .9, "busy and finished is Working; resting, it is Done after its second");
 
     // a wait that follows a wait is a new one; the same wait written again is not
     const long long asked = wallMs() - 20000;

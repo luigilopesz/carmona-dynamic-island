@@ -1,5 +1,8 @@
 # build output
 build/
 
+# the client "secret" of the island's sign-in at Google: it is compiled in where the file is
+src/google_secret.h
+
 # raw research: holds details about this PC, keep it off GitHub
 docs/research/*.json

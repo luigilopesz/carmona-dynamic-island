@@ -1078,15 +1078,14 @@ void whatCountsAsAKey() {
         { 1, L"gsk_" + k, L"" },
         { 2, id, id }, { 2, L"\t" + id + L"\n", id }, { 2, id.substr(1), L"" }, { 2, id + L"0", L"" }, { 2, L"g" + id.substr(1), L"" },
         { 2, L"0123456789ABCDEF0123456789ABCDEF", L"" },
-        { 3, at, at }, { 3, L"\"" + at + L"\"", at }, { 3, L"http://script.google.com/x/exec", L"" }, { 3, L"https://script.google.com/x/dev", L"" },
-        { 3, L"https://script.google.com.example/exec", L"" }, { 3, L"https://script.google.com/a b/exec", L"" }, { 3, id, L"" } };
+        { 3, at, L"" }, { 3, id, L"" } };   // the calendar takes nothing from the clipboard: it has Connect
     std::string wrong;
     for (const Case& c : cases) {
         Key out;
         wcscpy_s(out.text, L"before");
         if (asKey(c.i, c.given, out) != !c.taken.empty() || out.text != c.taken) wrong += " " + std::to_string(&c - cases);
     }
-    check(wrong.empty(), "what counts as a key, a Client ID and an address" + (wrong.empty() ? "" : "; wrong:" + wrong));
+    check(wrong.empty(), "what counts as a key and a Client ID" + (wrong.empty() ? "" : "; wrong:" + wrong));
 }
 
 // The tests' own place in the Credential Manager, with a made-up key, taken out again however the test ends.

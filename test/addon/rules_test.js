@@ -100,7 +100,7 @@ test('the file says what the session does, in the agreed shape', async () => {
   await e.state('waiting', 'permission prompt')
   const { since, at, ...rest } = e.file()
   assert.deepStrictEqual(rest, { v: 1, session: 'first', project: 'lantern-shop', entry: 'cli',
-    status: 'waiting', waitingFor: 'permission prompt', finished: false, ask: 'echo hi', asks: 1, answer: '' })
+    status: 'waiting', waitingFor: 'permission prompt', finished: false, resting: false, ask: 'echo hi', asks: 1, answer: '' })
   assert.ok(since >= before && at >= since)
   assert.deepStrictEqual([...e.files.keys()], [`${FOLDER}\\first.json`], 'nothing left beside it')
 })
@@ -472,6 +472,49 @@ test('the answer is the main conversation\'s, only of a turn that answered, and 
   await work(e, () => e.fire('classic.Interrupt', { reason: 'permission_denied' }), () => e.said('refused'))
   await e.state('idle')
   assert.strictEqual(e.file().answer, '')
+})
+
+test('answered while the background work goes on: resting until the next turn; an idle after it is the same finish', async () => {
+  const e = await engine()
+  const later = () => new Promise(ok => setTimeout(ok, 15))
+  const now = () => { const f = e.file(); return [f.status, f.finished, f.resting, f.answer] }
+  await work(e)
+  const began = e.file().since
+  await later()
+  await e.said('Done.')
+  assert.deepStrictEqual(now(), ['busy', true, true, 'Done.'])
+  const answered = e.file().since
+  assert.ok(answered > began, 'since it answered')
+  await later()
+  await e.fire('turn.start', {})
+  await e.settle()
+  assert.deepStrictEqual(now(), ['busy', false, false, ''])
+  assert.ok(e.file().since > answered, 'work begins anew')
+  await e.said('All of it.')
+  const { since } = e.file()
+  await later()
+  await e.state('idle')
+  assert.deepStrictEqual([...now(), e.file().since], ['idle', true, false, 'All of it.', since])
+})
+
+test('a question, an interrupt or a refusal ends the rest, and the answer is not finished a second time', async () => {
+  const e = await engine()
+  await work(e, () => e.said('Done.'))
+  await e.ask('Bash', { command: 'an agent\'s' })
+  await e.state('waiting', 'permission prompt')
+  assert.deepStrictEqual([e.file().status, e.file().resting], ['waiting', false])
+  await e.state('busy')
+  assert.deepStrictEqual([e.file().finished, e.file().resting], [false, false])
+  await e.state('idle')
+  assert.strictEqual(e.file().finished, false)
+  for (const stop of [() => e.fire('classic.Interrupt', { reason: 'stop' }), () => e.said('no', 'refusal')]) {
+    await work(e, () => e.said('Done.'))
+    assert.strictEqual(e.file().resting, true)
+    await stop()
+    await e.settle()
+    assert.deepStrictEqual([e.file().finished, e.file().resting], [false, false])
+    await e.state('idle')
+  }
 })
 
 test('the limits go into the file with the time they were heard', async () => {

@@ -149,11 +149,9 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
         }
         updater->start();
     };
-    anew = [this, news](int i) {   // it begins again, so that the new one works at once
-        if (i == 2) {
-            std::thread([old = std::move(library)] {}).detach();   // the old one ends beside the drawing
-            library = std::make_unique<Library>(folder, news);
-        } else meetings = std::make_unique<Meetings>(seconds, news, folder);
+    anew = [this, news] {   // the "+" begins again, so that a new Client ID works at once
+        std::thread([old = std::move(library)] {}).detach();   // the old one ends beside the drawing
+        library = std::make_unique<Library>(folder, news);
     };
     texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     whatsapp = std::make_unique<WhatsApp>(news);
@@ -272,14 +270,23 @@ void App::act(const Action& a, double now) {
         case Action::Menu: pick(a.item, now); break;
         case Action::GetKey: if (openPage) openPage(kGetPages[a.request]); break;
         case Action::CheckUpdate: if (checkUpdate) checkUpdate(); break;
+        case Action::Connect:   // the calendar's: the browser comes. Made up (--demo): connected at once
+            if (meetings) meetings->connect();
+            else logic.apiKey(kCalendarKey, KeyLine::Works, now), logic.notice(NoteKind::Connected, 5, now);
+            break;
         case Action::PasteKey: case Action::RemoveKey: {
             const int i = static_cast<int>(a.request);
             const bool paste = a.kind == Action::PasteKey;
+            if (i == kCalendarKey) {   // only its Remove comes here
+                if (meetings) meetings->disconnect();
+                logic.apiKey(i, KeyLine::None, now);
+                break;
+            }
             // made up (--demo): whatever is pasted is good
             const KeyLine is = apiKeys ? (paste ? apiKeys->paste(i, window.input()) : apiKeys->remove(i))
                              : !paste ? KeyLine::None : i < 2 ? KeyLine::Works : KeyLine::Saved;
             logic.apiKey(i, is, now);
-            if (anew && i >= 2 && is != KeyLine::Copy) anew(i);
+            if (anew && i == 2 && is != KeyLine::Copy) anew();
             break;
         }
         case Action::Ring: if (ring) ring(); break;
@@ -405,6 +412,8 @@ void App::tell(double now) {
         logic.shot(n.arrived, n.waiting, now);
     }
     if (meetings) {
+        logic.apiKey(kCalendarKey, meetings->line(), now);
+        if (meetings->came()) logic.notice(NoteKind::Connected, 5, now);
         const Meetings::Next n = meetings->now();
         if (!n.id.empty()) {   // with none, the last one's words stay while its note goes
             const long long wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -585,7 +594,8 @@ void App::rightClick(int x, int y) {
     const POINTFLOAT at = window.local({ x, y });
     const double now = seconds();
     if (apiKeys)   // as they lie now, for the API keys page
-        for (int i = 0; i < kKeys; ++i) logic.apiKey(i, apiKeys->line(i), now);
+        for (int i = 0; i < kCalendarKey; ++i) logic.apiKey(i, apiKeys->line(i), now);
+    if (meetings) logic.apiKey(kCalendarKey, meetings->line(), now);
     logic.rightClick(at.x, at.y, content.menu.demo, now);
     pointing = dirty = true;
 }

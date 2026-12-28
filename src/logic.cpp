@@ -66,7 +66,7 @@ bool inBox(double x, double y, double left, double top, double w, double h, doub
     return dx * dx + dy * dy <= r * r;
 }
 
-int rank(ClaudeState s) { return s == ClaudeState::Needs ? 0 : s == ClaudeState::Done ? 1 : 2; }
+int rank(ClaudeState s) { return s == ClaudeState::Needs ? 0 : 1; }   // finished and at work: the newest first
 // the buttons that answer somebody: armed, they take the hand alone
 bool answers(Control c) {
     return c == Control::Allow || c == Control::Deny || c == Control::Decline || c == Control::Accept || c == Control::CallMute || c == Control::HangUp ||
@@ -82,7 +82,7 @@ int whose(Control c) {
 }
 
 // borrows the pill, never a circle or card
-bool isShort(NoteKind k) { return k == NoteKind::Power || k == NoteKind::Headphones || k == NoteKind::Trouble || k == NoteKind::Updated; }
+bool isShort(NoteKind k) { return k == NoteKind::Power || k == NoteKind::Headphones || k == NoteKind::Trouble || k == NoteKind::Updated || k == NoteKind::Connected; }
 // looking for a newer island has ended, and the menu's row says how
 bool ended(Updating u) { return u >= Updating::UpToDate && u <= Updating::NotAllowed; }
 bool hasCard(NoteKind k) { return k == NoteKind::Timer || k == NoteKind::Meeting; }
@@ -198,7 +198,8 @@ void Logic::sessions(const std::vector<Session>& list, double now) {
         if (entered) {
             if (moved) e.takeUntil = e.owed = 0;  // leaving a state ends its alert at once
             e.revealAt = Never;
-            e.dismissed = false;
+            // over before the island started: as if cleared with OK
+            e.dismissed = session.state == ClaudeState::Done && session.since < born_;
             e.missed = calls(e) && (off_ || onlyTheLine());
             if (!off_ && calls(e)) {
                 sparkAt_ = now;
@@ -1075,6 +1076,11 @@ void Logic::act(Control c) {
             break;
         case Control::Do0: case Control::Do1: case Control::Do2: case Control::Do3: {
             const int i = static_cast<int>(c) - static_cast<int>(Control::Do0);
+            if (i == kCalendarKey && !hasRemove(page().line[i])) {   // Connect: the browser comes
+                ask(Action::Connect);
+                closeMenu();
+                break;
+            }
             if (!hasRemove(page().line[i])) ask(Action::PasteKey);
             else if (keys_.sure != i) {   // the first click only asks "Sure?", for 3 s
                 keys_.sure = i, sureUntil_ = t_ + 3;
@@ -1583,6 +1589,7 @@ void Logic::fire(double now) {
 
 // Timers split the way, so a late caller sees the same motion as one that woke exactly on time.
 void Logic::advance(double now) {
+    born_ = std::min(born_, now);
     // the PC slept or the loop was held up: one spark now and the rhythm from here, the missed ones stay missed
     if (now - repeatAt_ > Late) repeatAt_ = now;
     if (now - timerEnd_ > Late) timerEnd_ = now;   // and a timer that ran out meanwhile ends now: its rhythm starts here too

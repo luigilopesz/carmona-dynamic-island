@@ -30,6 +30,7 @@ type Session = {
   since: number // when `status` began
   finished: boolean // a turn of the main conversation ran to its end since work last began
   stopped: boolean // the turn under way was interrupted, or a permission in it refused
+  resting: boolean // the main conversation has answered, and the session is busy with its background work only
   ended: string // the id /clear left behind: it is told of once more
   queue: Promise<unknown> // the writes, one after the other
 }
@@ -152,7 +153,7 @@ function after(s: Session, work: () => Promise<unknown>) {
 function tell($: EngineInterface, s: Session) {
   const waiting = s.status === 'waiting'
   const state = {
-    status: s.status, waitingFor: s.waitingFor, finished: s.finished,
+    status: s.status, waitingFor: s.waitingFor, finished: s.finished, resting: s.resting,
     ask: (waiting && [...s.asks.values()][0]) || '', asks: waiting ? s.asks.size : 0, since: s.since,
     answer: s.finished ? s.answer : '', limits: s.limits,
   }
@@ -180,7 +181,7 @@ function answered($: EngineInterface, s: Session, call: string | undefined) {
 export const register: Register = on => {
   const s: Session = {
     asks: new Map(), calls: new Map(), answer: '', status: 'idle', waitingFor: '', since: Date.now(),
-    finished: false, stopped: false, ended: '', queue: Promise.resolve(),
+    finished: false, stopped: false, resting: false, ended: '', queue: Promise.resolve(),
   }
 
   on('session.state', ($, e, next) => {
@@ -189,8 +190,12 @@ export const register: Register = on => {
       if (e.status !== s.status) {
         if (s.status === 'waiting') s.asks.clear() // answered, whatever the answer was
         if (s.status === 'idle') s.finished = false // work begins
+        // a question after the answer: what follows is work, and that answer is not finished a second time
+        if (s.resting && e.status === 'waiting') s.finished = false
+        // the background work ended by itself: the finish stays the one it was
+        if (!(s.resting && e.status === 'idle')) s.since = Date.now()
+        s.resting = false
         s.status = e.status
-        s.since = Date.now()
       }
       s.waitingFor = e.waitingFor ?? ''
       tell($, s)
@@ -265,13 +270,17 @@ export const register: Register = on => {
     if (!e.agentId) {
       s.stopped = false
       s.answer = ''
+      s.finished = false
+      if (s.resting) s.since = Date.now()
+      s.resting = false
+      tellUnlessAnswered($, s)
     }
     return next(e)
   })
   // A refused permission ends the turn as an answer does; only this tells the two apart.
   on('classic.Interrupt', ($, e, next) => {
     s.stopped = true
-    s.finished = false
+    s.finished = s.resting = false
     tellUnlessAnswered($, s)
     return next(e)
   })
@@ -279,6 +288,9 @@ export const register: Register = on => {
     if (!e.agentId) {
       s.finished = !s.stopped && !e.isAborted && e.reason !== 'refusal'
       s.answer = s.finished && e.reason === 'answer' ? start(e.answer ?? '') : ''
+      // answered while busy: from now only the background work goes on, and the island takes it for finished
+      s.resting = s.finished && s.status === 'busy'
+      if (s.resting) s.since = Date.now()
       tellUnlessAnswered($, s)
     }
     return next(e)
@@ -288,7 +300,7 @@ export const register: Register = on => {
     s.ended = e.sessionId
     s.asks.clear()
     for (const call of s.calls.keys()) over(s, call)
-    s.finished = false
+    s.finished = s.resting = false
     // The one write Claude Code waits for: without it the file could outlive the program.
     await after(s, () => remove($, e.sessionId))
     return next(e)

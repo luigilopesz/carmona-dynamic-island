@@ -121,17 +121,17 @@ cd carmona-dynamic-island
 | [Dictation](docs/setup.md#5-dictation) | a Groq key |
 | [The assistant](docs/setup.md#6-the-assistant) | a Groq key and a Claude key |
 | [The "+" that saves a song](docs/setup.md#7-the--that-saves-a-song) | an app of your own at Spotify, and Premium |
-| [Meetings](docs/setup.md#8-meetings) | a small script in your own Google account |
+| [Meetings](docs/setup.md#8-meetings) | a click on **Connect** and Google's own sign-in |
 
 Only curious? Start it as `island.exe --demo`: it plays made-up songs and Claude sessions, without Spotify.
 
 ### Your keys: pasted, not typed
 
 <div align="center">
-<img src="docs/readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, Calendar is still empty, with the buttons Get and Paste">
+<img src="docs/readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, and Calendar has its Connect button">
 </div>
 
-Right-click the island, **API keys**. **Get** opens the page where a key is made, **Paste** takes it from the clipboard, and the island tries it at once and says whether it works. No hidden files, no environment variables. The Groq and the Claude key lie encrypted in Windows' own Credential Manager, and the island never shows them again.
+Right-click the island, **API keys**. **Get** opens the page where a key is made, **Paste** takes it from the clipboard, and the island tries it at once and says whether it works. No hidden files, no environment variables. The Groq and the Claude key lie encrypted in Windows' own Credential Manager, and the island never shows them again. Google Calendar needs no key: **Connect** opens Google's own sign-in.
 
 ## Is it for you?
 
@@ -215,7 +215,7 @@ flowchart LR
     C[Claude Code] -->|small add-on, one local file| L
     N[Windows] -->|WhatsApp, battery, headphones,<br>microphone, camera| L
     V[Your voice, while you hold the key] -->|Groq writes it down| L
-    G[Your calendar script] -->|next meetings| L
+    G[Google Calendar] -->|next meetings| L
     Q[Your question and a picture<br>of the screen] -->|Claude answers| L
     L["Logic<br>what is shown, when, for how long"] -->|one frame| D[Shape and drawing] --> O[Windows compositor]
 ```
@@ -226,7 +226,7 @@ flowchart LR
 
 ## What leaves your PC
 
-No account, no statistics, and nothing that you did not switch on, apart from the first line:
+No account, no statistics, and nothing that you did not switch on, apart from the first line ([privacy](docs/privacy.md)):
 
 | | Goes to | When |
 |---|---|---|
@@ -236,7 +236,7 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 | A key you paste | the service it belongs to | once to try it, then with each request |
 | "Is this song saved?", "save it" | Spotify | with the "+" set up |
 | "Is there a newer version?" | GitHub | only when you click **Check for updates** |
-| "What are my next meetings?" | your own Google script | every 5 minutes, with the calendar set up |
+| "What are my next meetings?" | Google | every 5 minutes, with your calendar connected |
 
 **What stays:**
 

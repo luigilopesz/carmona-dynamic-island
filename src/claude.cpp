@@ -139,8 +139,13 @@ std::optional<File> read(const std::filesystem::path& path, const std::wstring& 
     f.answer = clean(text(L"answer"), 300);
     const double asks = number(L"asks");
     f.asks = asks >= 2 && asks <= 999 ? static_cast<int>(asks) : 1;
-    const auto finished = o.TryLookup(L"finished");
-    f.finished = finished && finished.ValueType() == json::JsonValueType::Boolean && finished.GetBoolean();
+    const auto yes = [&](const wchar_t* name) {
+        const auto v = o.TryLookup(name);
+        return v && v.ValueType() == json::JsonValueType::Boolean && v.GetBoolean();
+    };
+    f.finished = yes(L"finished");
+    // answered, and only its background work goes on: for the island that is a finish
+    if (f.finished && f.status == L"busy" && yes(L"resting")) f.status = L"idle";
     // between a year ago and a minute from now: anything else is no time of ours (one in seconds, say)
     const double since = number(L"since"), wall = static_cast<double>(wallMs());
     if (!(since > wall - 366 * 864e5 && since < wall + 60e3)) return {};

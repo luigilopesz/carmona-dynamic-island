@@ -310,7 +310,7 @@ void needs_first_oldest_then_done_and_working_newest_first_at_most_five() {
     s.tell({session("a", Working, 1), session("b", Done, 2), session("c", Needs, 4), session("d", Working, 9),
             session("e", Needs, 3), session("f", Done, 8)});
     s.to(5);
-    CHECK(order(s.logic) == "ecfbd");
+    CHECK(order(s.logic) == "ecdfb");
 }
 
 // A sim with music playing and one working session, settled at t = 5.
@@ -983,7 +983,7 @@ void the_open_claude_card_keeps_its_order_until_it_closes() {
     CHECK(s.f.look == Look::Slim && s.f.h > 100);
     CHECK(order(s.logic) == "acdef");  // closing is not closed: moving back still finds the rows where they were
     s.wait(2);
-    CHECK(order(s.logic) == "acfed");  // closed: the normal order
+    CHECK(order(s.logic) == "acfde");  // closed: the normal order
 }
 
 // off the card long enough for it to start closing, and back onto it while moving back still reopens it
@@ -3366,8 +3366,8 @@ void a_question_goes_before_a_finish() {
     CHECK(s.f.front == Front::Claude);
     s.to(13.91);
     CHECK(s.f.front == Front::Music);  // the question's 8 s and no more
-    s.tell({session("a", Working, s.t), session("b", Done, 8)});  // answered within b's 8 s: its turn
-    CHECK(s.f.front == Front::Claude && order(s.logic) == "ba");
+    s.tell({session("a", Working, s.t), session("b", Done, 8)});  // answered within b's 8 s: its turn; a is newer
+    CHECK(s.f.front == Front::Claude && order(s.logic) == "ab");
     s.to(16.89);
     CHECK(s.f.front == Front::Claude);
     s.to(16.91);
@@ -6101,7 +6101,8 @@ bool pillIs(const Frame& f, NoteKind kind) { return f.look == Look::Slim && f.fr
 
 void a_short_note_borrows_the_pill_and_gives_it_back() {
     const struct { NoteKind kind; double seconds; float wide; const char* name; } notes[] = {
-        {NoteKind::Power, 4, 125, "charging"}, {NoteKind::Headphones, 5, 193, "headphones"}, {NoteKind::Updated, 5, 193, "updated"}};
+        {NoteKind::Power, 4, 125, "charging"}, {NoteKind::Headphones, 5, 193, "headphones"}, {NoteKind::Updated, 5, 193, "updated"},
+        {NoteKind::Connected, 5, 193, "calendar connected"}};
     for (const auto& n : notes) {
         Sim s = playing();
         const double from = s.t;
@@ -6214,15 +6215,18 @@ void a_click_on_a_short_note_only_sends_it_away() {
     s.wait(1);
     CHECK(s.f.front == Front::Music && s.f.look == Look::Slim);
 
-    Sim u = playing();  // the note after an update is one too: a click on it leaves a running timer alone
-    u.logic.timer(300, u.t);
-    u.wait(2);
-    notice(u, NoteKind::Updated, 5);
-    u.wait(1);
-    CHECK(pillIs(u.f, NoteKind::Updated) && u.click(0, 29).empty());
-    u.point(0, 300);  // under the mouse no circle would come out
-    u.wait(1);
-    CHECK(u.f.front == Front::Music && u.f.sign == Sign::Timer);  // the note gone, the timer still on its circle
+    // the note after an update is one too, and so is the calendar's: a click on it leaves a running timer alone
+    for (const NoteKind kind : {NoteKind::Updated, NoteKind::Connected}) {
+        Sim u = playing();
+        u.logic.timer(300, u.t);
+        u.wait(2);
+        notice(u, kind, 5);
+        u.wait(1);
+        CHECK(pillIs(u.f, kind) && u.click(0, 29).empty());
+        u.point(0, 300);  // under the mouse no circle would come out
+        u.wait(1);
+        CHECK(u.f.front == Front::Music && u.f.sign == Sign::Timer);  // the note gone, the timer still on its circle
+    }
 
     Sim l;  // with nothing else on: back into the line
     notice(l, NoteKind::Headphones, 5);
@@ -7562,9 +7566,9 @@ void paste_comes_out_once_for_each_click() {
     // while it is tried there is no button, and from Windows there is Paste alone
     say(s, 2, KeyLine::Checking);
     CHECK(s.click(RightX, entryY(2)).empty() && s.click(GetX, entryY(2)).empty());
-    say(s, 3, KeyLine::Windows);
-    CHECK(s.click(GetX, entryY(3)).empty());
-    CHECK(asks(s.click(RightX, entryY(3)), Action::PasteKey, 3));
+    say(s, 1, KeyLine::Windows);
+    CHECK(s.click(GetX, entryY(1)).empty());
+    CHECK(asks(s.click(RightX, entryY(1)), Action::PasteKey, 1));
     // Get: its page is asked for, and the menu closes
     CHECK(asks(s.click(GetX, entryY(0)), Action::GetKey, 0));
     s.wait(1);
@@ -7613,14 +7617,42 @@ void the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_dra
         open(s);
         s.click(0, RowKeys + down), s.wait(1), s.logic.actions();
         // Paste: 222 to 280 on the card, 56 + 13 below its entry's top
-        CHECK(s.click(70, entryY(3)).empty() && s.click(131, entryY(3)).empty());
-        CHECK(s.click(RightX, entryY(3) - 16).empty() && s.click(RightX, entryY(3) + 16).empty());
-        CHECK(asks(s.click(73, entryY(3) - 13), Action::PasteKey, 3));
-        CHECK(asks(s.click(129, entryY(3) + 13), Action::PasteKey, 3));
+        CHECK(s.click(70, entryY(2)).empty() && s.click(131, entryY(2)).empty());
+        CHECK(s.click(RightX, entryY(2) - 16).empty() && s.click(RightX, entryY(2) + 16).empty());
+        CHECK(asks(s.click(73, entryY(2) - 13), Action::PasteKey, 2));
+        CHECK(asks(s.click(129, entryY(2) + 13), Action::PasteKey, 2));
         // Remove starts further left
-        say(s, 2, KeyLine::Saved);
-        CHECK(s.click(59, entryY(2)).empty() && s.f.keys.sure == 2);
+        say(s, 1, KeyLine::Saved);
+        CHECK(s.click(59, entryY(1)).empty() && s.f.keys.sure == 1);
     }
+}
+
+// The calendar's entry has no Get and no Paste: one button that ends where theirs do, 208 to 280 on the card as Remove is.
+// What it brings in each of the five states.
+void the_calendars_entry_has_connect_or_remove_in_every_state() {
+    // not connected, the browser open, cancelled or failed, ended by Google: Connect, and the browser comes
+    for (const KeyLine l : {KeyLine::None, KeyLine::Browser, KeyLine::Failed, KeyLine::Ended}) {
+        Sim s;
+        openMenu(s);
+        say(s, 3, l);
+        toPage(s);
+        CHECK(s.f.keys.line[3] == l);
+        CHECK(s.click(GetX, entryY(3)).empty());
+        CHECK(s.click(57, entryY(3)).empty() && s.click(131, entryY(3)).empty());
+        CHECK(s.click(RightX, entryY(3) - 16).empty() && s.click(RightX, entryY(3) + 16).empty());
+        CHECK(asks(s.click(59, entryY(3) - 13), Action::Connect, 0));
+        s.wait(1);
+        CHECK(s.f.front != Front::Menu);   // the menu closes, as at Get
+    }
+    Sim s;   // connected: Remove, which asks "Sure?" as the others do, and the menu stays
+    openMenu(s);
+    say(s, 3, KeyLine::Works);
+    toPage(s);
+    CHECK(s.click(59, entryY(3)).empty() && s.f.keys.sure == 3);
+    s.wait(.5);
+    CHECK(asks(s.click(129, entryY(3) + 13), Action::RemoveKey, 3));
+    s.wait(1);
+    CHECK(s.f.front == Front::Menu && s.f.keys.open);
 }
 
 // ---------------------------------------------------------------- the menu's update row
@@ -9677,6 +9709,34 @@ void a_pinned_one_keeps_the_pill() {
     CHECK(s.f.front == Front::Music && order(s.logic) == "ba");
 }
 
+// a works since "10:00", b finishes at "10:05", the owner writes in a at "10:10"
+void the_newest_is_on_top_and_a_finish_below_keeps_its_dot() {
+    Sim s = busy(false);
+    s.to(300);
+    s.tell({session("a", Working, 0), session("b", Done, 300)});
+    s.wait(3);
+    CHECK(order(s.logic) == "ba");
+    s.to(600);
+    s.tell({session("a", Working, 600), session("b", Done, 300)});
+    s.wait(3);
+    CHECK(order(s.logic) == "ab");
+    CHECK(urgent(s.logic.shown(), 1) == Done);  // what the dot on the logo says
+}
+
+void a_done_from_before_the_island_started_is_not_there() {
+    Sim s;  // its island starts at 0
+    s.play();
+    const auto before = session("a", Done, -36000);
+    s.tell({before, session("w", Working, -36000)});
+    CHECK(s.f.spark >= .9f);
+    s.wait(3);
+    CHECK(order(s.logic) == "w" && s.f.front == Front::Music);
+    s.tell({session("a", Working, s.t), session("w", Working, -36000)});
+    s.tell({session("a", Done, s.t), session("w", Working, -36000)});
+    s.wait(1);
+    CHECK(order(s.logic) == "aw" && s.f.front == Front::Claude);
+}
+
 // ---------------------------------------------------------------- the assistant (16-assistant.md, 8)
 
 // the news as the engine tells it; a target of no width: no ring
@@ -9932,6 +9992,8 @@ int main() {
     RUN(large_sizes);
     RUN(full_screen_is_the_strip_until_hovered);
     RUN(needs_first_oldest_then_done_and_working_newest_first_at_most_five);
+    RUN(the_newest_is_on_top_and_a_finish_below_keeps_its_dot);
+    RUN(a_done_from_before_the_island_started_is_not_there);
     RUN(needs_takes_the_pill_after_the_spark_for_8_seconds);
     RUN(needs_without_music_simply_stays);
     RUN(done_takes_the_pill_for_8_seconds_and_leaves_the_circle);
@@ -10244,6 +10306,7 @@ int main() {
     RUN(paste_comes_out_once_for_each_click);
     RUN(remove_needs_a_second_click_that_is_no_double_click);
     RUN(the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_drawn);
+    RUN(the_calendars_entry_has_connect_or_remove_in_every_state);
     RUN(check_for_updates_is_asked_once_and_the_menu_stays);
     RUN(the_update_rows_end_stands_until_the_menu_closes);
     RUN(the_update_row_and_quit_are_hit_where_they_are_drawn);

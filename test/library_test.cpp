@@ -580,13 +580,25 @@ Asked clickLogin(Rig& r, unsigned id = 0) {
     r.spotify.redirect = a.redirect;
     return a;
 }
+// what the reply says: its body, and of a page the words it shows, in their order
 std::string body(const std::string& reply) {
     const size_t at = reply.find("\r\n\r\n");
-    return at == std::string::npos ? reply : reply.substr(at + 4);
+    if (reply.find("Content-Type: text/html") == std::string::npos) return at == std::string::npos ? reply : reply.substr(at + 4);
+    std::string out;
+    bool tag = false, gap = false;
+    for (size_t i = reply.find("<body"); i < reply.size(); ++i) {
+        if (reply[i] == '<') tag = gap = true;
+        else if (reply[i] == '>') tag = false;
+        else if (!tag) {
+            if (gap && !out.empty()) out += ' ';
+            out += reply[i], gap = false;
+        }
+    }
+    return out;
 }
 std::string callback(const Asked& a) { return get("/callback?code=" + std::string(kCode) + "&state=" + a.state); }
-const char* const kDone = "Done. You can close this tab.";
-const char* const kNot = "Not connected. Click the + to try again.";
+const char* const kDone = "Spotify is connected You can close this tab.";
+const char* const kNot = "Not connected Click the + to try again.";
 bool listening(unsigned short port) { return visit(port, get("/"), .3) != "no connection"; }
 
 // the addresses this program listens on for that port
@@ -622,7 +634,7 @@ void whole_login() {
     check(r.server.count() == 0, "nothing is asked of Spotify before the browser is back");
 
     const std::string reply = visit(a.port, callback(a));
-    check(reply.starts_with("HTTP/1.1 200") && body(reply) == kDone, "the browser shows one plain line: done");
+    check(reply.starts_with("HTTP/1.1 200") && body(reply) == kDone, "the browser shows the island's page: connected");
     check(reply.find(kCode) == std::string::npos && reply.find(a.state) == std::string::npos, "with nothing from the request in it");
     check(r.becomes(Saved::Unknown), "logged in, and no song: unknown");
     check(r.asked(1, 0, 0), "one token request");

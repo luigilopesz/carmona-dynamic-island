@@ -12,7 +12,7 @@ enum class Look { Strip, Slim, Large };
 enum class Front { None, Music, Claude, Menu, Chat, Note, Voice, Help };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's. Voice: the wave of a dictation. Help: the assistant's
 enum class Sign { None, Chat, Shot, Meeting, Timer, Call, Voice };       // on the circle
 // with Front::Note; a ringing call: its card only. Trouble: a dictation that went wrong, a short note
-enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer, Call, Trouble, Updated };
+enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer, Call, Trouble, Updated, Connected };
 enum class ClaudeState { Working, Needs, Done };
 enum class Music { None, Paused, Playing };
 enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
@@ -31,8 +31,9 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     Back, Get0, Get1, Get2, Get3, Do0, Do1, Do2, Do3 };
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
 // The API keys page: what an entry's line says. Copy, Refused and Workspace are what became
-// of a Paste and stand for a while; the others are what lies there.
-enum class KeyLine { None, Checking, Works, Saved, Windows, Copy, Refused, Workspace };
+// of a Paste and stand for a while; the others are what lies there. Browser, Failed and Ended are the calendar's: its
+// sign-in is open in the browser, did not work, or Google ended it.
+enum class KeyLine { None, Checking, Works, Saved, Windows, Browser, Failed, Ended, Copy, Refused, Workspace };
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
 
@@ -98,7 +99,7 @@ inline MenuBox menuBox(Control c, bool monitors = false) {
 
 // The menu's API keys page, on the same card in the place of its rows: the way back, 40
 // high, then Groq, Claude, Spotify and the calendar, 54 each, with the menu's margins above and below.
-constexpr int kKeys = 4;
+constexpr int kKeys = 4, kCalendarKey = 3;   // the calendar's entry, whose button is Connect or Remove
 constexpr float kKeysHeight = 16 + 40 + 54 * kKeys + 16;
 // line: what each entry says; sure: whose Remove asks "Sure?", -1: none
 struct KeysPage {
@@ -106,7 +107,8 @@ struct KeysPage {
     KeyLine line[kKeys]{};
     int sure = -1;
 };
-// Get is there while nothing is that works; at the right Remove where something is kept, else Paste, and none while tried
+// Get is there while nothing is that works; at the right Remove where something is kept, else Paste (the calendar's:
+// Connect), and none while tried
 inline bool hasGet(KeyLine l) { return l == KeyLine::None || l >= KeyLine::Copy; }
 inline bool hasRemove(KeyLine l) { return l == KeyLine::Works || l == KeyLine::Saved; }
 // Where the page's buttons are on the card, as menuBox is for the menu's choices; w 0: it is not there
@@ -115,8 +117,8 @@ inline MenuBox keysBox(Control c, const KeyLine (&line)[kKeys]) {
     const bool get = c < Control::Do0;
     const int i = static_cast<int>(c) - static_cast<int>(get ? Control::Get0 : Control::Do0);
     const float y = 56 + 54.f * i + 13;
-    if (get) return { 168, y, hasGet(line[i]) ? 48.f : 0.f, 28 };
-    const float w = line[i] == KeyLine::Checking ? 0.f : hasRemove(line[i]) ? 72.f : 58.f;
+    if (get) return { 168, y, i != kCalendarKey && hasGet(line[i]) ? 48.f : 0.f, 28 };   // the calendar's has Connect alone
+    const float w = line[i] == KeyLine::Checking ? 0.f : i == kCalendarKey || hasRemove(line[i]) ? 72.f : 58.f;
     return { 280 - w, y, w, 28 };   // it ends where the switch ends
 }
 

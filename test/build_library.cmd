@@ -9,5 +9,5 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 if not exist build\library mkdir build\library
 rc /nologo /fo build\library\island.res src\island.rc || exit /b 1
 set /p LINK=<src\link.txt
-cl @src\cl.rsp /Fobuild\library\ /Febuild\library_test.exe src\library.cpp test\library_test.cpp /link build\library\island.res || exit /b 1
+cl @src\cl.rsp /Fobuild\library\ /Febuild\library_test.exe src\library.cpp src\login.cpp test\library_test.cpp /link build\library\island.res || exit /b 1
 build\library_test.exe %*

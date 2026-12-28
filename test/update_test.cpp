@@ -266,10 +266,9 @@ struct Rig {
 // ====================================================================== the tests
 
 void versions() {
-    static_assert(std::string_view(ISLAND_VERSION) == "0.1.0");
     const UpdateSetup real;
     check(real.latest == L"https://github.com/luigilopesz/carmona-dynamic-island/releases/latest/download/latest.json" &&
-              real.downloads == L"https://github.com/luigilopesz/carmona-dynamic-island/releases/download/" && real.version == L"0.1.0" &&
+              real.downloads == L"https://github.com/luigilopesz/carmona-dynamic-island/releases/download/" && real.version == L"" ISLAND_VERSION &&
               real.self.empty(),
           "as they stand: GitHub over HTTPS, this version, this program");
     struct Case { const wchar_t* ours; const char* tag; bool newer; };
