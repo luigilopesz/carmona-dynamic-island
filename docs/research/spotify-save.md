@@ -136,6 +136,6 @@ not opened. A Spotify Premium account is needed.
 8. The app overview shows **Client ID** (also under **Settings**): copy it. The client secret is not needed; do not copy it (D/concepts/apps).
    The same page should show **Web API tier**: Personal (D/concepts/access-tiers).
 9. **User Management**: add nobody. The owner is always allowed (D/concepts/user-management).
-10. Put the Client ID alone on the first line of `%USERPROFILE%\.dynamic-island\spotify-client-id.txt`.
+10. Copy the Client ID, right-click the island, **API keys**, **Spotify**, **Paste**. (It is kept in `%USERPROFILE%\.dynamic-island\spotify-client-id.txt`.)
 
 Every 6 months the login runs out: click the "+" and approve again.

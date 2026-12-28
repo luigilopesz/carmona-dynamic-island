@@ -56,6 +56,7 @@ constexpr auto kRest = 5s;        // after the last painting the drawing's devic
 constexpr auto kTaken = 100ms;    // some refreshes: the screen process has surely taken a swap chain's frame by then
 constexpr float kLW = 408;                    // large width
 constexpr float kVis = kLW - 106 - 105.3f;    // title and artist column: it ends before the "+"
+constexpr float kHelpWords = kLW - 80 - 23.5f;   // the assistant's sentence on its card, right of the logo
 constexpr float kRestTop = 11.3f;             // where every slim and large look rests
 constexpr float kGrown = 1.1f;                // a button's icon with the mouse on it
 
@@ -75,7 +76,17 @@ std::wstring oneLine(std::wstring s, bool breaks = false) {
 }
 // The Claude card ends in the limits: only where a number is known and there are no buttons
 bool limited(const CardTop& top, const Limits& used) { return !top.deny && (used.hours >= 0 || used.week >= 0); }
-const wchar_t* troubleWords(Trouble t) {
+// a dictation's trouble, or with help not None the assistant's
+const wchar_t* troubleWords(Trouble t, HelpTrouble help) {
+    switch (help) {
+        case HelpTrouble::NoKey: return L"No Claude key yet";
+        case HelpTrouble::KeyRefused: return L"Claude key not accepted";
+        case HelpTrouble::NoCredit: return L"No API credit left";
+        case HelpTrouble::Limit: return L"Claude limit reached";
+        case HelpTrouble::Offline: return L"No connection to Claude";
+        case HelpTrouble::Declined: return L"Claude won't help with that";
+        case HelpTrouble::None: break;
+    }
     switch (t) {
         case Trouble::NoKey: return L"No Groq key yet";
         case Trouble::KeyRefused: return L"Groq key not accepted";
@@ -179,6 +190,13 @@ void svg(ID2D1DeviceContext* dc, float x, float y, float w, float h, const char*
     dc->SetTransform(Matrix3x2F::Translation(x, y) * *static_cast<Matrix3x2F*>(&old));
     dc5->DrawSvgDocument(parsed.get());
     dc->SetTransform(old);
+}
+
+// The pin in a box of 24: a grey outline, and where it is set filled white
+std::string pinShape(bool on) {
+    const std::string ink = on ? "#fff" : "#848484";
+    return "<g fill='" + (on ? ink : std::string("none")) + "' stroke='" + ink + "' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+        "<path d='M8 3h8l-1 2v5l3 3v2H6v-2l3-3V5z'/><path d='M12 15v6'/></g>";
 }
 
 // A call's app, its logo in its own colour, `side` wide from (x, y): on a running call's pill and on its circle
@@ -353,6 +371,7 @@ struct Renderer::Impl {
     float chatStateW = 0;
     Group mg;                            // the right-click menu
     Button choice[kChoices], sizeWord, timerWord, screenWord;   // its choices, in the order of Control from Size80 on, and the words
+    Button keysBack, keyWord[kKeys], keyGet[kKeys], keyDo[kKeys];   // its API keys page: the way back, each entry's words and buttons
     Group nt, nl;                        // a note's slim pill and its card
     // a dictation's wave, white bars mirrored about the middle one: in the pill, and five of them on the circle
     Group vw;
@@ -364,7 +383,14 @@ struct Renderer::Impl {
     int callDrawn = -1;                  // what is on those: 0 the first two; 1, 2 the others, not muted and muted
     int markDrawn = -1;                  // whose logo noteMark has, and in which stage; -1: no call's
     std::wstring markKey, cardKey, signKey;   // what is on them
-    std::wstring menuKey;                // and the talk key on the menu
+    std::wstring menuKey;                // and the two keys on the menu
+    // the assistant: its pill and its card
+    Group hs, hl;
+    Img helpMark, helpSaid, helpCard;                // the pill's logo and its words; the card
+    Button helpSmall, helpRound, helpStop, helpYes;  // the pill's OK and its round Stop, and the card's Stop and OK
+    Talk talkHelp;                                   // the white wave while it listens
+    std::wstring saidKey, askedKey;                  // what is on helpSaid and on helpCard
+    float helpCardH = 88;                            // of the card as it is painted
     std::wstring onChat;                      // who WhatsApp's pill says, as it was painted
     CallApp signedApp{};                 // of the call whose logo the circle has
     float endIn = 0;                     // how far the middle of noteEnd is from the pill's right end
@@ -388,6 +414,8 @@ struct Renderer::Impl {
     Button shuf, rep, plus, check;       // "+" and check share one place
     Img head, question;                   // question: its lines, or a finished one's answer
     Button go, row[4];
+    Button pillOk, topPinned, rowOks[4], rowPins[4];   // a finished one's OK in the pill and on the rows, and the pins
+    Img pinMark;                          // the small pin after a pinned one's name in the pill
     Button answer[2];                     // Deny and Allow: pic[0] the capsule, pic[1] the same with its word grown
     Img limit;                            // Claude's limits, the card's last row
     Img mark, project, status;           // Claude's slim pill
@@ -416,6 +444,7 @@ struct Renderer::Impl {
     Content now_;
     float titleW = 0, stateW = 0, nameW = 0, claudeH = 200, rowsTop = 83;
     float tallyTake = 0;                  // what the limits take of the slim pill, the 12 to the state word with them; 0: none known
+    bool pillDone = false, pillPinned = false;   // of the one in the slim pill
     CardTop cardsTop;                     // of the card as it is painted
     float across = 0;                     // as phase, sideways: the fraction of a pixel the circle's pictures are painted with
     float circleX = 0;                    // where the circle's box is, px: no whole pixel
@@ -495,7 +524,7 @@ struct Renderer::Impl {
 
     // Nothing but the line: no pill, no card, no circle, no spark. None of it is on a surface.
     static bool lineAlone(const Frame& f) {
-        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice })
+        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.largeHelp, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice, &f.slimHelp })
             if (l->opacity > .01f) return false;
         return f.look == Look::Strip && f.h <= 14 && f.split <= .15f && f.spark >= .9f;
     }
@@ -814,10 +843,10 @@ struct Renderer::Impl {
         stage.Children().InsertAtTop(inside);
 
         lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside); sw = group(inside);
-        nt = group(inside); nl = group(inside); vw = group(inside);
+        nt = group(inside); nl = group(inside); vw = group(inside); hs = group(inside); hl = group(inside);
         art = group(inside); wave = group(inside); circle = group(inside);
         mg = group(inside);
-        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &art, &wave, &circle, &mg };
+        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &hs, &hl, &art, &wave, &circle, &mg };
         above = c.CreateContainerVisual();
         inside.Children().InsertAtTop(above);
         tag = img(above);
@@ -840,6 +869,12 @@ struct Renderer::Impl {
         for (int i = 0; i < kChoices; i++) button(choice[i], (Control)((int)Control::Size80 + i), mg.content);
         button(sizeWord, Control::None, mg.content);
         button(screenWord, Control::None, mg.content);
+        button(keysBack, Control::Back, mg.content);
+        for (int i = 0; i < kKeys; i++) {
+            button(keyWord[i], Control::None, mg.content);
+            button(keyGet[i], (Control)((int)Control::Get0 + i), mg.content);
+            button(keyDo[i], (Control)((int)Control::Do0 + i), mg.content);
+        }
 
         titleText = fade(lg.content);
         artistText = fade(lg.content);
@@ -866,6 +901,8 @@ struct Renderer::Impl {
         button(go, C::Open, cg.content);
         question = img(cg.content);
         for (int i = 0; i < 4; i++) button(row[i], (C)((int)C::Row0 + i), cg.content), rowBlue[i] = img(row[i].node);
+        for (int i = 0; i < 4; i++) button(rowOks[i], (C)((int)C::Ok0 + i), cg.content), button(rowPins[i], (C)((int)C::Pin0 + i), cg.content);
+        button(topPinned, C::Pin, cg.content);
         button(answer[0], C::Deny, cg.content);
         button(answer[1], C::Allow, cg.content);
         limit = img(cg.content);
@@ -877,6 +914,8 @@ struct Renderer::Impl {
         project = img(cl.content);
         status = img(cl.content);
         tally = img(cl.content);
+        pinMark = img(cl.content);
+        button(pillOk, C::Ok, cl.content);
         button(spotify, C::Spotify, sn.content);
         button(glyph, C::Circle, circle.content);
         for (int g = 0; g < 2; g++) orbit[g] = img(glyph.pic[g].v);
@@ -891,6 +930,14 @@ struct Renderer::Impl {
         };
         talk(talkPill, 25, vw.content);
         talk(talkCircle, 5, circle.content);
+        talk(talkHelp, 25, hs.content);
+        helpMark = img(hs.content);
+        helpSaid = img(hs.content);
+        button(helpSmall, Control::HelpOk, hs.content);
+        button(helpRound, Control::HelpStop, hs.content);
+        helpCard = img(hl.content);
+        button(helpStop, Control::HelpStop, hl.content);
+        button(helpYes, Control::HelpOk, hl.content);
         chatMark = img(sw.content);
         chatName = img(sw.content);
         chatState = img(sw.content);
@@ -925,7 +972,7 @@ struct Renderer::Impl {
     void size() {
         phase = kRestTop * s - std::floor(kRestTop * s);
         half = (int)std::ceil(260 * s);
-        tall = (int)std::ceil(480 * s);
+        tall = (int)std::ceil(590 * s);   // the menu with the made-up choices and the monitors' row, and its shadow
         const float2 whole{ 2.f * half, (float)tall };
         stage.Offset({ (float)-half, 0, 0 });
         stage.Size(whole);
@@ -934,6 +981,7 @@ struct Renderer::Impl {
         fill.Size(whole);
         talkPill.v.Size(whole);
         talkCircle.v.Size(whole);
+        talkHelp.v.Size(whole);
         light.Size(whole);
         caster.Size(whole);
         shadowMask.SourceSize(whole);
@@ -1044,14 +1092,7 @@ struct Renderer::Impl {
     static std::wstring chatWords(const std::wstring& who) { return who.empty() ? L"WhatsApp" : oneLine(who); }
     float chatRoom() const { return kChatPillMost - 38 - 12 - chatStateW - 14; }
     void chatWho(ID2D1DeviceContext* dc, const std::wstring& who = {}) {
-        const auto l = layout(chatWords(who), name, chatRoom());
-        com_ptr<IDWriteInlineObject> dots;   // a name that does not fit ends in them
-        check_hresult(dw->CreateEllipsisTrimmingSign(name.format.get(), dots.put()));
-        const DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
-        l->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        l->SetTrimming(&trim, dots.get());
-        dc->DrawTextLayout({ 38, row_(dc, 8.2f + name.baseline, -.15f) - name.baseline }, l.get(), solid(dc, 0xffffff).get(),
-            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        trimmed(dc, chatWords(who), name, 38, 8.2f + name.baseline, chatRoom(), 0xffffff);
     }
     // x: the words' left end; top: of their line
     void chatNews(ID2D1DeviceContext* dc, float x, float top) { html(dc, L"New message", name, x, top + name.baseline, kChatGreen); }
@@ -1081,6 +1122,18 @@ struct Renderer::Impl {
         return m.widthIncludingTrailingWhitespace;
     }
     float textWidth(const std::wstring& text, const Style& st) { return widthOf(layout(text, st).get()); }
+    void ending(IDWriteTextLayout* l, const Style& st) {   // what does not fit ends in dots
+        com_ptr<IDWriteInlineObject> dots;
+        check_hresult(dw->CreateEllipsisTrimmingSign(st.format.get(), dots.put()));
+        const DWRITE_TRIMMING trim{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+        l->SetTrimming(&trim, dots.get());
+    }
+    // one line in `room`, on the pixel row html() takes
+    void trimmed(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, float room, uint32_t colour) {
+        const auto l = layout(str, st, room);
+        ending(l.get(), st);
+        dc->DrawTextLayout({ x, row_(dc, baseline, -.15f) - st.baseline }, l.get(), solid(dc, colour).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    }
 
     void text(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, uint32_t colour, float a = 1) {
         dc->DrawTextLayout({ x, baseline - st.baseline }, layout(str, st).get(), solid(dc, colour, a).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
@@ -1255,7 +1308,8 @@ struct Renderer::Impl {
         if (call && k.call.stage == CallStage::Rings) return;   // a ringing call has no pill
         const bool ended = call && k.call.stage == CallStage::Ended;
         const Power& p = k.power;
-        const std::wstring key = std::to_wstring((int)f.note) + L" " + std::to_wstring(p.percent) + (p.plugged ? L"p" : L"") + (p.saver ? L"s" : L"") + L" " +
+        const float wide = f.helpTrouble != HelpTrouble::None ? 230.f : 193.f;   // of a trouble's note: the assistant's words are longer
+        const std::wstring key = std::to_wstring((int)f.note) + L" " + std::to_wstring((int)f.helpTrouble) + L" " + std::to_wstring(p.percent) + (p.plugged ? L"p" : L"") + (p.saver ? L"s" : L"") + L" " +
             std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + std::to_wstring((int)(f.timerShare * 500)) + L" " +
             std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) + L" " + std::to_wstring(k.devicePercent) + L" " + k.device +
             std::to_wstring((int)f.trouble) +
@@ -1265,7 +1319,7 @@ struct Renderer::Impl {
         const bool headphones = f.note == NoteKind::Headphones;
         // a call's left end is not painted again for its time
         const int looks = call ? 10 * (int)k.call.app + (int)k.call.stage : -1;
-        if (!call || looks != markDrawn) put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
+        if (!call || looks != markDrawn) put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : f.note == NoteKind::Trouble ? wide : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
             switch (f.note) {
                 case NoteKind::Power: {   // "82%" ends where the drawing's does, before the battery at 66.7
                     const uint32_t colour = p.plugged ? kGreen : p.saver ? kYellow : kRed;
@@ -1296,17 +1350,19 @@ struct Renderer::Impl {
                     appLogo(dc, k.call.app, 10, 8.35f, 20);
                     if (ended) html(dc, L"Call ended", name, 38, 8.2f + name.baseline, 0xffffff);
                     break;
-                case NoteKind::Trouble: {
-                    const wchar_t* const words = troubleWords(f.trouble);
-                    html(dc, words, name, (193 - textWidth(words, name)) / 2, 8.2f + name.baseline, 0xffffff);
+                case NoteKind::Trouble: case NoteKind::Updated: {   // words alone, in the middle
+                    const bool anew = f.note == NoteKind::Updated;
+                    const wchar_t* const words = anew ? L"Updated to " L"" ISLAND_VERSION : troubleWords(f.trouble, f.helpTrouble);
+                    html(dc, words, name, ((anew ? 193 : wide) - textWidth(words, name)) / 2, 8.2f + name.baseline, 0xffffff);
                     break;
                 }
                 default: break;
             }
         });
         markDrawn = looks;
-        noteEnd.v.IsVisible(f.note != NoteKind::Power && f.note != NoteKind::Trouble && !(headphones && k.devicePercent < 0));
-        if (f.note == NoteKind::Trouble) return;
+        const bool alone = f.note == NoteKind::Trouble || f.note == NoteKind::Updated;
+        noteEnd.v.IsVisible(f.note != NoteKind::Power && !alone && !(headphones && k.devicePercent < 0));
+        if (alone) return;
         if (headphones) {
             endIn = 9.4f + 11.7f;
             sprite(noteEnd, 26, 26, [&](ID2D1DeviceContext* dc) {
@@ -1471,18 +1527,47 @@ struct Renderer::Impl {
         dc->FillEllipse({ { 362, 41.5f }, 22.5f, 22.5f }, solid(dc, state == ClaudeState::Working ? 0x3a3a3c : stateColour(state)).get());
         svg(dc, 351, 32.5f, 22, 18, "22 18", "<path d='M2 9h17M12 2l7 7-7 7' fill='none' stroke='#fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/>");
     }
+    // a finished one's OK: a check and the word, dark on green, in the middle of (cx, cy)
+    void okWord(ID2D1DeviceContext* dc, float cx, float cy, const Style& st) {
+        const float side = .76f * st.size, gap = 5, x = cx - (side + gap + textWidth(L"OK", st)) / 2;
+        svg(dc, x, cy - side / 2, side, side, "11 11", "<path d='M1.5 6l2.8 2.8L9.5 2.5' fill='none' stroke='#00320f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/>");
+        html(dc, L"OK", st, x + side + gap, cy + .364f * st.size, 0x00320f);
+    }
+    // the small capsules of the pill and the rows; z: as the card's, what is on it alone that much larger
+    void okPicture(ID2D1DeviceContext* dc, const MenuBox& b, const Style& st, float z = 1) {
+        dc->FillRoundedRectangle({ { b.x, b.y, b.x + b.w, b.y + b.h }, b.h / 2, b.h / 2 }, solid(dc, 0x30d158).get());
+        const float cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        zoom(dc, z, cx, cy);
+        okWord(dc, cx, cy, st);
+    }
+    static void pinPicture(ID2D1DeviceContext* dc, const MenuBox& b, float side, bool on) {
+        svg(dc, b.x + (b.w - side) / 2, b.y + (b.h - side) / 2, side, side, "24 24", pinShape(on));
+    }
+    // A button that stays where it is: draw() paints it in `box`, its other picture grown about the box's middle.
+    template <class F> void fixed(Button& b, const MenuBox& box, F draw) {
+        const float cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+        for (int g = 0; g < sizes(); g++) {
+            const float z = g ? kGrown : 1;
+            put(b.pic[g], cx - box.w * z / 2, cy - box.h * z / 2, box.w * z, box.h * z, [&](ID2D1DeviceContext* dc) {
+                zoom(dc, z, cx, cy);
+                draw(dc);
+            });
+        }
+        b.node.CenterPoint({ cx * s, cy * s + phase, 0 });
+    }
     // one row, 30 high from y. ran: how long its session has been in this state; a: less while it is pressed
     void rowPicture(ID2D1DeviceContext* dc, const Session& r, float y, const std::wstring& ran, float a, Part part, uint32_t atWork = kBlue) {
         const bool works = r.state == ClaudeState::Working;
         if (part == Part::All || works == (part == Part::Blue)) {   // the dot and the word
             dc->FillEllipse({ { 27.5f, y + 15 }, 4, 4 }, solid(dc, works ? atWork : stateColour(r.state), a).get());
-            html(dc, stateWord(r.state), small_, 266.5f, y + 7.12f + small_.baseline, works ? atWork : 0x848484, a);
+            // a finished one's OK stands where its word would
+            if (r.state != ClaudeState::Done) html(dc, stateWord(r.state), small_, kRowWord, y + 7.12f + small_.baseline, works ? atWork : 0x848484, a);
         }
         if (part == Part::Blue) return;
-        dc->PushAxisAlignedClip({ 41.5f, y, 256.5f, y + 30 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        dc->PushAxisAlignedClip({ 41.5f, y, kRowWord - 10, y + 30 }, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         html(dc, oneLine(r.project), ask, 41.5f, y + 4.85f + lyric.baseline, 0xffffff, a);
         dc->PopAxisAlignedClip();
-        cells(dc, ran, 384.5f - cellsWidth(ran), row_(dc, y + 6.87f + time.baseline, .2f), 0x848484, a);
+        cells(dc, ran, 360.5f - cellsWidth(ran), row_(dc, y + 6.87f + time.baseline, .2f), 0x848484, a);
     }
 
     // ---------- a question's or an answer's lines, Deny and Allow, Claude's limits ----------
@@ -1568,14 +1653,18 @@ struct Renderer::Impl {
         }
         dc->PopAxisAlignedClip();
     }
-    // Deny or Allow: a capsule with its word; z: the word alone that much larger
+    // Deny, Allow, or a finished one's OK and Open: a capsule with its word; z: what is on it alone that much larger
     void answerPicture(ID2D1DeviceContext* dc, Control is, const MenuBox& b, float z) {
-        const bool allow = is == Control::Allow;
-        dc->FillRoundedRectangle({ { b.x, b.y, b.x + b.w, b.y + b.h }, b.h / 2, b.h / 2 }, solid(dc, allow ? 0x30d158 : 0x3a3a3c).get());
-        const std::wstring word = allow ? L"Allow" : L"Deny";
+        const bool allow = is == Control::Allow, ok = is == Control::Ok, open = is == Control::Open;
+        const bool yes = is == Control::HelpOk, green = allow || ok || yes;
+        dc->FillRoundedRectangle({ { b.x, b.y, b.x + b.w, b.y + b.h }, b.h / 2, b.h / 2 }, solid(dc, green ? 0x30d158 : 0x3a3a3c).get());
         const float cx = b.x + b.w / 2, cy = b.y + b.h / 2;
         zoom(dc, z, cx, cy);
-        html(dc, word, name, cx - textWidth(word, name) / 2, cy + .364f * name.size, allow ? 0 : 0xffffff);
+        if (ok) return okWord(dc, cx, cy, name);
+        const std::wstring word = allow ? L"Allow" : open ? L"Open" : yes ? L"OK" : is == Control::HelpStop ? L"Stop" : L"Deny";
+        const float wide = textWidth(word, name), x = cx - (wide + (open ? 20 : 0)) / 2;
+        html(dc, word, name, x, cy + .364f * name.size, allow || yes ? 0 : 0xffffff);
+        if (open) svg(dc, x + wide + 6, cy - 5.5f, 14, 11, "22 18", "<path d='M2 9h17M12 2l7 7-7 7' fill='none' stroke='#fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/>");
     }
     // A limit's colour: white, orange from 80 %, red from 95.
     static uint32_t hue(long n) { return n >= 95 ? kRed : n >= 80 ? kOrange : 0xffffffu; }
@@ -1647,7 +1736,7 @@ struct Renderer::Impl {
     void spent(const Content& k) {
         if (k.sessions.empty()) return;
         const bool ends = limited(cardsTop, k.limits);
-        claudeH = claudeHeight(cardsTop.lines, std::min<int>(4, (int)k.sessions.size() - 1), cardsTop.deny, ends);
+        claudeH = claudeHeight(cardsTop.lines, std::min<int>(4, (int)k.sessions.size() - 1), cardsTop.buttons(), ends);
         limit.v.IsVisible(ends);
         if (ends) put(limit, 23.5f, claudeH - 38, kLW - 47, 24, [&](ID2D1DeviceContext* dc) { limitPicture(dc, k.limits, claudeH - 38); });
         tallyTake = tallyWidth(k.limits);
@@ -1662,8 +1751,10 @@ struct Renderer::Impl {
         const auto works = [&](size_t i) { return i < k.sessions.size() && k.sessions[i].state == ClaudeState::Working; };
         headWord.v.IsVisible(works(0));
         for (size_t i = 0; i < 4; i++) rowBlue[i].v.IsVisible(works(i + 1));
-        for (Button* b : { &go, &glyph }) b->node.IsVisible(!k.sessions.empty());
+        for (Button* b : { &go, &glyph, &pillOk, &topPinned }) b->node.IsVisible(!k.sessions.empty());
+        pinMark.v.IsVisible(!k.sessions.empty());
         if (k.sessions.empty()) {
+            for (int i = 0; i < 4; i++) rowOks[i].node.IsVisible(false), rowPins[i].node.IsVisible(false);
             claudeH = 200;
             for (Button& r : row) r.node.IsVisible(false);
             for (Button& b : answer) b.node.IsVisible(false);
@@ -1687,10 +1778,14 @@ struct Renderer::Impl {
         go.node.CenterPoint({ 362 * s, 41.5f * s + phase, 0 });
 
         const CardTop top = cardTop(first, textLines(first));
+        go.node.IsVisible(!top.done);   // a finished one has OK and Open under its answer
+        fixed(topPinned, topPin(!top.done), [&](ID2D1DeviceContext* dc) { pinPicture(dc, topPin(!top.done), 16, first.pinned); });
         question.v.IsVisible(top.lines > 0);
         if (top.lines) put(question, 23.5f, 81, kLW - 47, top.lines * askStep(), [&](ID2D1DeviceContext* dc) { textPicture(dc, first, top.lines); });
+        answer[0].is = top.done ? Control::Ok : Control::Deny;
+        answer[1].is = top.done ? Control::Open : Control::Allow;
         for (Button& a : answer) {
-            const bool there = a.is == Control::Allow ? top.allow : top.deny;
+            const bool there = top.done || (a.is == Control::Allow ? top.allow : top.deny);
             a.node.IsVisible(there);
             if (!there) continue;
             const MenuBox box = answerBox(a.is, top);
@@ -1703,16 +1798,43 @@ struct Renderer::Impl {
             rowKey[i].clear();
         }
         cardsTop = top;
-        rowsTop = claudeRows(top.lines, top.deny);
+        rowsTop = claudeRows(top.lines, top.buttons());
+        for (int i = 0; i < 4; i++) {
+            const bool done = i < others && k.sessions[i + 1].state == ClaudeState::Done;
+            rowOks[i].node.IsVisible(done);
+            rowPins[i].node.IsVisible(i < others);
+            const float y = rowsTop + i * 30;
+            const MenuBox ok = rowOk(y);
+            for (int g = 0; done && g < sizes(); g++)
+                put(rowOks[i].pic[g], ok.x, ok.y, ok.w, ok.h, [&](ID2D1DeviceContext* dc) { okPicture(dc, ok, strong, g ? kGrown : 1); });
+            if (i < others) fixed(rowPins[i], rowPin(y), [&](ID2D1DeviceContext* dc) { pinPicture(dc, rowPin(y), 14, k.sessions[i + 1].pinned); });
+        }
         spent(k);
 
         // the slim pill and the circle
         nameW = textWidth(who, name);
         stateW = textWidth(state, name);
-        put(mark, 10, 8.35f, 20, 20, [&](ID2D1DeviceContext* dc) { svg(dc, 10, 8.35f, 20, 20, "20 20", burst()); });
+        // with a pin, what the others say is a dot on the logo, as an app's badge: orange they ask, green they have finished
+        const bool pinned = std::any_of(k.sessions.begin(), k.sessions.end(), [](const Session& of) { return of.pinned; });
+        const ClaudeState others_ = pinned ? urgent(k.sessions, 1) : ClaudeState::Working;
+        put(mark, 10, 6, 24, 23, [&](ID2D1DeviceContext* dc) {
+            svg(dc, 10, 8.35f, 20, 20, "20 20", burst());
+            if (others_ == ClaudeState::Working) return;
+            dc->FillEllipse({ { 28, 11.5f }, 5, 5 }, solid(dc, 0).get());
+            dc->FillEllipse({ { 28, 11.5f }, 4, 4 }, solid(dc, stateColour(others_)).get());
+        });
+        pillDone = top.done, pillPinned = first.pinned;
+        pinMark.v.IsVisible(first.pinned);
+        if (first.pinned) sprite(pinMark, 12, 12, [&](ID2D1DeviceContext* dc) { pinPicture(dc, { -6, -6, 12, 12 }, 12, true); });
+        pillOk.node.IsVisible(top.done);
+        if (top.done)
+            for (int g = 0; g < sizes(); g++)
+                sprite(pillOk.pic[g], kOkWidth, kOkHigh, [&](ID2D1DeviceContext* dc) {
+                    okPicture(dc, { -kOkWidth / 2, -kOkHigh / 2, kOkWidth, kOkHigh }, name, g ? kGrown : 1);
+                });
         put(project, 38, 0, std::min(nameW + 2, 600.f), 36.7f, [&](ID2D1DeviceContext* dc) { html(dc, who, name, 38, 8.2f + name.baseline, 0xffffff); });
         sprite(status, stateW + 2, 22, [&](ID2D1DeviceContext* dc) { html(dc, state, name, -stateW / 2, -10.15f + name.baseline, colour); });
-        ringColour = colour;
+        ringColour = stateColour(urgent(k.sessions));   // beside a song: the most urgent of all
         glyphPicture();
     }
 
@@ -1732,21 +1854,72 @@ struct Renderer::Impl {
         }
     }
 
-    // The right-click menu: 300 wide, in the middle of the large look's 408. Redrawn only when it says something else.
-    void drawMenu(const MenuText& m) {
-        const int key = (((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1) * 2 + m.choosing;
+    // two lines with round ends: a chevron, or the tick before "Works"
+    void bent(ID2D1DeviceContext* dc, D2D1_POINT_2F a, D2D1_POINT_2F b, D2D1_POINT_2F c_, uint32_t colour) {
+        com_ptr<ID2D1StrokeStyle> ends;
+        check_hresult(d2f->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, ends.put()));
+        const auto ink = solid(dc, colour);
+        dc->DrawLine(a, b, ink.get(), 1.8f, ends.get());
+        dc->DrawLine(b, c_, ink.get(), 1.8f, ends.get());
+    }
+
+    // The right-click menu: 300 wide, in the middle of the large look's 408. Redrawn only when it says something else. Its
+    // API keys page is on the same card, in the place of its rows.
+    void drawMenu(const MenuText& m, const KeysPage& p, Updating update) {
+        const int key = (((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1) * 4 + m.choosing * 2 + m.choosingAsk;
         const bool several = m.screens > 1;   // and only then the row of the monitors
-        if (key == menuDrawn && m.key == menuKey) return;
-        menuDrawn = key, menuKey = m.key;
+        std::wstring keys = m.key + L"\n" + m.askKey + (p.open ? L"\n" + std::to_wstring(p.sure) : L"");
+        keys += L"\n" + std::to_wstring(static_cast<int>(update)) + m.found;
+        if (p.open) for (const KeyLine l : p.line) keys += static_cast<wchar_t>(L'0' + static_cast<int>(l));
+        if (key == menuDrawn && keys == menuKey) return;
+        menuDrawn = key, menuKey = keys;
         constexpr float x0 = (kLW - kMenuWidth) / 2;
+        const std::wstring looking = updateWords(update, m.found);
         const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60", L"1", L"2", L"3", L"4",
-            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Dictation key", L"Quit",
+            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Dictation key", L"Assistant key", L"API keys", looking.c_str(), L"Quit",
             L"With lyrics", L"No lyrics", L"Long title", L"Playing", L"Paused", L"No music", L"Working", L"Needs you", L"Done", L"Two sessions", L"No Claude" };
         // the baseline that puts capitals in the middle of a box
         auto middle = [](const Style& st, float y, float high) { return y + high / 2 + .364f * st.size; };
+        keysBack.node.IsVisible(p.open);
+        for (Button* b : { keyWord, keyGet, keyDo })
+            for (int i = 0; i < kKeys; i++) b[i].node.IsVisible(p.open);
+        sizeWord.node.IsVisible(!p.open), timerWord.node.IsVisible(!p.open), screenWord.node.IsVisible(several && !p.open);
+        if (p.open) {
+            for (Button& b : choice) b.node.IsVisible(false);
+            put(keysBack.pic[0], x0, 16, kMenuWidth, 40, [&](ID2D1DeviceContext* dc) {
+                bent(dc, { x0 + 29, 31.5f }, { x0 + 24.5f, 36 }, { x0 + 29, 40.5f }, 0x808080);
+                html(dc, L"API keys", lyric, x0 + 38, middle(lyric, 16, 40), 0xffffff);
+            });
+            const wchar_t* const names[kKeys] = { L"Groq", L"Claude", L"Spotify", L"Calendar" };
+            const wchar_t* const unset[kKeys] = { L"For your voice", L"For the assistant", L"For the \x201C+\x201D", L"For meetings" };
+            const wchar_t* const copy[kKeys] = { L"Copy the key first", L"Copy the key first", L"Copy the ID first", L"Copy the address first" };
+            for (int i = 0; i < kKeys; i++) {
+                const float y = 56 + 54.f * i;
+                const KeyLine l = p.line[i];
+                // in the order of KeyLine
+                const wchar_t* const under[] = { unset[i], L"Checking\x2026", L"Works", L"Saved", L"Set in Windows", copy[i], L"Not accepted", L"Needs one workspace" };
+                put(keyWord[i].pic[0], x0, y, 168, 54, [&](ID2D1DeviceContext* dc) {
+                    html(dc, names[i], lyric, x0 + 23.5f, middle(lyric, y + 8, 20), 0xffffff);
+                    float x = x0 + 23.5f;
+                    if (l == KeyLine::Works) bent(dc, { x + 1, y + 38 }, { x + 4, y + 41 }, { x + 9.5f, y + 34.5f }, 0x30d158), x += 14;
+                    html(dc, under[static_cast<int>(l)], small_, x, middle(small_, y + 30, 16),
+                         l == KeyLine::Copy ? 0xffffff : l >= KeyLine::Refused ? 0xff9f0a : 0x808080);
+                });
+                for (Button* b : { &keyGet[i], &keyDo[i] }) {
+                    const MenuBox r = keysBox(b->is, p.line);
+                    b->node.IsVisible(r.w > 0);
+                    if (r.w <= 0) continue;
+                    const wchar_t* const word = b == &keyGet[i] ? L"Get" : !hasRemove(l) ? L"Paste" : p.sure == i ? L"Sure?" : L"Remove";
+                    put(b->pic[0], x0 + r.x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
+                        dc->FillRoundedRectangle({ { x0 + r.x, r.y, x0 + r.x + r.w, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0x3a3a3c).get());
+                        html(dc, word, lyric, x0 + r.x + (r.w - textWidth(word, lyric)) / 2, middle(lyric, r.y, r.h), 0xffffff);
+                    });
+                }
+            }
+            return;
+        }
         put(sizeWord.pic[0], x0, 16, 100, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Size", lyric, x0 + 23.5f, middle(lyric, 16, 40), 0xffffff); });
         put(timerWord.pic[0], x0, 56, 112, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Timer (min)", lyric, x0 + 23.5f, middle(lyric, 56, 40), 0xffffff); });
-        screenWord.node.IsVisible(several);
         if (several)
             put(screenWord.pic[0], x0, 96, 100, 40, [&](ID2D1DeviceContext* dc) { html(dc, L"Monitor", lyric, x0 + 23.5f, middle(lyric, 96, 40), 0xffffff); });
         for (int i = 0; i < kChoices; i++) {
@@ -1764,10 +1937,20 @@ struct Renderer::Impl {
             put(b.pic[0], x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
                 const float field = x + (r.w - 42) / 2;   // the white field is narrower than its choice, so that neighbours keep apart
                 if (chosen) dc->FillRoundedRectangle({ { field, r.y, field + 42, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0xffffff).get());
-                html(dc, labels[i], st, onRow ? x + 23.5f : x + (r.w - textWidth(labels[i], st)) / 2, middle(st, r.y, r.h), chosen ? 0 : 0xffffff);
-                if (b.is == Control::Key) {   // the talk key at the right, where the switch ends; being chosen: what to do
-                    const std::wstring at = m.choosing ? L"Press a key" : m.key;
-                    html(dc, at, st, x + 280 - textWidth(at, st), middle(st, r.y, r.h), m.choosing ? 0xffffff : 0x808080);
+                // up to date: with the green tick of the API keys page before it
+                const bool ticked = b.is == Control::CheckUpdates && update == Updating::UpToDate;
+                if (ticked) bent(dc, { x + 24.5f, r.y + 20 }, { x + 27.5f, r.y + 23 }, { x + 33, r.y + 16.5f }, 0x30d158);
+                html(dc, labels[i], st, onRow ? x + (ticked ? 37.5f : 23.5f) : x + (r.w - textWidth(labels[i], st)) / 2, middle(st, r.y, r.h), chosen ? 0 : 0xffffff);
+                if (b.is == Control::CheckUpdates) {   // this island's version, where the switch ends
+                    const wchar_t* const ours = L"" ISLAND_VERSION;
+                    html(dc, ours, st, x + 280 - textWidth(ours, st), middle(st, r.y, r.h), 0x808080);
+                }
+                if (b.is == Control::ApiKeys)   // to its page: a chevron that ends where the switch ends
+                    bent(dc, { x + 274.5f, r.y + 15.5f }, { x + 279, r.y + 20 }, { x + 274.5f, r.y + 24.5f }, 0x808080);
+                if (b.is == Control::Key || b.is == Control::AskKey) {   // its key at the right, where the switch ends; being chosen: what to do
+                    const bool talk = b.is == Control::Key, choosing = talk ? m.choosing : m.choosingAsk;
+                    const std::wstring at = choosing ? L"Press a key" : talk ? m.key : m.askKey;
+                    html(dc, at, st, x + 280 - textWidth(at, st), middle(st, r.y, r.h), choosing ? 0xffffff : 0x808080);
                 }
                 if (b.is != Control::Startup) return;
                 const float left = x + 240, top = r.y + 8;   // the switch ends where the last size's field ends
@@ -1822,6 +2005,97 @@ struct Renderer::Impl {
         }
         // 24 high, its foot 4 above the bar. After the painting, which gives the picture its size.
         centre(tag, pointed, kBarY - 18 + 50 * f.ly);
+    }
+
+    // ---------- the assistant ----------
+    // its sentence as the card has it: wrapped beside the logo, lines a whole number of pixels apart, `lines` of them
+    com_ptr<IDWriteTextLayout> helpText(const std::wstring& say, int lines) {
+        auto l = layout(oneLine(say), ask, kHelpWords, lines * askStep() + .5f);
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+        l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, askStep(), ask.baseline);
+        ending(l.get(), ask);
+        return l;
+    }
+    int helpLines(const std::wstring& say) {
+        DWRITE_TEXT_METRICS m{};
+        check_hresult(helpText(say, 100)->GetMetrics(&m));
+        return std::clamp((int)m.lineCount, 1, 3);
+    }
+    // what the one-line pill says, and how wide that makes it: at its right end the small OK where it asks, the round Stop
+    // where it looks or works
+    static std::wstring helpOne(const Help& h) { return h.asks ? oneLine(h.ask) : h.works && h.say.empty() ? L"Looking" : oneLine(h.say); }
+    static float helpEnd(const Help& h) { return h.asks ? 8 + kOkWidth + kOkInset : h.works ? 8 + kOkHigh + kOkInset : 14; }
+    float helpWide(const Help& h) { return std::clamp(std::ceil(38 + textWidth(helpOne(h), name) + helpEnd(h)), 193.f, 340.f); }
+
+    // The slim pill: Claude's logo, then the wave while it listens, else its words: what it says or asks, or, in the blue of a
+    // session at work, which pulsates, what it does.
+    void helpSlimPill(const Frame& f, const Content& k, float pillW) {
+        const bool listens = f.helping == Helping::No, works = f.helping == Helping::Looking || f.helping == Helping::Doing;
+        const bool asks = f.helping == Helping::Asking;
+        put(helpMark, 10, 6, 24, 23, [&](ID2D1DeviceContext* dc) { svg(dc, 10, 8.35f, 20, 20, "20 20", burst()); });
+        talkHelp.v.IsVisible(listens);
+        // the middle of what is right of the logo
+        if (listens) talking(talkHelp, f, 1, std::round((pillW + 24) / 2 * s), 18.35f * s + phase, 5.4f, 23);
+        helpSaid.v.IsVisible(!listens);
+        helpSaid.v.Opacity(works ? f.pulse : 1);
+        helpSmall.node.IsVisible(asks);
+        helpRound.node.IsVisible(works);
+        if (listens || f.look != Look::Slim) return;   // on its way out it keeps what it says
+        const std::wstring told = helpOne(k.help);
+        const float end = helpEnd(k.help), room = helpWide(k.help) - 38 - end;
+        if (const std::wstring key = std::to_wstring((int)f.helping) + told; key != saidKey) {
+            saidKey = key;
+            put(helpSaid, 38, 0, room + 2, 36.7f, [&](ID2D1DeviceContext* dc) { trimmed(dc, told, name, 38, 8.2f + name.baseline, room + .5f, works ? kBlue : 0xffffff); });
+            if (asks)
+                for (int g = 0; g < sizes(); g++)
+                    sprite(helpSmall.pic[g], kOkWidth, kOkHigh, [&](ID2D1DeviceContext* dc) {
+                        okPicture(dc, { -kOkWidth / 2, -kOkHigh / 2, kOkWidth, kOkHigh }, name, g ? kGrown : 1);
+                    });
+            if (works)   // round, and under the mouse its square alone grows, as a capsule's word does
+                for (int g = 0; g < sizes(); g++)
+                    sprite(helpRound.pic[g], kOkHigh, kOkHigh, [&](ID2D1DeviceContext* dc) {
+                        dc->FillEllipse({ { 0, 0 }, kOkHigh / 2, kOkHigh / 2 }, solid(dc, 0x3a3a3c).get());
+                        zoom(dc, g ? kGrown : 1);
+                        dc->FillRoundedRectangle({ { -4, -4, 4, 4 }, 2, 2 }, solid(dc, 0xffffff).get());
+                    });
+        }
+        // What it says begins after the logo. What it does ends before Stop, where Claude's pill says what it is at. On a
+        // pill still growing both end before what is at its right.
+        const float x = std::floor((works ? std::max(38.f, pillW - end - std::min(room, textWidth(told, name))) : 38.f) * s);
+        helpSaid.v.Offset({ x, 0, 0 });
+        helpSaid.v.Size({ std::min((float)helpSaid.w, std::round(std::max(38.f, pillW - end + 2) * s) - x), (float)helpSaid.h });
+    }
+    // The card: the logo in its disc, the sentence, a grey line, and where it asks Stop and OK.
+    void helpLargeCard(const Frame& f, const Content& k) {
+        if (f.look != Look::Large) return;   // on its way out it keeps what it says
+        const Help& h = k.help;
+        const std::wstring key = h.say + L"\n" + h.ask + L"\n" + h.key + (h.asks ? L"a" : L"") + (h.ringed ? L"r" : L"") + (h.theirs ? L"t" : L"");
+        if (key == askedKey) return;
+        askedKey = key;
+        const int lines = helpLines(h.say);
+        const bool grey = h.asks || h.ringed;
+        helpCardH = helpHeight(lines, grey, h.asks);
+        put(helpCard, 0, 0, kLW, helpHeight(lines, grey, false), [&](ID2D1DeviceContext* dc) {
+            dc->FillEllipse({ { 44, 44 }, 24, 24 }, solid(dc, 0x1c1c1e).get());
+            svg(dc, 30.5f, 30.5f, 27, 27, "20 20", burst());
+            const float top = helpTop(lines, grey);
+            dc->DrawTextLayout({ 80, top }, helpText(h.say, lines).get(), solid(dc, 0xffffff).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            if (!grey) return;
+            const std::wstring tap = h.asks && !h.key.empty() ? L" or tap " + h.key : L"";
+            const std::wstring under = h.asks ? oneLine(h.ask) : h.theirs ? L"This one is yours to click" : L"Click it, or Esc to close";
+            // the key is never cut off: a long question is
+            const float room = std::min(textWidth(under, small_) + .5f, kHelpWords - textWidth(tap, small_));
+            const float baseline = top + lines * askStep() + 1.5f + small_.baseline;
+            trimmed(dc, under, small_, 80, baseline, room, 0x848484);
+            html(dc, tap, small_, 80 + room - (tap.empty() ? 0 : .5f), baseline, 0x848484);
+        });
+        for (Button* b : { &helpStop, &helpYes }) {
+            b->node.IsVisible(h.asks);
+            if (!h.asks) continue;
+            const MenuBox box = helpBox(b->is, lines);
+            for (int g = 0; g < sizes(); g++)
+                put(b->pic[g], box.x, box.y, box.w, box.h, [&](ID2D1DeviceContext* dc) { answerPicture(dc, b->is, box, g ? kGrown : 1); });
+        }
     }
 
     void covers() {
@@ -1949,8 +2223,9 @@ struct Renderer::Impl {
             // these keep the press they had; the time bar's dot is held, not pressed, and does not shrink
             const bool own = wide || text || b == &knob || b->is == Control::Open || b->is == Control::Circle;
             const bool off = dead(b->is, f.hasLyrics, f.extras);
-            // Deny and Allow are capsules: under the mouse the word alone grows, which is its other picture; held they darken
-            const bool capsule = b->is == Control::Allow || b->is == Control::Deny;
+            // The card's two, Deny and Allow or OK and Open, the small OKs and the pill's round Stop are capsules: under the mouse the word or the square alone grows, which is its other picture; held they darken
+            const bool capsule = b == &answer[0] || b == &answer[1] || b == &pillOk || b == &helpSmall || b == &helpRound || b == &helpStop || b == &helpYes ||
+                (b->is >= Control::Ok0 && b->is <= Control::Ok3);
             if (capsule) {
                 const bool grown = f.lit == b->is && !reduced;
                 b->pic[0].v.IsVisible(!grown);
@@ -1962,7 +2237,9 @@ struct Renderer::Impl {
             const bool sizeRow = (b == &sizeWord && f.lit >= Control::Size80 && f.lit <= Control::Size110) ||
                 (b == &timerWord && f.lit >= Control::Timer5 && f.lit <= Control::Timer60) ||
                 (b == &screenWord && f.lit >= Control::Screen1 && f.lit <= Control::Screen4);
-            const float dim = off ? .3f : f.lit != Control::None && f.lit != b->is && b->is != Control::Circle && !sizeRow ? .5f : 1;
+            bool part = sizeRow;   // and so are an entry's name and line of the API keys page, while a button of it is lit
+            for (int i = 0; i < kKeys; i++) part |= b == &keyWord[i] && (f.lit == keyGet[i].is || f.lit == keyDo[i].is);
+            const float dim = off ? .3f : f.lit != Control::None && f.lit != b->is && b->is != Control::Circle && !part ? .5f : 1;
             if (item) opacity(*b, f.pressed == b->is ? .6f : 1);
             if (size != b->size) {
                 const float was = b->size == kGrown ? kGrown : 1, drawn = size == kGrown ? kGrown : 1;   // each picture's own size
@@ -2019,7 +2296,7 @@ struct Renderer::Impl {
         if (renamed) onChat = k.who;
         if (dirty) {
             timesKey.clear();
-            markKey.clear(), cardKey.clear(), signKey.clear();
+            markKey.clear(), cardKey.clear(), signKey.clear(), saidKey.clear(), askedKey.clear();
             menuDrawn = callDrawn = markDrawn = -1;
             haveShape = false;
             chatPictures();
@@ -2093,10 +2370,12 @@ struct Renderer::Impl {
         }
         large(cg, f.largeClaude, claudeH);
         if (f.largeClaude.opacity > .01f) rows(k, f);
-        large(mg, f.largeMenu, menuHeight(k.menu.demo, k.menu.screens > 1));
-        if (f.largeMenu.opacity > .01f) drawMenu(k.menu);
+        large(mg, f.largeMenu, f.keys.open ? kKeysHeight : menuHeight(k.menu.demo, k.menu.screens > 1));
+        if (f.largeMenu.opacity > .01f) drawMenu(k.menu, f.keys, f.update);
         large(nl, f.largeNote, kNoteCard);
         if (f.largeNote.opacity > .01f) noteLarge(f, k);
+        if (f.largeHelp.opacity > .01f) helpLargeCard(f, k);   // first: it says how high the card is
+        large(hl, f.largeHelp, helpCardH);
 
         // slim
         // what is at a slim pill's right end keeps its distance from the left one while the dot takes its room
@@ -2124,11 +2403,16 @@ struct Renderer::Impl {
         show(cl, f.slimClaude.opacity, f.slimClaude.blur, f.w, 36.7f);
         if (f.slimClaude.opacity > .01f) {
             cl.node.Offset({ X(f.left), y, 0 });
-            const float room = std::max(0.f, pillW - 38 - 12 - stateW - 14 - tallyTake);
+            // what is at the right of the state's word: the padding, or a finished one's OK
+            const float end = pillDone ? kOkInset + kOkWidth + 8 + 4 * f.dot : 14, pin = pillPinned ? kPillPin : 0;
+            const float room = std::max(0.f, pillW - 38 - 12 - stateW - end - tallyTake - pin);
             project.v.Size({ std::min((float)project.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)project.h });
-            centre(status, pillW - 14 - stateW / 2, 8.2f + 10.15f);
+            centre(pinMark, 38 + std::min(nameW, room) + 10, 8.2f + 10.15f);
+            const MenuBox ok = okBox(f.w, f.dot);
+            centre(pillOk, ok.x + ok.w / 2, ok.y + ok.h / 2);
+            centre(status, pillW - end - stateW / 2, 8.2f + 10.15f);
             if (tallyTake > 0) {   // on a pill still growing they wait until they are clear of the logo
-                const float left = pillW - 14 - stateW - tallyTake;
+                const float left = pillW - end - stateW - tallyTake;
                 centre(tally, left + (tallyTake - 12) / 2, 8.2f + 10.15f);
                 tally.v.Opacity(clamp01((left - 32) / 10));
             }
@@ -2145,6 +2429,15 @@ struct Renderer::Impl {
             const float room = std::max(0.f, pillW - 38 - 12 - chatStateW - 14);
             chatName.v.Size({ std::min((float)chatName.w, std::round((38 + room) * s) - std::floor(38 * s)), (float)chatName.h });
             centre(chatState, pillW - 14 - chatStateW / 2, 8.2f + 10.15f);
+        }
+
+        show(hs, f.slimHelp.opacity, f.slimHelp.blur, f.w, 36.7f);
+        if (f.slimHelp.opacity > .01f) {
+            hs.node.Offset({ X(f.left), y, 0 });
+            helpSlimPill(f, k, pillW);
+            const MenuBox ok = okBox(f.w, f.dot), round = stopBox(f.w, f.dot);
+            centre(helpSmall, ok.x + ok.w / 2, ok.y + ok.h / 2);
+            centre(helpRound, round.x + round.w / 2, round.y + round.h / 2);
         }
 
         show(vw, f.slimVoice.opacity, f.slimVoice.blur, f.w, 36.7f);
@@ -2225,7 +2518,7 @@ struct Renderer::Impl {
         // The blue of a session at work pulsates: opacities alone, nothing is painted for a step. Any other state is at full.
         const float beat = !k.sessions.empty() && k.sessions[0].state == ClaudeState::Working ? f.pulse : 1;
         status.v.Opacity(beat);
-        for (Img& i : orbit) i.v.Opacity(beat);
+        for (Img& i : orbit) i.v.Opacity(!k.sessions.empty() && urgent(k.sessions) == ClaudeState::Working ? f.pulse : 1);
         headWord.v.Opacity(f.pulse);   // these are only shown for a session at work
         for (Img& i : rowBlue) i.v.Opacity(f.pulse);
 
@@ -2299,12 +2592,15 @@ Metrics Renderer::measure(const Content& c) {
         const Session& s = c.sessions[0];
         const float who = d->textWidth(oneLine(s.project), d->name), state = d->textWidth(stateWord(s.state), d->name);
         const float take = d->tallyWidth(c.limits);   // the limits use the spare room first, then widen the pill
-        m.claudeSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(state) + 14 + 12 + take, 230.f, 300.f + take);
+        // a finished one's OK and a pinned one's pin take their own room
+        const float more = std::ceil((s.state == ClaudeState::Done ? kOkInset + kOkWidth + 8 - 14 : 0) + (s.pinned ? kPillPin : 0));
+        m.claudeSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(state) + 14 + 12 + take + more, 230.f, 300.f + take + more);
         m.claudeLines = d->textLines(s);
         const CardTop top = cardTop(s, m.claudeLines);
         m.claudeLimit = limited(top, c.limits);
-        m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.deny, m.claudeLimit);
+        m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.buttons(), m.claudeLimit);
     }
+    if (!c.help.say.empty() || c.help.asks) m.helpLines = d->helpLines(c.help.say), m.helpSlim = d->helpWide(c.help);
     if (!c.who.empty()) {   // laid out as Claude's; "WhatsApp" fits the pill as it is
         const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);
         m.chatSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(news) + 14 + 12, kChatPill, kChatPillMost);
@@ -2359,20 +2655,25 @@ void Renderer::paintCard(ID2D1DeviceContext* dc, const std::vector<Session>& ses
     dc->SetTextRenderingParams(d.textParams.get());
     const Part still = whole ? Part::All : Part::Rest;
     d.headPicture(dc, sessions[0], still, atWork);
-    d.arrow(dc, sessions[0].state);
+    if (sessions[0].state != ClaudeState::Done) d.arrow(dc, sessions[0].state);
     if (!whole) d.headLine(dc, sessions[0].state, Part::Blue, atWork, strength);
     D2D1_MATRIX_3X2_F place;
     dc->GetTransform(&place);
     d.s = place._11;   // the lines step by this picture's whole pixels
     const CardTop top = cardTop(sessions[0], d.textLines(sessions[0]));
     if (top.lines) d.textPicture(dc, sessions[0], top.lines);
-    for (const Control c : { Control::Deny, Control::Allow })
-        if (c == Control::Allow ? top.allow : top.deny) d.answerPicture(dc, c, answerBox(c, top), 1);
+    d.pinPicture(dc, topPin(!top.done), 16, sessions[0].pinned);
+    for (const Control c : { Control::Deny, Control::Allow, Control::Ok, Control::Open }) {
+        const bool there = c == Control::Deny ? top.deny : c == Control::Allow ? top.allow : top.done;
+        if (there) d.answerPicture(dc, c, answerBox(c, top), 1);
+    }
     if (limited(top, limits))
-        d.limitPicture(dc, limits, claudeHeight(top.lines, (int)sessions.size() - 1, top.deny, true) - 38);
+        d.limitPicture(dc, limits, claudeHeight(top.lines, (int)sessions.size() - 1, top.buttons(), true) - 38);
     for (size_t i = 1; i < sessions.size(); i++) {
-        const float y = claudeRows(top.lines, top.deny) + 30.f * (i - 1);
+        const float y = claudeRows(top.lines, top.buttons()) + 30.f * (i - 1);
         d.rowPicture(dc, sessions[i], y, L"1:15", 1, still, atWork);   // any time will do
+        if (sessions[i].state == ClaudeState::Done) d.okPicture(dc, rowOk(y), d.strong);
+        d.pinPicture(dc, rowPin(y), 14, sessions[i].pinned);
         if (!whole) d.rowPicture(dc, sessions[i], y, L"1:15", strength, Part::Blue, atWork);
     }
     d.dw->UnregisterFontFileLoader(d.loader.get());

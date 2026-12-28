@@ -19,8 +19,9 @@ MIDDLE = 520  # the screen's middle on the island's stage, at 200 %
 CORNERS = ((19, 31, 72), (37, 29, 90), (17, 22, 60), (58, 30, 101))
 WARM = (255, 128, 92)
 ROUND = 28  # the picture's corners, px
-STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu",
+STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu", "keys",
           "whatsapp", "timer", "meeting", "headphones", "limits", "dictation", "dictation-song")
+HIGH = {"menu": 980, "keys": 700}  # the tall cards; else 600
 SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones", "dictation", "dictation-song")  # only a pill, or little of it: a lower picture
 
 INK, SOFT = (255, 255, 255), (214, 210, 240)  # text: white, and a quieter one
@@ -160,6 +161,13 @@ def lay_split(i):
     return out
 
 
+def assistant():
+    """Its pill while it does a step, and under it the card that asks before it sends: two states in one picture."""
+    stage = shot("still", "assistant-pill.png")
+    stage.alpha_composite(shot("still", "assistant-card.png").crop((0, 0, stage.width, stage.height - 110)), (0, 110))
+    lay(960, 520, stage, "assistant").save(HERE / "assistant.png", optimize=True)
+
+
 def inter(size, weight):
     font = ImageFont.truetype(FONT, size)
     font.set_variation_by_axes([min(size, 32), weight])  # optical size, weight
@@ -179,8 +187,9 @@ def social():
 
 def main():
     for name in STILLS:
-        high = 240 if name in SLIM else 720 if name == "menu" else 600
+        high = 240 if name in SLIM else HIGH.get(name, 600)
         lay(960, high, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
+    assistant()
     hero()
     split()
     social()

@@ -4,6 +4,7 @@
 // clipboard is not the owner's. No key is pressed, no microphone started, nothing sent off this PC. One line per check,
 // exit code 1 on any failure.
 #include "../src/dictation.h"
+#include "../src/keys.h"
 #include <winsock2.h>
 #include <windows.h>
 #include <unknwn.h>
@@ -547,6 +548,7 @@ struct Server {
     std::vector<Request> log;
     std::deque<Answer> hears, tidies;        // to give, one each; then the two below
     Answer heard{ 200, said("hello there") }, tidy{ 200, chat("Hello there.") };
+    Answer known{ 200 };                     // to the question a pasted key is tried with
     SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     unsigned short port = 0;
     std::atomic<int> busy{ 0 };
@@ -608,7 +610,7 @@ struct Server {
                 auto& next = words ? hears : tidies;
                 a = next.empty() ? (words ? heard : tidy) : next.front();
                 if (!next.empty()) next.pop_front();
-            }
+            } else if (r.path == "/openai/v1/models" || r.path == "/v1/models?limit=1") a = known;
         }
         if (a.wait > 0 && WaitForSingleObject(quit, static_cast<DWORD>(a.wait * 1000)) == WAIT_OBJECT_0) return;
         const std::string out = "HTTP/1.1 " + std::to_string(a.status) + " X\r\n" + a.headers + "Content-Length: " + std::to_string(a.body.size()) +
@@ -647,14 +649,22 @@ void fresh() {   // what one group left is not the next one's
 
 struct Rig {
     Server server;
-    std::atomic<int> changes{ 0 };
+    std::atomic<int> changes{ 0 }, tapped{ 0 }, escaped{ 0 };
+    std::mutex askedMutex;                 // over the next
+    std::vector<std::wstring> asked;       // what the assistant was told
     std::unique_ptr<Dictation> d;
+    size_t questions() {
+        const std::lock_guard lock(askedMutex);
+        return asked.size();
+    }
     explicit Rig(const Keys& keys = { VK_RCONTROL }, const std::wstring& api = {}) {
         fresh();
         DictationSetup setup;
         setup.api = api.empty() ? L"http://127.0.0.1:" + std::to_wstring(server.port) : api;
         setup.timeout = .5, setup.polish = .5, setup.paste = .05;
-        d = std::make_unique<Dictation>([this] { ++changes; }, setup);
+        d = std::make_unique<Dictation>([this] { ++changes; }, setup, Dictation::Ears{
+            [this](std::wstring w) { const std::lock_guard lock(askedMutex); asked.push_back(std::move(w)); },
+            [this] { ++tapped; }, [this] { ++escaped; } });
         d->use(keys);
         if (!keys.empty()) until([] { return hooks == 1; }, 1);
     }
@@ -1001,6 +1011,45 @@ void ending() {
     }
 }
 
+// The assistant's key, a second one in the same hook: F8 here.
+void theAssistantsKey() {
+    Rig r;
+    r.d->useAsk({ VK_F8 });
+    const std::string heard = "how do I attach images in cloud code";
+    r.server.heard = { 200, said(heard) };
+    event(VK_F8, true);
+    const bool listening = until([&] { const auto n = r.d->now(); return n.state == Dictating::Listening && n.forAssistant; }, 1);
+    say(.6), pause(.33), event(VK_F8, false);
+    check(listening && until([&] { return r.questions() == 1; }) && r.asked[0] == std::wstring(winrt::to_hstring(heard)) && r.is(Dictating::No) &&
+              pastes() == 0 && r.server.count() == 1,
+          "its key held: asked, as heard; neither tidied nor pasted");
+
+    r.d->attend(true);
+    for (int i = 0; i < 2; ++i) event(VK_F8, true), pause(.03), event(VK_F8, false), pause(.03);
+    check(until([&] { return r.tapped == 2; }, 1) && r.is(Dictating::No, 1) && r.server.count() == 1,
+          "attending: a tap of it is told, and two are not hands-free");
+    const bool down = event(VK_ESCAPE, true), repeated = event(VK_ESCAPE, true), up = event(VK_ESCAPE, false);
+    check(down && repeated && up && until([&] { return r.escaped == 1; }, 1) && (pause(.05), r.escaped == 1), "  Esc is told once, and goes no further");
+    r.d->attend(false);
+    check(!event(VK_ESCAPE, true) && !event(VK_ESCAPE, false) && r.escaped == 1, "  not attending: Esc is Windows'");
+
+    r.server.heard = { 200, said("hello there") };
+    event(VK_RCONTROL, true);
+    say(.6);
+    const bool passed = !event(VK_F8, true) && !event(VK_F8, false);
+    pause(.33);
+    event(VK_RCONTROL, false);
+    check(passed && until([] { return pastes() == 1; }) && r.questions() == 1 && !r.d->now().forAssistant,
+          "the dictation's key pastes as ever, and its key does nothing meanwhile");
+
+    r.d->chooseAsk(true);
+    event(VK_RCONTROL, true), event(VK_RCONTROL, false);
+    const bool waits = r.d->now().choosingAsk && r.d->now().askKeys == Keys{ VK_F8 };
+    event(VK_F9, true), event(VK_F9, false);
+    check(waits && until([&] { return !r.d->now().choosingAsk && r.d->now().askKeys == Keys{ VK_F9 }; }, 1),
+          "the dictation's key cannot be its key too: it goes on waiting");
+}
+
 // Real Windows takes the Initialize; Start and all after it are the test's own.
 void theRealMicrophone() {
     Rig r;
@@ -1012,6 +1061,104 @@ void theRealMicrophone() {
     if (mic.real == kNotTried && r.d->now().trouble == Trouble::NoMicrophone) printf("     no microphone on this PC: Initialize not tried\n");
     else check(mic.real == S_OK, "Windows takes the format and the flags (Initialize only, never started)");
     mic.useReal = false;
+}
+
+// ====================================================================== the API keys
+
+// What is taken for each of the page's four, and what is not. Every one is made up.
+void whatCountsAsAKey() {
+    const std::wstring k(20, L'a'), id = L"0123456789abcdef0123456789abcdef", at = L"https://script.google.com/macros/s/MADE-UP/exec";
+    struct Case { int i; std::wstring given, taken; };   // taken empty: it is none
+    const Case cases[] = {
+        { 0, L"gsk_" + k, L"gsk_" + k }, { 0, L" \r\n\"gsk_" + k + L"\" \r\n", L"gsk_" + k }, { 0, L"'gsk_Ab9_-" + k + L"'", L"gsk_Ab9_-" + k },
+        { 0, L"gsk_" + k.substr(1), L"" }, { 0, L"gsk_" + k + L" x", L"" }, { 0, L"gsk_" + k + L"\nx", L"" }, { 0, L"gsk_" + k + L".", L"" },
+        { 0, L"\"\"gsk_" + k + L"\"\"", L"" }, { 0, L"gsk_" + std::wstring(496, L'a'), L"gsk_" + std::wstring(496, L'a') },
+        { 0, L"gsk_" + std::wstring(497, L'a'), L"" }, { 0, L"sk-ant-" + k, L"" }, { 0, L"", L"" },
+        { 1, L"sk-ant-api03-" + k, L"sk-ant-api03-" + k }, { 1, L"sk-ant-" + k.substr(1), L"" }, { 1, L"sk-ant-admin01-" + k, L"" },
+        { 1, L"gsk_" + k, L"" },
+        { 2, id, id }, { 2, L"\t" + id + L"\n", id }, { 2, id.substr(1), L"" }, { 2, id + L"0", L"" }, { 2, L"g" + id.substr(1), L"" },
+        { 2, L"0123456789ABCDEF0123456789ABCDEF", L"" },
+        { 3, at, at }, { 3, L"\"" + at + L"\"", at }, { 3, L"http://script.google.com/x/exec", L"" }, { 3, L"https://script.google.com/x/dev", L"" },
+        { 3, L"https://script.google.com.example/exec", L"" }, { 3, L"https://script.google.com/a b/exec", L"" }, { 3, id, L"" } };
+    std::string wrong;
+    for (const Case& c : cases) {
+        Key out;
+        wcscpy_s(out.text, L"before");
+        if (asKey(c.i, c.given, out) != !c.taken.empty() || out.text != c.taken) wrong += " " + std::to_string(&c - cases);
+    }
+    check(wrong.empty(), "what counts as a key, a Client ID and an address" + (wrong.empty() ? "" : "; wrong:" + wrong));
+}
+
+// The tests' own place in the Credential Manager, with a made-up key, taken out again however the test ends.
+struct Stored {
+    static constexpr const wchar_t* Name = L"ISLAND_TEST_KEY";
+    Stored() { keyStore = L"Dynamic Island test/"; }
+    ~Stored() {
+        drop(Name);
+        keyStore = nullptr;
+        SetEnvironmentVariableW(Name, nullptr);
+    }
+};
+Key made(const wchar_t* text) {
+    Key k;
+    wcscpy_s(k.text, text);
+    return k;
+}
+std::wstring reads(const wchar_t* name) {
+    Key k;
+    k.read(name);
+    return k.text;
+}
+
+void theKeyInTheCredentialManager() {
+    const Stored stored;
+    SetEnvironmentVariableW(Stored::Name, L"gsk_made_up_env");
+    check(keep(Stored::Name, made(L"gsk_made_up_kept")) && reads(Stored::Name) == L"gsk_made_up_kept",
+          "a key in the Credential Manager goes before the environment's");
+    keyStore = nullptr;
+    check(reads(Stored::Name) == L"gsk_made_up_env", "  and is not looked at where nothing says so: a test, --demo");
+    keyStore = L"Dynamic Island test/";
+    drop(Stored::Name);
+    check(reads(Stored::Name) == L"gsk_made_up_env", "  removed: the environment's again");
+    SetEnvironmentVariableW(Stored::Name, nullptr);
+    Key none;
+    check(none.read(Stored::Name) == Key::Is::Missing, "  and without that none");
+}
+
+// Tried before it is kept: one GET that costs nothing, and what comes of its answer.
+void aKeyIsTriedBeforeItIsKept() {
+    const Stored stored;
+    Server server;
+    const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const Key old = made(L"gsk_made_up_old"), typed = made(L"gsk_made_up_new");
+    const auto tried = [&](int status, bool claude, const std::wstring& api) {
+        keep(Stored::Name, old);
+        server.known = { status };
+        return tryKey(Stored::Name, claude, typed, api, quit);
+    };
+    const std::wstring here = L"http://127.0.0.1:" + std::to_wstring(server.port);
+    struct Case { const char* what; int status; bool claude; KeyLine said; bool kept; };
+    for (const Case& c : { Case{ "200", 200, false, KeyLine::Works, true }, Case{ "200, Claude", 200, true, KeyLine::Works, true },
+                           Case{ "401", 401, false, KeyLine::Refused, false }, Case{ "403, Claude", 403, true, KeyLine::Refused, false },
+                           Case{ "400, Claude", 400, true, KeyLine::Workspace, false }, Case{ "400", 400, false, KeyLine::Saved, true },
+                           Case{ "500, Claude", 500, true, KeyLine::Saved, true } })
+        check(tried(c.status, c.claude, here) == c.said && reads(Stored::Name) == (c.kept ? typed : old).text,
+              std::string(c.what) + (c.kept ? ": kept" : ": turned down, what was there stays"));
+    const Request groq = server.at(0), claude = server.at(1);
+    check(groq.head.starts_with("GET /openai/v1/models HTTP/1.1\r\n") && has(groq.head, "\r\nAuthorization: Bearer gsk_made_up_new\r\n") &&
+              claude.head.starts_with("GET /v1/models?limit=1 HTTP/1.1\r\n") && has(claude.head, "\r\nx-api-key: gsk_made_up_new\r\n") &&
+              has(claude.head, "\r\nanthropic-version: 2026-10-21\r\n"),
+          "  a GET of the list of models, with the key in its header");
+    unsigned short dead;
+    {
+        const Server gone;
+        dead = gone.port;
+    }
+    check(tried(200, false, L"http://127.0.0.1:" + std::to_wstring(dead)) == KeyLine::Saved && reads(Stored::Name) == typed.text,
+          "no answer: kept");
+    SetEvent(quit);
+    check(tried(200, false, here) == KeyLine::None && reads(Stored::Name) == old.text, "the program ends: given up, what was there stays");
+    CloseHandle(quit);
 }
 
 // ====================================================================== the two programs
@@ -1103,11 +1250,15 @@ int wmain(int argc, wchar_t** argv) {
         choosingThroughTheHook();
         theClipboard();
         ending();
+        theAssistantsKey();
         theRealMicrophone();
         check(strayHosts == 0, "nothing was asked of another host");
         return failures;
     }
     bounded();
+    whatCountsAsAKey();
+    theKeyInTheCredentialManager();
+    aKeyIsTriedBeforeItIsKept();
     holdAndTap();
     choosing();
     named();

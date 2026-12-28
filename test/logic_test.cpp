@@ -860,7 +860,7 @@ void an_opened_done_session_stays_away_until_it_works_again() {
     Sim s = busy();
     s.tell({session("a", Done, 5)});
     s.to(8);
-    CHECK(one(s.click(0, 29), Action::OpenSession, "a"));
+    CHECK(s.click(70, 29).empty());  // OK
     CHECK(s.f.front == Front::Music);  // the takeover ends with the click
     CHECK(s.logic.shown().empty());
     s.tell({session("a", Done, 5)});
@@ -873,7 +873,7 @@ void an_opened_done_that_then_asks_shows_nothing_green_first() {
     Sim s = busy();
     s.tell({session("a", Done, 5)});
     s.to(8);
-    CHECK(one(s.click(0, 29), Action::OpenSession, "a"));
+    CHECK(s.click(70, 29).empty());  // OK
     s.tell({session("a", Needs, s.t)});
     const double asked = s.t;
     s.to(asked + .5);  // the spark still runs
@@ -1055,6 +1055,7 @@ void the_open_claude_card_is_not_swapped_for_the_player() {
 void claudes_pill_opens_from_anywhere_on_it_and_not_from_the_songs_circle() {
     for (const ClaudeState state : {Working, Needs, Done}) {
         for (const float x : {-114.f, -96.f, -40.f, 0.f, 60.f, 110.f}) {  // the logo, the name, the state
+            if (state == Done && x > 50) continue;  // its OK, where resting opens nothing
             Sim s;
             s.tell({session("a", state, 0)});
             s.to(2);
@@ -2765,7 +2766,9 @@ void random_events_for_10_minutes_under_200_seeds() {
                     if (f.front == Front::Note && f.note == NoteKind::Call && f.look == Look::Large && r.below(8))   // most often on its buttons
                         x = (r.below(4) == 0 ? r.between(20, 270) : r.below(2) ? kNoteMain : kNoteStop) - 204 + r.below(2), y = 11.3f + kNoteCard / 2;
                     else if (f.look == Look::Large && f.front == Front::Claude && r.below(8)) {
-                        const float top = 11.3f + claudeRows(std::min(lines, 8));
+                        // a finished one's OK and Open are under its 3 lines at most
+                        const auto list_ = logic.shown();
+                        const float top = 11.3f + claudeRows(std::min(lines, !list_.empty() && list_[0].state == Done ? 3 : 8));
                         const float at[][2] = {{-92, top + 22}, {92, top + 22}, {158, 52.8f}, {0, top + 71}, {0, top + 15}};
                         const int i = r.below(5);
                         x = at[i][0] + r.below(2), y = at[i][1];
@@ -2782,7 +2785,11 @@ void random_events_for_10_minutes_under_200_seeds() {
                 case 12: logic.pointerGone(t), gone = true; break;
                 case 13: down(px = x, py = y, t), gone = false; break;
                 case 14: case 15:
-                    if (r.below(2)) down(x, y, t), gone = false;
+                    // a finished one is opened by its card alone: most releases while that is up are a click on its Open
+                    if (f.look == Look::Large && f.front == Front::Claude && !logic.shown().empty() && logic.shown()[0].state == Done &&
+                        r.below(4))
+                        x = 92, y = 11.3f + claudeRows(std::min(lines, 3)) + 22, logic.pointer(px = x, py = y, t), down(x, y, t), gone = false;
+                    else if (r.below(2)) down(x, y, t), gone = false;
                     logic.release(px = r.below(8) ? x : x + 30, py = y, t);
                     for (const Action& a : logic.actions()) {
                         if (a.kind == Action::OpenSession) ++opened, another += a.session != under;
@@ -2947,7 +2954,7 @@ void an_opened_session_that_works_again_shows_its_next_done() {
     Sim s = busy();
     s.tell({session("a", Done, 5)});
     s.to(8);
-    CHECK(one(s.click(0, 29), Action::OpenSession, "a"));
+    CHECK(s.click(70, 29).empty());  // OK
     s.tell({session("a", Working, s.t)});
     s.tell({session("a", Done, s.t)});
     s.wait(1);
@@ -3037,7 +3044,7 @@ void opening_a_question_ends_its_takeover() {
 
 // ---------------------------------------------------------------- one click to a finished conversation
 
-// the whole of its slim pill, and the top part of its card
+// its slim pill opens the card beside OK, and the card's Open goes to it
 void one_click_goes_to_a_finished_conversation() {
     const auto finished = [](bool music = true) {
         Sim s = busy(music);
@@ -3047,7 +3054,9 @@ void one_click_goes_to_a_finished_conversation() {
     };
     for (const float x : {-135.f, -100.f, -40.f, 0.f, 90.f}) {  // the pill ends at 92.9: the logo, the name, the state
         Sim s = finished();
-        CHECK(one(s.click(x, 29), Action::OpenSession, "a"));
+        CHECK(s.click(x, 29).empty());
+        s.wait(2);
+        CHECK(one(s.click(92, 116), Action::OpenSession, "a"));
         s.wait(5);
         CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);  // the green is gone, the pill what it was
         CHECK(s.logic.shown().empty());
@@ -3055,42 +3064,32 @@ void one_click_goes_to_a_finished_conversation() {
     Sim circle = finished();
     CHECK(circle.click(118.75f, 29.65f).empty());  // the song's circle is still the swap
 
-    // a moment late: the card is up under the resting mouse
-    for (const float x : {-190.f, -100.f, 0.f, 158.f, 190.f})
-        for (const float y : {30.f, 52.8f, 93.f}) {
-            Sim s = finished(false);
-            s.point(0, 29);
-            s.wait(2);
-            CHECK(s.f.look == Look::Large && s.f.front == Front::Claude);
-            CHECK(one(s.click(x, y), Action::OpenSession, "a"));
-            s.wait(5);
-            CHECK(s.f.look != Look::Large);  // out of the way; with nothing else on, gone
-        }
-    Sim below = finished(false);
-    below.openOn(0, 29);
-    CHECK(below.click(0, 96).empty());  // under the top part
+    Sim card = finished(false);  // on the card only Open goes there: the rest of the top part does nothing
+    card.openOn(0, 29);
+    for (const float x : {-190.f, -100.f, 0.f, 190.f}) CHECK(card.click(x, 52.8f).empty());
+    CHECK(one(card.click(92, 116), Action::OpenSession, "a"));
+    card.wait(5);
+    CHECK(card.f.look != Look::Large);  // out of the way; with nothing else on, gone
 
     Sim twice = finished();  // opened while the next finish's spark still runs: that one is opened with it
     twice.tell({session("a", Done, 3), session("b", Working, 0)});
     twice.wait(3);
     twice.tell({session("a", Done, twice.t), session("b", Working, 0)});
     twice.wait(.3);
-    CHECK(one(twice.click(0, 29), Action::OpenSession, "a"));
+    CHECK(twice.click(70, 29).empty());  // OK
     twice.gone();
     twice.wait(3);
     CHECK(twice.f.front == Front::Music);
 
-    Sim lit = finished(false);  // the arrow lights and is pressed as if the mouse were on it
-    lit.point(-40, 29);
-    CHECK(lit.f.lit == Control::Open);
-    lit.press(-40, 29);
-    CHECK(lit.f.pressed == Control::Open);
-    lit.release(0, 300);
-    CHECK(lit.logic.actions().empty());  // ended elsewhere: nothing
-    lit.point(-40, 29);
+    Sim lit = finished(false);  // OK lights and is pressed, and resting on it opens nothing
+    lit.point(70, 29);
+    CHECK(lit.f.lit == Control::Ok);
     lit.wait(2);
-    lit.point(-100, 40);
-    CHECK(lit.f.look == Look::Large && lit.f.lit == Control::Open);
+    CHECK(lit.f.look == Look::Slim);
+    lit.press(70, 29);
+    CHECK(lit.f.pressed == Control::Ok);
+    lit.release(0, 300);
+    CHECK(lit.logic.actions().empty() && !lit.logic.shown().empty());  // ended elsewhere: nothing
 
     Sim rows = busy(false);  // the rows stay their own
     rows.tell({session("a", Done, rows.t), session("b", Working, 0)});
@@ -3116,12 +3115,14 @@ void a_double_click_opens_one_conversation() {
     Sim s = busy(false);
     s.tell({session("a", Done, 3), session("b", Done, 2), session("c", Done, 1)});
     s.wait(3);
-    CHECK(one(s.click(0, 29), Action::OpenSession, "a"));
+    CHECK(s.click(70, 29).empty());  // OK
+    CHECK(order(s.logic) == "bc");
     s.wait(.2);
-    CHECK(s.click(0, 29).empty());
-    CHECK(order(s.logic) == "bc");  // not opened: it keeps its green
+    CHECK(s.click(70, 29).empty());
+    CHECK(order(s.logic) == "bc");  // not cleared: it keeps its green
     s.wait(.5);
-    CHECK(one(s.click(0, 29), Action::OpenSession, "b"));
+    CHECK(s.click(70, 29).empty());
+    CHECK(order(s.logic) == "c");
 
     Sim card = busy(false);  // the same on the card, its rows and its top part
     card.tell({session("a", Done, 3), session("b", Done, 2), session("c", Done, 1)});
@@ -3129,10 +3130,10 @@ void a_double_click_opens_one_conversation() {
     card.openOn(0, 29);
     CHECK(one(card.click(0, 11.3f + 200 - 14 - 45), Action::OpenSession, "b"));
     CHECK(card.click(0, 11.3f + 200 - 14 - 15).empty());  // the row that has moved there
-    CHECK(card.click(158, 52.8f).empty());
+    CHECK(card.click(92, 116).empty());  // Open
     CHECK(card.f.look == Look::Large);  // and it has done nothing else either
     card.wait(.5);
-    CHECK(one(card.click(158, 52.8f), Action::OpenSession, "a"));
+    CHECK(one(card.click(92, 116), Action::OpenSession, "a"));
 }
 
 // ---------------------------------------------------------------- what the owner clicks stays
@@ -3324,7 +3325,7 @@ void a_finish_over_a_paused_song_keeps_the_island_until_it_works_again_or_the_so
     Sim opened = chosen();
     opened.tell({session("a", Done, opened.t)});
     opened.wait(60);
-    CHECK(one(opened.click(0, 29), Action::OpenSession, "a"));
+    CHECK(opened.click(70, 29).empty());  // OK
     opened.wait(2);
     CHECK(opened.f.front == Front::Music && opened.logic.shown().empty());
 
@@ -3527,8 +3528,8 @@ void a_resting_click_opens_the_card_anywhere_on_claudes_pill_beside_a_long_pause
             NEAR(s.f.left, -142.1, .05);
             s.press(x, 29);
             s.release(x, 29);
-            if (list.size() == 1 && list[0].state == Done) {  // that click is the way there
-                CHECK(one(s.logic.actions(), Action::OpenSession, "a"));
+            if (list.size() == 1 && list[0].state == Done && x == 60) {  // that is its OK
+                CHECK(s.logic.actions().empty() && s.logic.shown().empty());
                 continue;
             }
             CHECK(s.logic.actions().empty());
@@ -3646,7 +3647,7 @@ void a_resting_click_is_like_a_moved_one_in_every_place() {
         {"the circle, Claude in front", 118, 29, 118, 29, music, needs, [](const Frame& f, const std::vector<Action>&) { return f.front == Front::Music; }},
         {"Claude's pill, working", -70, 29, -70, 29, nothing, working, card},
         {"Claude's pill, needs you", -70, 29, -70, 29, nothing, needs, card},
-        {"Claude's pill, done", -70, 29, -70, 29, nothing, done, [](const Frame&, const std::vector<Action>& a) { return asks(a, Action::OpenSession); }},
+        {"Claude's pill, done", -70, 29, -70, 29, nothing, done, card},
         {"the mode button, wave", -40, 29, -40, 29, nothing, music, mode},
         {"pause, wave", 0, 29, 0, 29, nothing, music, toggle},
         {"next, wave", 40, 29, 40, 29, nothing, music, next},
@@ -4507,7 +4508,9 @@ void with_ctrl_the_wheel_is_not_the_islands() {
 // Where the choices are, from the brief: 300 wide under the gap of 11.3, 16 above the first row, rows 40 high; on the row
 // on top the four sizes, 46 wide each, the last one ending with the switch below, 20 from the right edge; under it the
 // timer's four minutes, where the sizes are; the demo choices below, three to a line of 28.
-constexpr float RowSize = 47.3f, RowTimer = 87.3f, RowPause = 127.3f, RowStartup = 167.3f, RowKey = 207.3f, RowQuit = 247.3f, DemoFirst = 281.3f;
+// Under the dictation's key the assistant's.
+constexpr float RowSize = 47.3f, RowTimer = 87.3f, RowPause = 127.3f, RowStartup = 167.3f, RowKey = 207.3f, RowAskKey = 247.3f, RowKeys = 287.3f,
+                RowUpdate = 327.3f, RowQuit = 367.3f, DemoFirst = 401.3f;
 
 void rightClick(Sim& s, float x, float y, bool demo = false) {
     s.logic.rightClick(x, y, demo, s.t);
@@ -4541,7 +4544,7 @@ void a_right_click_on_any_look_opens_the_menu() {
         rightClick(s, place.x, place.y);
         s.wait(2);
         check(s.f.look == Look::Large && s.f.front == Front::Menu, place.name, __LINE__);
-        check(std::abs(s.f.w - 300) < .01f && std::abs(s.f.h - 272) < .01f && std::abs(s.f.left + 150) < .01f, place.name, __LINE__);
+        check(std::abs(s.f.w - 300) < .01f && std::abs(s.f.h - 392) < .01f && std::abs(s.f.left + 150) < .01f, place.name, __LINE__);
         check(s.f.largeMenu.opacity > .99f && s.f.largeMusic.opacity == 0 && s.f.largeClaude.opacity == 0, place.name, __LINE__);
         s.point(0, RowQuit);  // and the mouse can move about on it
         s.wait(1);
@@ -4550,7 +4553,7 @@ void a_right_click_on_any_look_opens_the_menu() {
     Sim s;
     rightClick(s, 0, 2, true);
     s.wait(2);
-    NEAR(s.f.h, 384, .01);  // with the demo choices
+    NEAR(s.f.h, 504, .01);  // with the demo choices
 }
 
 void the_menu_closes_when_the_mouse_has_left_and_by_a_second_right_click() {
@@ -4559,7 +4562,7 @@ void the_menu_closes_when_the_mouse_has_left_and_by_a_second_right_click() {
     s.point(0, 150);  // on the menu
     s.wait(2);
     CHECK(s.f.front == Front::Menu);
-    s.point(0, 320);
+    s.point(0, 440);
     s.wait(.25);
     CHECK(s.f.front == Front::Menu);
     s.wait(.1);
@@ -4604,7 +4607,7 @@ void nothing_else_takes_the_island_while_the_menu_is_open() {
     openMenu(d);
     d.tell({session("a", Done, d.t)});
     d.wait(8);
-    d.point(0, 320);
+    d.point(0, 440);
     d.wait(1);
     CHECK(d.f.front == Front::Claude);
     d.wait(8);
@@ -4717,7 +4720,7 @@ void ctrl_on_the_menu_closes_it_and_no_right_click_opens_it_while_see_through() 
     rightClick(s, 0, 29);
     s.wait(1);
     CHECK(s.f.front == Front::Music);
-    s.point(0, 300);
+    s.point(0, 440);
     rightClick(s, -70, 29);
     s.wait(1);
     CHECK(s.f.front == Front::Menu);
@@ -5812,7 +5815,7 @@ Metrics measured(const Session& first, int lines, int others = 0, bool limit = f
     Metrics m;
     m.claudeLines = lines;
     m.claudeLimit = limit;
-    m.claudeLarge = claudeHeight(top.lines, others, top.deny, limit);
+    m.claudeLarge = claudeHeight(top.lines, others, top.buttons(), limit);
     return m;
 }
 
@@ -6057,7 +6060,7 @@ void one_click_is_one_answer_and_the_second_half_of_a_double_click_nothing() {
     CHECK(one(pressRelease(s, AllowX, y), Action::OpenSession, "b"));
 }
 
-void a_finished_ones_answer_lines_open_the_conversation() {
+void under_a_finished_ones_answer_are_ok_and_open() {
     Session done = session("a", Done, 0);
     done.ask = L"Fixed it.";
     for (const int lines : {3, 9}) {   // never more than 3
@@ -6067,10 +6070,11 @@ void a_finished_ones_answer_lines_open_the_conversation() {
         s.to(2);
         openCard(s);
         s.wait(.3);
-        NEAR(s.f.h, claudeHeight(3, 1), .05);
-        CHECK(one(s.click(0, 11.3f + claudeRows(3) + 15), Action::OpenSession, "b"));   // the row below them
+        NEAR(s.f.h, claudeHeight(3, 1, true), .05);
+        CHECK(one(s.click(0, 11.3f + claudeRows(3, true) + 15), Action::OpenSession, "b"));   // the row below the two
         s.wait(.6);
-        CHECK(one(s.click(0, 11.3f + claudeRows(3) - 12), Action::OpenSession, "a"));   // on the lines, far below the top part
+        CHECK(s.click(0, 11.3f + claudeRows(3) - 12).empty());   // the lines do nothing
+        CHECK(one(s.click(92, 11.3f + claudeRows(3) + 22), Action::OpenSession, "a"));
     }
 }
 
@@ -6097,7 +6101,7 @@ bool pillIs(const Frame& f, NoteKind kind) { return f.look == Look::Slim && f.fr
 
 void a_short_note_borrows_the_pill_and_gives_it_back() {
     const struct { NoteKind kind; double seconds; float wide; const char* name; } notes[] = {
-        {NoteKind::Power, 4, 125, "charging"}, {NoteKind::Headphones, 5, 193, "headphones"}};
+        {NoteKind::Power, 4, 125, "charging"}, {NoteKind::Headphones, 5, 193, "headphones"}, {NoteKind::Updated, 5, 193, "updated"}};
     for (const auto& n : notes) {
         Sim s = playing();
         const double from = s.t;
@@ -6173,7 +6177,7 @@ void a_short_note_waits_for_a_card_a_menu_a_held_button_and_a_question() {
     notice(menu, NoteKind::Power, 30);
     menu.wait(1);
     CHECK(menu.f.front == Front::Menu);
-    menu.point(0, 320);
+    menu.point(0, 440);
     menu.wait(2);
     CHECK(pillIs(menu.f, NoteKind::Power));
 
@@ -6209,6 +6213,16 @@ void a_click_on_a_short_note_only_sends_it_away() {
     CHECK(s.click(0, 29).empty());
     s.wait(1);
     CHECK(s.f.front == Front::Music && s.f.look == Look::Slim);
+
+    Sim u = playing();  // the note after an update is one too: a click on it leaves a running timer alone
+    u.logic.timer(300, u.t);
+    u.wait(2);
+    notice(u, NoteKind::Updated, 5);
+    u.wait(1);
+    CHECK(pillIs(u.f, NoteKind::Updated) && u.click(0, 29).empty());
+    u.point(0, 300);  // under the mouse no circle would come out
+    u.wait(1);
+    CHECK(u.f.front == Front::Music && u.f.sign == Sign::Timer);  // the note gone, the timer still on its circle
 
     Sim l;  // with nothing else on: back into the line
     notice(l, NoteKind::Headphones, 5);
@@ -7482,6 +7496,230 @@ void choosing_the_other_note_ends_the_round() {
     CHECK(withSign(s.f, NoteKind::Timer, Sign::Meeting) && s.f.circleCover == 1);
 }
 
+// ---------------------------------------------------------------- the menu's API keys page
+
+// The way back is 40 high where the first row is. The four entries are 54 each under it, their buttons 28 high in the
+// middle: Get from 168 to 216 on the card, Paste from 222 and Remove from 208, both ending at 280.
+constexpr float PageBack = RowSize, GetX = 42, RightX = 101, EntryName = -100;
+constexpr float entryY(int i) { return 94.3f + 54 * i; }
+
+bool asks(const std::vector<Action>& a, Action::Kind kind, unsigned entry) { return a.size() == 1 && a[0].kind == kind && a[0].request == entry; }
+void toPage(Sim& s) { s.click(0, RowKeys), s.wait(1), s.logic.actions(); }
+void say(Sim& s, int i, KeyLine l) { s.logic.apiKey(i, l, s.t), s.f = s.logic.step(s.t); }
+
+void the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again() {
+    Sim s;
+    openMenu(s);
+    CHECK(s.click(0, RowKeys).empty());  // nothing is asked for, and the menu stays
+    s.wait(1);
+    CHECK(s.f.front == Front::Menu && s.f.keys.open);
+    NEAR(s.f.w, 300, .01);
+    NEAR(s.f.h, 288, .01);
+    CHECK(s.click(0, PageBack).empty());  // the whole first row goes back
+    s.wait(2);  // the taller card takes longer to come to rest
+    CHECK(s.f.front == Front::Menu && !s.f.keys.open);
+    NEAR(s.f.h, 392, .01);
+    toPage(s);
+    rightClick(s, 0, 100);  // closed
+    s.gone();
+    s.wait(1);
+    s.point(-70, 29);
+    rightClick(s, -70, 29);
+    s.wait(2);
+    CHECK(s.f.front == Front::Menu && !s.f.keys.open);
+    NEAR(s.f.h, 392, .01);
+}
+
+void paste_comes_out_once_for_each_click() {
+    Sim s;
+    openMenu(s);
+    toPage(s);
+    CHECK(asks(s.click(RightX, entryY(0)), Action::PasteKey, 0));
+    s.wait(1);
+    CHECK(s.logic.actions().empty() && s.f.front == Front::Menu && s.f.keys.open);  // once, and the page stays
+    // the clipboard held none: said for 4 s
+    say(s, 0, KeyLine::Copy);
+    s.wait(3.9);
+    CHECK(s.f.keys.line[0] == KeyLine::Copy);
+    s.wait(.2);
+    CHECK(s.f.keys.line[0] == KeyLine::None);
+    // turned down: said until the next click on that entry, also one on its name
+    say(s, 1, KeyLine::Refused);
+    s.wait(10);
+    CHECK(s.f.keys.line[1] == KeyLine::Refused);
+    CHECK(s.click(EntryName, entryY(0)).empty() && s.f.keys.line[1] == KeyLine::Refused);
+    CHECK(s.click(EntryName, entryY(1)).empty() && s.f.keys.line[1] == KeyLine::None);
+    // or until the menu closes
+    say(s, 1, KeyLine::Workspace);
+    rightClick(s, 0, 100);
+    s.gone();
+    s.wait(1);
+    s.point(-70, 29);
+    rightClick(s, -70, 29);
+    s.wait(1);
+    toPage(s);
+    CHECK(s.f.keys.line[1] == KeyLine::None);
+    // while it is tried there is no button, and from Windows there is Paste alone
+    say(s, 2, KeyLine::Checking);
+    CHECK(s.click(RightX, entryY(2)).empty() && s.click(GetX, entryY(2)).empty());
+    say(s, 3, KeyLine::Windows);
+    CHECK(s.click(GetX, entryY(3)).empty());
+    CHECK(asks(s.click(RightX, entryY(3)), Action::PasteKey, 3));
+    // Get: its page is asked for, and the menu closes
+    CHECK(asks(s.click(GetX, entryY(0)), Action::GetKey, 0));
+    s.wait(1);
+    CHECK(s.f.front != Front::Menu);
+}
+
+void remove_needs_a_second_click_that_is_no_double_click() {
+    Sim s;
+    openMenu(s);
+    say(s, 0, KeyLine::Works);
+    toPage(s);
+    CHECK(s.click(GetX, entryY(0)).empty());  // kept: there is no Get
+    CHECK(s.click(RightX, entryY(0)).empty() && s.f.keys.sure == 0);
+    CHECK(s.click(RightX, entryY(0)).empty() && s.f.keys.sure == 0);  // a double click's second half
+    s.wait(.5);
+    CHECK(asks(s.click(RightX, entryY(0)), Action::RemoveKey, 0));
+    CHECK(s.f.keys.sure == -1);
+    CHECK(s.click(RightX, entryY(0)).empty() && s.f.keys.sure == 0);
+    s.wait(3.1);
+    CHECK(s.f.keys.sure == -1);  // the word is Remove again
+    CHECK(s.click(RightX, entryY(0)).empty() && s.f.keys.sure == 0);
+}
+
+// each row where it is drawn: the new one and Quit below it, with the monitors' row and without; then the page's buttons
+void the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_drawn() {
+    for (const int monitors : {1, 2}) {
+        const float down = monitors > 1 ? 40.f : 0;
+        const auto open = [&](Sim& s) {
+            s.logic.screens(monitors, 0, s.t);
+            openMenu(s);
+            s.wait(1);
+            s.logic.actions();
+        };
+        for (const float y : {RowKeys - 19, RowKeys + 19}) {
+            Sim s;
+            open(s);
+            CHECK(s.click(-148, y + down).empty());
+            s.wait(1);
+            CHECK(s.f.keys.open);
+        }
+        Sim q;
+        open(q);
+        const auto quit = q.click(0, RowQuit - 19 + down);
+        CHECK(quit.size() == 1 && quit[0].kind == Action::Menu && quit[0].item == Control::Quit);
+        Sim s;
+        open(s);
+        s.click(0, RowKeys + down), s.wait(1), s.logic.actions();
+        // Paste: 222 to 280 on the card, 56 + 13 below its entry's top
+        CHECK(s.click(70, entryY(3)).empty() && s.click(131, entryY(3)).empty());
+        CHECK(s.click(RightX, entryY(3) - 16).empty() && s.click(RightX, entryY(3) + 16).empty());
+        CHECK(asks(s.click(73, entryY(3) - 13), Action::PasteKey, 3));
+        CHECK(asks(s.click(129, entryY(3) + 13), Action::PasteKey, 3));
+        // Remove starts further left
+        say(s, 2, KeyLine::Saved);
+        CHECK(s.click(59, entryY(2)).empty() && s.f.keys.sure == 2);
+    }
+}
+
+// ---------------------------------------------------------------- the menu's update row
+
+// what the engine says it is at, and the row's words with 0.2.0 as the newer version found
+void engine(Sim& s, Updating u) { s.logic.update(u, s.t), s.f = s.logic.step(s.t); }
+std::wstring updateRow(const Sim& s) { return updateWords(s.f.update, L"0.2.0"); }
+void closeAndOpenAgain(Sim& s) {
+    rightClick(s, 0, 100);
+    s.gone();
+    s.wait(1);
+    s.point(-70, 29);
+    rightClick(s, -70, 29);
+    s.wait(1);
+}
+
+void check_for_updates_is_asked_once_and_the_menu_stays() {
+    Sim s;
+    openMenu(s);
+    CHECK(updateRow(s) == L"Check for updates");
+    CHECK(one(s.click(0, RowUpdate), Action::CheckUpdate));
+    CHECK(updateRow(s) == L"Checking\x2026");  // at once
+    s.wait(3);
+    CHECK(s.f.front == Front::Menu && s.logic.actions().empty());
+    CHECK(s.click(0, RowUpdate).empty());  // while it is under way a click is nothing
+    engine(s, Updating::Getting);
+    CHECK(s.click(0, RowUpdate).empty() && updateRow(s) == L"Getting 0.2.0\x2026");
+    engine(s, Updating::Offline);
+    CHECK(one(s.click(0, RowUpdate), Action::CheckUpdate) && updateRow(s) == L"Checking\x2026");  // the next click tries again
+    engine(s, Updating::Offline);  // and how that ends is shown, though it ended as before
+    CHECK(updateRow(s) == L"GitHub can't be reached");
+    Sim d;  // with the demo choices nothing is asked: up to date after a second
+    openMenu(d, true);
+    CHECK(d.click(0, RowUpdate).empty() && updateRow(d) == L"Checking\x2026");
+    d.wait(.9);
+    CHECK(updateRow(d) == L"Checking\x2026");
+    d.wait(.2);
+    CHECK(updateRow(d) == L"Up to date" && d.logic.actions().empty() && d.f.front == Front::Menu);
+}
+
+void the_update_rows_end_stands_until_the_menu_closes() {
+    const std::pair<Updating, const wchar_t*> ends[] = {{Updating::UpToDate, L"Up to date"}, {Updating::Offline, L"GitHub can't be reached"},
+        {Updating::Failed, L"The update failed"}, {Updating::NotAllowed, L"Windows didn't allow it"}};
+    for (const auto& [state, words] : ends) {
+        Sim s;
+        openMenu(s);
+        s.click(0, RowUpdate);
+        engine(s, state);
+        s.wait(10);
+        CHECK(updateRow(s) == words);
+        closeAndOpenAgain(s);
+        engine(s, state);  // the engine says it still: that is nothing new
+        CHECK(s.f.front == Front::Menu && updateRow(s) == L"Check for updates");
+    }
+    Sim s;  // under way it is there again when the menu is opened again, how it ends while the menu is closed is not
+    openMenu(s);
+    s.click(0, RowUpdate);
+    engine(s, Updating::Getting);
+    closeAndOpenAgain(s);
+    CHECK(updateRow(s) == L"Getting 0.2.0\x2026");
+    s.point(0, 440);  // the mouse leaves
+    s.wait(1);
+    CHECK(s.f.front != Front::Menu);
+    engine(s, Updating::Failed);
+    s.gone();
+    s.wait(1);
+    s.point(-70, 29);
+    rightClick(s, -70, 29);
+    s.wait(1);
+    CHECK(s.f.front == Front::Menu && updateRow(s) == L"Check for updates");
+}
+
+// the row and Quit below it, with the monitors' row and without, and the made-up player's choices below those
+void the_update_row_and_quit_are_hit_where_they_are_drawn() {
+    for (const int monitors : {1, 2}) {
+        const float down = monitors > 1 ? 40.f : 0;
+        const auto open = [&](Sim& s, bool demo) {
+            s.logic.screens(monitors, 0, s.t);
+            openMenu(s, demo);
+            s.wait(1);
+            s.logic.actions();
+        };
+        for (const float y : {RowUpdate - 19, RowUpdate + 19}) {
+            Sim s;
+            open(s, false);
+            CHECK(one(s.click(-148, y + down), Action::CheckUpdate));
+        }
+        Sim q;
+        open(q, false);
+        const auto quit = q.click(0, RowQuit - 19 + down);
+        CHECK(quit.size() == 1 && quit[0].kind == Action::Menu && quit[0].item == Control::Quit);
+        Sim d;
+        open(d, true);
+        NEAR(d.f.h, 504 + down, .01);
+        const auto first = d.click(-89, DemoFirst + down);
+        CHECK(first.size() == 1 && first[0].item == Control::Demo);
+    }
+}
+
 // ---------------------------------------------------------------- the menu's Monitor row
 
 // With more than one monitor a row lies under the timer's, where Pause lies with one; all below it is 40 lower. Its
@@ -7512,15 +7750,15 @@ void moved(Sim& s) { s.logic.moved(s.t), s.f = s.logic.step(s.t); }
 
 void with_one_monitor_the_menu_has_no_monitor_row() {
     Sim s = menuOn(1);
-    NEAR(s.f.h, 272, .01);
+    NEAR(s.f.h, 392, .01);
     const std::vector<Action> asked = s.click(screenX(1), RowScreen);  // where the row would be: Pause, as ever
     CHECK(asked.size() == 1 && asked[0].kind == Action::Menu && asked[0].item == Control::Pause);
-    NEAR(menuOn(1, 0, true).f.h, 384, .01);
+    NEAR(menuOn(1, 0, true).f.h, 504, .01);
 }
 
 void with_two_to_four_monitors_the_menu_has_a_row_of_their_numbers() {
     for (int n = 2; n <= 4; ++n) {
-        NEAR(menuOn(n).f.h, 312, .01);
+        NEAR(menuOn(n).f.h, 432, .01);
         for (int k = 1; k < n; ++k) {
             Sim s = menuOn(n);
             s.point(screenX(k), RowScreen);
@@ -7546,7 +7784,7 @@ void the_rows_under_the_monitors_are_40_lower() {
     for (const Row& row : {Row{0, RowPause, Control::Pause}, Row{0, RowStartup, Control::Startup}, Row{0, RowQuit, Control::Quit},
                            Row{-89, DemoFirst, Control::Demo}, Row{0, DemoFirst + 84, Control::DemoEnd}}) {
         Sim s = menuOn(2, 0, true);
-        NEAR(s.f.h, 424, .01);
+        NEAR(s.f.h, 544, .01);
         const std::vector<Action> asked = s.click(row.x, row.y + Lower);
         CHECK(asked.size() == 1 && asked[0].item == row.is);
     }
@@ -7761,10 +7999,10 @@ void a_monitor_that_comes_or_goes_while_the_menu_is_open_takes_its_row_along() {
     s.logic.screens(1, 0, s.t);
     s.wait(1);
     CHECK(s.f.front == Front::Menu);
-    NEAR(s.f.h, 272, .01);
+    NEAR(s.f.h, 392, .01);
     s.logic.screens(3, 2, s.t);
     s.wait(1);
-    NEAR(s.f.h, 312, .01);
+    NEAR(s.f.h, 432, .01);
     CHECK(s.click(screenX(2), RowScreen).empty());  // where it is now
     CHECK(s.click(screenX(0), RowScreen).size() == 1);
 }
@@ -8876,7 +9114,7 @@ void whatsapps_pill_waits_for_the_mouse_a_card_the_menu_and_a_held_button_and_la
         {"the mouse on the pill", [](Sim& s) { s.point(-22, 29), s.wait(1); }, [](Sim& s) { s.point(0, 300); }},
         {"the mouse on its circle", [](Sim& s) { s.point(circleX(s.f), 29.65f), s.wait(1); }, [](Sim& s) { s.point(0, 300); }},
         {"a card", [](Sim& s) { s.openOn(-100, 29); }, [](Sim& s) { s.point(0, 300); }},
-        {"the menu", [](Sim& s) { s.logic.rightClick(-100, 29, false, s.t), s.wait(1); }, [](Sim& s) { s.point(0, 320); }},
+        {"the menu", [](Sim& s) { s.logic.rightClick(-100, 29, false, s.t), s.wait(1); }, [](Sim& s) { s.point(0, 440); }},
         {"a button held", [](Sim& s) { s.point(-22, 29), s.press(-22, 29), s.point(0, 300); }, [](Sim& s) { s.release(0, 300); }}};
     for (const auto& way : ways)
         for (const bool late : {false, true}) {
@@ -9350,7 +9588,7 @@ void the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_
     Sim s;
     openMenu(s);
     s.wait(1);
-    NEAR(s.f.h, 272, .01);
+    NEAR(s.f.h, 392, .01);
     s.point(0, RowKey);
     s.wait(.3);
     CHECK(s.f.lit == Control::Key);
@@ -9367,7 +9605,7 @@ void the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_
     dictate(s, Dictating::No, 0, Trouble::None, false);  // chosen, or Esc
     CHECK(one(s.click(17, RowSize), Action::Menu));
     s.click(0, RowKey);
-    s.point(0, 320);  // the mouse leaves: the menu closes
+    s.point(0, 440);  // the mouse leaves: the menu closes
     s.wait(.5);
     CHECK(one(s.logic.actions(), Action::StopChoosing));
     Sim r;
@@ -9380,6 +9618,257 @@ void the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_
     q.click(0, RowKey);
     const auto quit = q.click(0, RowQuit);  // one row lower than it was
     CHECK(quit.size() == 2 && quit[0].kind == Action::StopChoosing && quit[1].item == Control::Quit);
+}
+
+// ---------------------------------------------------------------- OK and the pin
+
+// the pill's OK is at x 70, with a song beside it or none
+void ok_on_the_pill_clears_and_asks_for_no_window() {
+    Sim s = busy(false);
+    s.tell({session("a", Done, 3), session("b", Done, 2)});
+    s.wait(3);
+    CHECK(s.click(70, 29).empty() && order(s.logic) == "b");
+    s.wait(.2);
+    CHECK(s.click(70, 29).empty() && order(s.logic) == "b");  // the second half of a double click
+    s.wait(.5);
+    const bool asked = !s.click(0, 29).empty();  // beside it
+    s.wait(1);
+    CHECK(!asked && order(s.logic) == "b" && s.f.look == Look::Large);
+}
+
+void ok_and_open_on_the_card() {
+    Sim s = busy(false);
+    s.tell({session("a", Done, 3), session("b", Done, 2), session("c", Done, 1)});
+    s.wait(3);
+    s.openOn(0, 29);
+    CHECK(s.click(62.5f, 182.3f).empty() && order(s.logic) == "ab");  // the last row's OK
+    s.wait(.5);
+    CHECK(s.click(-92, 116).empty() && order(s.logic) == "b" && s.f.look == Look::Large);  // the top one's
+    s.wait(.5);
+    CHECK(one(s.click(92, 116), Action::OpenSession, "b"));
+}
+
+void a_pinned_one_keeps_the_pill() {
+    Sim s = busy(false);
+    s.tell({session("a", Working, 1), session("b", Working, 2)});  // b on top, a on the row
+    s.wait(3);
+    s.openOn(0, 29);
+    s.click(171.5f, 182.3f);  // the row's pin
+    s.point(0, 300);
+    s.wait(1);
+    s.play();
+    s.wait(10);
+    CHECK(s.f.front == Front::Claude && order(s.logic) == "ab");
+    s.tell({session("a", Working, 1), session("b", Needs, s.t)});
+    s.wait(2);
+    const bool held = s.f.front == Front::Claude && order(s.logic) == "ab";
+    s.tell({session("a", Working, 1), session("b", Done, s.t)});
+    s.wait(2);
+    CHECK(held && s.f.front == Front::Claude && order(s.logic) == "ab");  // neither a question nor a finish takes it
+    s.tell({session("a", Working, 1), session("b", Needs, s.t)});
+    s.wait(2);
+    s.openOn(0, 29);
+    CHECK(order(s.logic) == "ba");  // only the top has Deny and Allow
+    s.click(171.5f, 182.3f);  // a's pin again: none is pinned
+    s.point(0, 300);
+    s.wait(1);
+    s.tell({session("a", Working, 1), session("b", Working, 2)});
+    s.wait(10);
+    CHECK(s.f.front == Front::Music && order(s.logic) == "ba");
+}
+
+// ---------------------------------------------------------------- the assistant (16-assistant.md, 8)
+
+// the news as the engine tells it; a target of no width: no ring
+void help(Sim& s, Helping state, Logic::Box at = {}) {
+    Assistant::News n;
+    n.state = state, n.say = L"It's the plus button.", n.name = L"Attach";
+    s.logic.assistant(n, at, s.t);
+    s.f = s.logic.step(s.t);
+}
+// what is said with its key
+void hear(Sim& s, Dictating state) {
+    Dictation::News n;
+    n.state = state, n.forAssistant = true;
+    s.logic.dictation(n, s.t);
+    s.f = s.logic.step(s.t);
+}
+// a click where the pointer already lies
+std::vector<Action> clickHere(Sim& s, float x, float y) {
+    s.logic.actions();
+    s.press(x, y);
+    s.release(x, y);
+    return s.logic.actions();
+}
+// far from the island; under its card but not its pill, the second only by the 8 round it; under both
+const Logic::Box Far{300, 400, 340, 440}, UnderCard{150, 60, 190, 90}, JustUnder{150, 157, 190, 177}, UnderPill{-20, 20, 20, 40};
+
+void the_assistants_ok_takes_the_owners_hand_once() {
+    // the OK of the card, of one line, and of the narrow pill
+    struct Place { const char* name; Logic::Box at; float x, y; };
+    for (const Place& p : {Place{"the card", Far, 92, 11.3f + helpButtons(1) + 22}, Place{"the pill", UnderCard, 65, 29.65f}}) {
+        Sim s;
+        help(s, Helping::Asking, p.at);
+        s.wait(2);
+        s.logic.pointer(p.x, p.y, s.t, false);   // a program's pointer, and its click
+        s.wait(1);
+        check(clickHere(s, p.x, p.y).empty(), p.name, __LINE__);
+        s.point(p.x + 1, p.y);
+        const bool first = one(clickHere(s, p.x + 1, p.y), Action::HelpOk);
+        check(first && clickHere(s, p.x + 1, p.y).empty(), p.name, __LINE__);
+    }
+}
+
+void the_assistant_never_covers_what_is_ringed() {
+    struct Case { const char* name; Helping state; Logic::Box at; Look look; bool through; };
+    for (const Case& c : {Case{"far", Helping::Asking, Far, Look::Large, false}, Case{"under the card", Helping::Showing, UnderCard, Look::Slim, false},
+                          Case{"just under the card", Helping::Asking, JustUnder, Look::Slim, false},
+                          Case{"under the pill", Helping::Asking, UnderPill, Look::Slim, true},
+                          Case{"being clicked under the pill", Helping::Doing, UnderPill, Look::Slim, true}}) {
+        Sim s;
+        help(s, c.state, c.at);
+        s.wait(1);
+        s.point(0, 29), s.wait(1), s.point(0, 300), s.wait(1);   // unlike Ctrl's, a pointer come and gone changes nothing
+        check(s.f.front == Front::Help && s.f.look == c.look && s.logic.seeThrough() == c.through, c.name, __LINE__);
+        help(s, Helping::No);
+        s.wait(1);
+        check(!s.logic.seeThrough(), c.name, __LINE__);
+    }
+}
+
+void after_the_assistant_the_island_is_as_it_was() {
+    struct Case { const char* name; std::function<void(Sim&)> before; };
+    const Case cases[] = {
+        {"nothing on", [](Sim&) {}},
+        {"a song and a question of Claude's", [](Sim& s) { s.play(), s.tell({session("a", Needs, s.t)}); }},
+        {"a song in full screen", [](Sim& s) { s.play(), s.logic.fullScreen(true, s.t); }},
+        {"a song tucked away, with a timer", [](Sim& s) { s.play(), s.logic.timer(600, s.t), s.wait(2), s.point(-70, 29), s.wheel(), s.gone(); }},
+    };
+    for (const Case& c : cases) {
+        Sim s;
+        s.to(1);
+        c.before(s);
+        s.wait(2);
+        Sim plain = s;   // the same with no assistant
+        int throughout = 0;
+        const auto step = [&] { s.wait(1), throughout += s.f.front == Front::Help && s.f.split == 0 && s.f.look != Look::Strip; };
+        hear(s, Dictating::Listening), step();
+        hear(s, Dictating::Writing), help(s, Helping::Looking), hear(s, Dictating::No), step();
+        help(s, Helping::Showing, Far), step();
+        help(s, Helping::Doing, Far), step();
+        help(s, Helping::Showing), s.logic.actions(), step();   // an answer: read for 6 s and .05 for each of its 21 letters
+        s.wait(5.8);
+        const bool early = !s.logic.actions().empty();
+        s.wait(.4);
+        const bool over = one(s.logic.actions(), Action::HelpStop);
+        help(s, Helping::No);
+        s.wait(10);
+        plain.to(s.t);
+        check(throughout == 5 && !early && over, c.name, __LINE__);
+        check(s.f.look == plain.f.look && s.f.front == plain.f.front && std::abs(s.f.w - plain.f.w) < .01f &&
+              std::abs(s.f.split - plain.f.split) < .01f && s.f.sign == plain.f.sign && s.f.slimHelp.opacity == 0, c.name, __LINE__);
+    }
+}
+
+void a_ringing_call_goes_before_the_assistant() {
+    Sim s;
+    help(s, Helping::Asking, Far);
+    s.wait(1);
+    rings(s, 3);
+    s.wait(2);
+    CHECK(callCard(s.f));
+    stops(s);
+    s.wait(2);
+    CHECK(s.f.front == Front::Help && s.f.look == Look::Large);
+}
+
+// while it looks and works the pill takes a click, for its Stop, unless what is ringed lies under it
+void clicks_pass_only_where_what_is_ringed_lies_under_the_pill() {
+    Sim s;
+    help(s, Helping::Looking);
+    const bool looking = !s.logic.seeThrough();
+    help(s, Helping::Doing, Far);
+    const bool beside = !s.logic.seeThrough();
+    help(s, Helping::Doing, UnderPill);
+    const bool under = s.logic.seeThrough();
+    rings(s, 3);
+    const bool ringing = s.logic.seeThrough();   // a call's buttons are always there to click
+    CHECK(looking && beside && under && !ringing);
+}
+
+// The round Stop, 28, at the right end of the pill that looks or works (17-hands.md, 6): the first press of the hand is a
+// stop, with no move before it and while the pill still grows to a new sentence.
+void the_assistants_stop_takes_the_first_press() {
+    for (const Helping state : {Helping::Looking, Helping::Doing}) {
+        Sim s;
+        help(s, state);
+        s.wait(1);
+        s.logic.actions();
+        s.logic.press(78, 29.65f, s.t, false), s.logic.release(78, 29.65f, s.t, false);   // a program's click
+        const bool program = s.logic.actions().empty();
+        s.press(78, 29.65f);
+        const bool atOnce = one(s.logic.actions(), Action::HelpStop);
+        s.release(78, 29.65f);
+        check(program && atOnce && s.logic.actions().empty(), state == Helping::Looking ? "looking" : "working", __LINE__);
+        check(s.click(0, 29.65f).empty(), "beside it", __LINE__);
+    }
+    Sim s;
+    help(s, Helping::Doing);
+    s.wait(1);
+    Metrics m;
+    m.helpSlim = 340;
+    s.logic.metrics(m);
+    Assistant::News n;
+    n.state = Helping::Doing, n.say = L"A longer sentence";
+    s.logic.assistant(n, {}, s.t);
+    s.wait(.1);
+    const float stop = s.f.left + s.f.w - 18.35f;   // where it is drawn now, not where it will come to rest
+    CHECK(s.f.w > 200 && s.f.w < 330);
+    s.logic.actions();
+    s.press(stop, 29.65f);
+    CHECK(one(s.logic.actions(), Action::HelpStop));
+}
+
+// Stop stands where the small OK was: the second half of a double click on that must not end what was just allowed. At
+// x 78 the pointer is on both.
+void a_double_click_on_the_pills_ok_does_not_stop() {
+    Sim s;
+    help(s, Helping::Asking, UnderCard);
+    s.wait(2);
+    s.point(78, 29.65f);
+    const bool allowed = one(clickHere(s, 78, 29.65f), Action::HelpOk);
+    help(s, Helping::Doing, UnderCard);
+    s.wait(.2);
+    const bool second = clickHere(s, 78, 29.65f).empty();
+    s.wait(.4);
+    CHECK(allowed && second && one(clickHere(s, 78, 29.65f), Action::HelpStop));
+}
+
+// another question is another OK: one armed for "Send" does not answer "Delete", on the card and on the pill
+void a_new_question_arms_the_ok_anew() {
+    struct Place { const char* name; Logic::Box at; float x, y; };
+    for (const Place& p : {Place{"the card", Far, 92, 11.3f + helpButtons(1) + 22}, Place{"the pill", UnderCard, 65, 29.65f}}) {
+        Sim s;
+        Assistant::News n;
+        n.state = Helping::Asking, n.say = L"It goes next.", n.ask = L"Click \u201cSend\u201d?";
+        s.logic.assistant(n, p.at, s.t);
+        s.wait(2);
+        s.point(p.x, p.y);
+        n.ask = L"Press Delete?";
+        s.logic.assistant(n, p.at, s.t);
+        s.wait(2);
+        check(clickHere(s, p.x, p.y).empty(), p.name, __LINE__);
+        s.point(p.x + 1, p.y);
+        check(one(clickHere(s, p.x + 1, p.y), Action::HelpOk), p.name, __LINE__);
+    }
+}
+
+void the_menus_assistant_key_row_chooses_its_own_key() {
+    Sim s;
+    openMenu(s);
+    CHECK(one(s.click(0, RowAskKey), Action::ChooseAskKey));
+    const auto other = s.click(0, RowKey);   // the dictation's: the assistant's is chosen no longer
+    CHECK(other.size() == 2 && other[0].kind == Action::StopChoosingAsk && other[1].kind == Action::ChooseKey);
 }
 
 int main() {
@@ -9397,7 +9886,7 @@ int main() {
     RUN(without_the_whole_text_there_is_no_allow);
     RUN(allow_lights_only_when_a_click_would_press_it);
     RUN(one_click_is_one_answer_and_the_second_half_of_a_double_click_nothing);
-    RUN(a_finished_ones_answer_lines_open_the_conversation);
+    RUN(under_a_finished_ones_answer_are_ok_and_open);
     RUN(the_rows_stay_above_the_limits);
     RUN(every_slim_pill_grows_12_at_its_right_end_for_the_dot_and_nothing_else_moves);
     RUN(the_dot_is_on_the_line_and_on_cards_and_never_on_a_paused_island);
@@ -9741,6 +10230,27 @@ int main() {
     RUN(with_animations_off_the_bars_follow_the_voice_and_the_ripple_stands_still);
     RUN(at_rest_after_a_dictation_nothing_wakes_the_island);
     RUN(the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_closes);
+
+    RUN(the_assistants_ok_takes_the_owners_hand_once);
+    RUN(the_assistant_never_covers_what_is_ringed);
+    RUN(after_the_assistant_the_island_is_as_it_was);
+    RUN(a_ringing_call_goes_before_the_assistant);
+    RUN(clicks_pass_only_where_what_is_ringed_lies_under_the_pill);
+    RUN(the_assistants_stop_takes_the_first_press);
+    RUN(a_new_question_arms_the_ok_anew);
+    RUN(a_double_click_on_the_pills_ok_does_not_stop);
+    RUN(the_menus_assistant_key_row_chooses_its_own_key);
+    RUN(the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again);
+    RUN(paste_comes_out_once_for_each_click);
+    RUN(remove_needs_a_second_click_that_is_no_double_click);
+    RUN(the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_drawn);
+    RUN(check_for_updates_is_asked_once_and_the_menu_stays);
+    RUN(the_update_rows_end_stands_until_the_menu_closes);
+    RUN(the_update_row_and_quit_are_hit_where_they_are_drawn);
+
+    RUN(ok_on_the_pill_clears_and_asks_for_no_window);
+    RUN(ok_and_open_on_the_card);
+    RUN(a_pinned_one_keeps_the_pill);
 
     std::printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

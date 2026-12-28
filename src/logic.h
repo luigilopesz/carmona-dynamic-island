@@ -7,11 +7,14 @@
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
     Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
-    Finish, ChooseKey, StopChoosing } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
 // HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)
-// Finish: a click on the dictation's wave. ChooseKey, StopChoosing: the menu's "Dictation key".
+// Finish: a click on the dictation's wave. ChooseKey, StopChoosing: the menu's "Dictation key". HelpOk: the owner's click
+// on the assistant's OK. HelpStop: it is over, by its Stop, by a click on what it shows or because an answer's reading
+// time is. ChooseAskKey, StopChoosingAsk: the menu's "Assistant key".
+// GetKey, PasteKey, RemoveKey: a button of the API keys page; request: which of its four.
 // Move: another monitor was chosen (a Menu action, earlier) and the island is only its line now: put it there, then
 // call moved().
 
@@ -38,6 +41,10 @@ public:
     // screen: in the pill with nothing else on or only the line, else on the circle. One more trouble: a short note.
     void dictation(const Dictation::News& n, double now);
     void voice(float level);                                  // 0..1, the newest loudness, as levels()
+    // The assistant, told whenever its news changes. target: what the ring is round, in
+    // island coordinates; r <= l: none. From the first word of a question (Dictation::News::forAssistant) until it is over
+    // it has the island, over everything but a ringing call, and never covers the target. Its sizes are metrics()'s.
+    void assistant(const Assistant::News& n, const Box& target, double now);
     // The notes, the timer and the dot, told when something changed. What each does: docs/plan.md, section 2.
     void notice(NoteKind kind, double seconds, double now);   // Power or Headphones: a short note in the pill
     void timer(double seconds, double now);                   // starts one; 0: none
@@ -65,7 +72,7 @@ public:
     // Ctrl and Alt as they are now, told after the report of where the pointer is. With Ctrl on the island it is
     // see-through until the pointer has left: not in use, and the caller lets every click through.
     void keys(bool ctrl, bool alt, double now);
-    bool seeThrough() const { return through_; }
+    bool seeThrough() const { return through_ || helpThrough_; }
     bool onShape() const;                                     // the pointer is on the pill, the circle or the card
     // The wheel turned on the island or near it (tell where the pointer is first): a turn up tucks it away into the line,
     // one down there or on the pill that comes out brings it back. delta: the hand's way, see handWay(). touchpad: inside
@@ -83,6 +90,14 @@ public:
     // The monitors, told when they change: how many the menu offers and which one the island is on, as in MenuText.
     void screens(int count, int at, double now);
     void moved(double now);                                   // after Move: it comes out of the line
+    // What lies at the i-th entry of the menu's API keys page (None, Saved, Works, Windows), or that it is being tried
+    // (Checking), or what became of a Paste there (Copy, Refused, Workspace), which stands until the next click on that
+    // entry or until the menu closes, "Copy the key first" for 4 s at most.
+    void apiKey(int i, KeyLine l, double now);
+    // Where looking for a newer island stands, as the engine says it: the menu's update row. A click on that row asks for
+    // it (Action::CheckUpdate) and says "Checking" at once; how it ends stands until the menu closes or the next click.
+    // With the demo choices on the menu nothing is asked: up to date after a second.
+    void update(Updating u, double now);
     // Keep reporting the pointer while this says so: it is in use on the island, the island still moves, it is
     // see-through, or it lies where a circle was, when no window of ours hears of the pointer at all.
     bool pointerMatters() const { return through_ || hovering_ || moving() || circleAt_ != Never; }
@@ -92,7 +107,8 @@ public:
     const Frame& step(double now);                            // advances the motion to `now`
     double nextWake(double now) const;                        // 0: draw again now; infinity: sleep until an event
     std::vector<Action> actions();                            // returns and clears
-    // Sessions in display order, [0] in the pill. It also changes by itself (the spark ends), so compare after step.
+    // Sessions in display order, [0] in the pill or on top of the card. It also changes by itself (the spark ends), so
+    // compare after step.
     std::vector<Session> shown() const;
     // Where the song is, as the dot has it (a hold aside): after a jump the wanted place, before the player says so.
     double posAt(double now) const;
@@ -102,7 +118,7 @@ private:
 
     struct Spring { double x = 0, v = 0, to = 0; };
     enum { W, H, RT, RB, Y, P, LY, LM, Split, Dx, Springs };
-    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Ramps };
+    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Hp, Hc, Ramps };   // Hp, Hc: the assistant's pill and card
 
     // Where everything is heading: the island "as it will be when the motion ends".
     struct Target {
@@ -176,7 +192,20 @@ private:
     bool menu_ = false, demo_ = false;        // the menu is open, and with the demo choices
     bool menuLeft_ = false;                   // it is closing because the pointer left: moving back onto it brings it back
     double size_ = 1;                         // what every length is multiplied by
+    // The menu's API keys page. keys_: whether it is shown, what lies at each entry, and whose Remove asks "Sure?" (until
+    // sureUntil_). said_: what became of a Paste there, shown over that until a click on the entry, the menu's end or
+    // saidUntil_.
+    KeysPage keys_;
+    KeyLine said_[kKeys]{};
+    double saidUntil_[kKeys]{Never, Never, Never, Never}, sureUntil_ = Never;
+    // The menu's update row. engine_: what was last heard of the looking; row_: what the row says, which is that, but how
+    // it ended only while the menu has not closed since. demoDone_: when the made-up looking is over.
+    Updating engine_ = Updating::Idle, row_ = Updating::Idle;
+    double demoDone_ = Never;
     std::vector<std::string> kept_;           // the sessions as the Claude card has them until it has closed; empty: no card
+    // The conversation that has the pill for as long as it is on screen; empty: none. It stays set while it is cleared.
+    // ponytail: in memory only, so a restart of the island forgets it; it would go into settings.txt
+    std::string pinned_;
 
     // A call: the one that was last told of, id 0: none, and the one last answered or
     // declined here, whose ringing card is gone
@@ -197,6 +226,7 @@ private:
         int lines = 0;
         bool allow = false;
         int call = 0;                         // of a call's card, request: the call's id; 1: Decline and Accept, 2: mute and hang up
+                                              // 3: the assistant's Stop and OK, request: helpAsks_
         bool operator==(const Buttons&) const = default;
     };
     Buttons rested_;
@@ -215,6 +245,28 @@ private:
     // the stream of loudness, 30 a second, [0] now, and the bars that follow it (or the ripple, while the text is written)
     float voiceLevel_ = 0, heard_[kVoice] = {};
     double heardAt_ = 0, writingAt_ = 0, voice_[kVoice] = {};
+
+    // The assistant, as last told
+    Assistant::News help_;
+    Box helpAt_{};                            // its target
+    enum class Room { Card, Pill, None } room_ = Room::Card;   // where there is room beside the target; None: see-through
+    bool forHelp_ = false;                    // what the dictation hears is for it
+    bool choosingAsk_ = false;                // the menu says "Press a key" for its key
+    bool helped_ = false;                     // it has the island (a ringing call aside): what starts meanwhile waits
+    bool helpThrough_ = false;                // no room: see-through, so that a click reaches the target
+    unsigned helpAsks_ = 0;                   // counts what it has said: its buttons are armed for one of them
+    double okAt_ = -Never;                    // the last OK by mouse: for half a second its pill's Stop takes no press
+    unsigned helpTroubles_ = 0;
+    HelpTrouble helpTrouble_ = HelpTrouble::None;   // what the short note says, if not the dictation's trouble
+    double readUntil_ = 0;                    // an answer is read until then; 0: not running, Never: asked to be over
+    bool hearsForHelp() const { return forHelp_ && dictating_ != Dictating::No; }
+    bool helping() const { return !off_ && !going_ && (hearsForHelp() || help_.state != Helping::No); }
+    // its pill has Stop: it looks or works
+    bool helpWorks() const {
+        return target_.front == Front::Help && !hearsForHelp() && (help_.state == Helping::Looking || help_.state == Helping::Doing);
+    }
+    int helpLines() const { return std::clamp(metrics_.helpLines, 1, 3); }
+    void keepTurns();                         // as a ringing call or the assistant comes
 
     // WhatsApp
     unsigned arrived_ = 0;                    // as last told
@@ -270,13 +322,16 @@ private:
     void leave(double now);
     void openUp();
     void closeMenu();                         // by a choice or a second right click
-    void stopChoosing();                      // by another click, or as the menu closes
+    KeysPage page() const;                    // the API keys page as it is shown
+    void forgetSaid();                        // as the menu closes: the API keys page's lines, the update row's end
+    void stopChoosing(Control but = Control::None);   // by another click, or as the menu closes: the other row's key, or both
     void fire(double now);
     double due() const;
     void act(Control c);
     Layer layer(int ramp) const;
     Control controlAt(double x, double y) const;
-    std::string sessionAt(Control c) const;   // of the arrow or a row: the conversation a click there opens; else empty
+    std::string sessionAt(Control c) const;   // of the arrow, a row, an OK or a pin: the conversation it is for; else empty
+    std::vector<Session> ordered(bool card) const;   // shown(), as the pill has them or as the card does
     bool shortOut() const;                    // a short note has the pill
     bool has(NoteKind kind) const;            // there is that lasting note
     void startTimer(double seconds);

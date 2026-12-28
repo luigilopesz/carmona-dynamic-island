@@ -11,14 +11,13 @@ The island does not sign in to Google and never sees your password. Instead you 
 5. At the top right press **Deploy**, then **New deployment**. Press the gear beside "Select type" and choose **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**. Press **Deploy**.
 6. Press **Authorize access** and choose your account. Google warns **"Google hasn't verified this app"**: the app is the script you have just pasted, and nobody at Google has looked at it. Press **Advanced**, then **Go to ... (unsafe)**, then allow it. It asks only to see your calendar.
 7. Copy the **Web app** address. It begins with `https://script.google.com/` and ends with `/exec`.
-8. Open Notepad, paste the address and save the file as `calendar-address.txt` in the folder `%USERPROFILE%\.dynamic-island` (type exactly that into the address bar of the save window and press Enter).
-9. Right-click the island, choose **Quit**, and start it again.
+8. Right-click the island, **API keys**, **Calendar**, **Paste**. It says "Saved", and that is all.
 
 From ten minutes before a meeting the island now shows it. It asks your script every five minutes.
 
 ## Good to know
 
-- **The address is a secret.** "Anyone" means that whoever has the address can read the few meetings the script hands out. Nobody can guess it, but do not send it to anybody. To switch it off: in the script press **Deploy**, **Manage deployments**, **Archive**, and delete `calendar-address.txt`.
+- **The address is a secret.** "Anyone" means that whoever has the address can read the few meetings the script hands out. Nobody can guess it, but do not send it to anybody. To switch it off: in the script press **Deploy**, **Manage deployments**, **Archive**, and on the island **API keys**, **Calendar**, **Remove**.
 - **If you change the script**, the address keeps answering with the old one until you press **Deploy**, **Manage deployments**, the pencil, choose **Version: New version** and press **Deploy**.
 - Shown are the meetings of your main calendar in the next 24 hours, without all-day ones and those you declined.
 - **Open** on the island joins the meeting if it has a Google Meet link, or if a Zoom or Teams link stands in its place or description; otherwise it opens your calendar.

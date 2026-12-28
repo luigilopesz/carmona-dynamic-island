@@ -1,13 +1,7 @@
 #include "dictation.h"
-#include <windows.h>
-#include <unknwn.h>
+#include "post.h"
 #include <audioclient.h>
 #include <mmdeviceapi.h>
-#include <winhttp.h>
-#include <winrt/base.h>
-#include <winrt/Windows.Data.Json.h>
-#include <winrt/Windows.Foundation.h>
-#include <winrt/Windows.Foundation.Collections.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -16,11 +10,9 @@
 #include <thread>
 #include <utility>
 
-#pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "windowsapp.lib")
-#pragma comment(lib, "winhttp.lib")
 
 namespace {
 
@@ -34,7 +26,7 @@ constexpr const wchar_t* ModifierNames[] = { L"Ctrl", L"Right Ctrl", L"Win", L"R
 constexpr WORD Mask = 0xE8;   // no keyboard has it: pressed while Win or Alt is held, so that their release opens nothing
 constexpr int Rate = 16000, Stretch = Rate / 30;
 constexpr double Floor = -55, Top = -12, Voice = -48;   // dB of full scale: the level's start and end; what a voice is
-constexpr size_t MostAnswer = 256 * 1024, MostKept = 32u << 20;
+constexpr size_t MostKept = 32u << 20;
 constexpr char Boundary[] = "----DynamicIslandForWindows7b3f1c9a5e";
 constexpr wchar_t Tidy[] =
     L"You turn raw speech-to-text into the text the speaker meant to type. Remove filler words, false starts and repetitions, "
@@ -51,6 +43,10 @@ double seconds() {
     return static_cast<double>(t.QuadPart) / per.QuadPart;
 }
 bool contains(const std::vector<int>& set, int vk) { return std::find(set.begin(), set.end(), vk) != set.end(); }
+bool sameKeys(const std::vector<int>& a, const std::vector<int>& b) { return std::is_permutation(a.begin(), a.end(), b.begin(), b.end()); }
+bool shares(const std::vector<int>& a, const std::vector<int>& b) {
+    return std::any_of(a.begin(), a.end(), [&](int k) { return contains(b, k); });
+}
 bool isModifier(int vk) { return std::find(std::begin(Modifiers), std::end(Modifiers), vk) != std::end(Modifiers); }
 // a key that types something, or moves where one types
 bool types(int k) {
@@ -147,112 +143,6 @@ Trouble record(HANDLE stop, HANDLE quit, std::atomic<float>& level, std::vector<
 
 // ---------------------------------------------------------------- Groq
 
-struct Reply {
-    DWORD status = 0;   // 0: no answer
-    std::string body;
-};
-
-// What WinHTTP's callbacks touch. They may still come when nobody waits any more, so it goes with the handle.
-struct Exchange {
-    const HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    DWORD read = 0;
-    bool failed = false;
-    std::string sent;
-    char buffer[8192];
-    ~Exchange() { CloseHandle(done); }
-};
-
-void CALLBACK answered(HINTERNET, DWORD_PTR context, DWORD what, void*, DWORD length) {
-    auto* const held = reinterpret_cast<std::shared_ptr<Exchange>*>(context);
-    if (!held) return;
-    if (what == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING) return delete held;
-    Exchange& x = **held;
-    if (what != WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE && what != WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE &&
-        what != WINHTTP_CALLBACK_STATUS_READ_COMPLETE && what != WINHTTP_CALLBACK_STATUS_REQUEST_ERROR)
-        return;
-    x.failed = what == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;
-    x.read = length;
-    SetEvent(x.done);
-}
-
-// One POST, the whole of it within `within` seconds, given up once `quit` is set. TLS where the address says https, as the
-// real one does, and no redirect is followed.
-Reply post(const std::wstring& api, const wchar_t* path, const wchar_t* key, const std::wstring& type, std::string body, double within,
-           HANDLE quit) {
-    Reply out;
-    URL_COMPONENTS u{ sizeof u };
-    u.dwHostNameLength = static_cast<DWORD>(-1);
-    if (!WinHttpCrackUrl(api.c_str(), 0, 0, &u)) return out;
-    const HINTERNET session = WinHttpOpen(L"DynamicIslandForWindows/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
-                                          WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
-    if (!session) return out;
-    WinHttpSetStatusCallback(session, answered, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0);
-    DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never);
-    const HINTERNET connect = WinHttpConnect(session, std::wstring(u.lpszHostName, u.dwHostNameLength).c_str(), u.nPort, 0);
-    const HINTERNET request = connect ? WinHttpOpenRequest(connect, L"POST", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                                           u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
-                                      : nullptr;
-    const auto x = std::make_shared<Exchange>();
-    x->sent = std::move(body);
-    auto* const held = new std::shared_ptr<Exchange>(x);
-    DWORD_PTR context = reinterpret_cast<DWORD_PTR>(held);
-    if (!request || !WinHttpSetOption(request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof context)) {
-        delete held;
-    } else {
-        std::wstring headers;
-        headers.reserve(wcslen(key) + type.size() + 64);   // made in one place, so that wiping it wipes the key
-        headers.append(L"Authorization: Bearer ").append(key).append(L"\r\nContent-Type: ").append(type);
-        const double deadline = seconds() + within;
-        const auto done = [&] {   // waits for the callback; false: it failed, took too long, or the program ends
-            const HANDLE waits[] = { x->done, quit };
-            const DWORD left = static_cast<DWORD>(std::max(0.0, deadline - seconds()) * 1000);
-            return WaitForMultipleObjects(2, waits, FALSE, left) == WAIT_OBJECT_0 && !x->failed;
-        };
-        const DWORD bytes = static_cast<DWORD>(x->sent.size());
-        DWORD status = 0, size = sizeof status;
-        if (WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(-1), x->sent.data(), bytes, bytes, 0) && done() &&
-            WinHttpReceiveResponse(request, nullptr) && done() &&
-            WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
-                                WINHTTP_NO_HEADER_INDEX))
-            while (WinHttpReadData(request, x->buffer, sizeof x->buffer, nullptr) && done()) {
-                if (!x->read) {
-                    out.status = status;
-                    break;
-                }
-                if (out.body.size() + x->read > MostAnswer) break;   // too much to be an answer
-                out.body.append(x->buffer, x->read);
-            }
-        SecureZeroMemory(headers.data(), headers.size() * sizeof(wchar_t));
-    }
-    if (request) WinHttpCloseHandle(request);
-    if (connect) WinHttpCloseHandle(connect);
-    WinHttpCloseHandle(session);
-    return out;
-}
-
-// An answer is untrusted: any of it may be missing or of another kind, and Windows' parser throws for some.
-json::IJsonValue parsed(const std::string& body) {
-    try {
-        json::JsonValue v{ nullptr };
-        if (json::JsonValue::TryParse(winrt::to_hstring(body), v)) return v;
-    } catch (const winrt::hresult_error&) {}
-    return nullptr;
-}
-json::IJsonValue member(const json::IJsonValue& v, const wchar_t* name) {
-    if (!v || v.ValueType() != json::JsonValueType::Object) return nullptr;
-    return v.GetObject().TryLookup(name);
-}
-// a string, without the spaces around it; anything else is empty
-std::wstring text(const json::IJsonValue& v) {
-    if (!v || v.ValueType() != json::JsonValueType::String) return {};
-    const winrt::hstring s = v.GetString();
-    std::wstring_view t = s;
-    while (!t.empty() && iswspace(t.front())) t.remove_prefix(1);
-    while (!t.empty() && iswspace(t.back())) t.remove_suffix(1);
-    return std::wstring(t);
-}
-
 // The recording as a WAV in a form, with what Groq is to make of it.
 std::string form(const std::vector<short>& heard) {
     const uint32_t bytes = static_cast<uint32_t>(heard.size() * 2);
@@ -273,32 +163,16 @@ std::string form(const std::vector<short>& heard) {
     return out;
 }
 
-// The owner's key, wiped when it goes.
-struct Key {
-    wchar_t text[512]{};
-    ~Key() { SecureZeroMemory(text, sizeof text); }
-    // Read anew each time, so that a new one works at once: what is set for the user, else this program's environment.
-    Trouble read() {
-        DWORD size = sizeof text;
-        if (RegGetValueW(HKEY_CURRENT_USER, L"Environment", L"GROQ_API_KEY", RRF_RT_REG_SZ, nullptr, text, &size) != ERROR_SUCCESS) {
-            const DWORD n = GetEnvironmentVariableW(L"GROQ_API_KEY", text, 512);
-            if (!n || n >= 512) text[0] = 0;
-        }
-        if (!text[0]) return Trouble::NoKey;
-        for (const wchar_t* c = text; *c; ++c)
-            if (*c <= L' ' || *c > L'~') return Trouble::KeyRefused;   // it goes into a header
-        return Trouble::None;
-    }
-};
-
-// What was said, tidied. Empty: nothing was, or `trouble` says why it is not known.
-std::wstring words(const DictationSetup& setup, const std::vector<short>& heard, HANDLE quit, Trouble& trouble) {
+// What was said, tidied where `polish` asks. Empty: nothing was, or `trouble` says why it is not known.
+std::wstring words(const DictationSetup& setup, const std::vector<short>& heard, bool polish, HANDLE quit, Trouble& trouble) {
     Key key;
-    trouble = key.read();
+    const Key::Is is = key.read(L"GROQ_API_KEY");
+    trouble = is == Key::Is::Missing ? Trouble::NoKey : is == Key::Is::Unfit ? Trouble::KeyRefused : Trouble::None;
     if (trouble != Trouble::None) return {};
     const std::wstring type = L"multipart/form-data; boundary=" + std::wstring(std::begin(Boundary), std::end(Boundary) - 1);
     const auto transcribe = [&] {
-        return post(setup.api, L"/openai/v1/audio/transcriptions", key.text, type, form(heard), setup.timeout, quit);
+        return post(setup.api, L"/openai/v1/audio/transcriptions", { L"Authorization: Bearer ", key.text, L"\r\nContent-Type: ", type },
+                    form(heard), setup.timeout, quit);
     };
     Reply r = transcribe();
     if (!r.status || r.status >= 500) r = transcribe();   // once more
@@ -316,7 +190,7 @@ std::wstring words(const DictationSetup& setup, const std::vector<short>& heard,
         count += !space && !in;
         in = !space;
     }
-    if (count < 7 || WaitForSingleObject(quit, 0) == WAIT_OBJECT_0) return said;
+    if (!polish || count < 7 || WaitForSingleObject(quit, 0) == WAIT_OBJECT_0) return said;
 
     const auto value = [](const std::wstring& s) { return json::JsonValue::CreateStringValue(s); };
     const auto message = [&](const wchar_t* role, const std::wstring& content) {
@@ -332,7 +206,8 @@ std::wstring words(const DictationSetup& setup, const std::vector<short>& heard,
     ask.Insert(L"include_reasoning", json::JsonValue::CreateBooleanValue(false));
     ask.Insert(L"temperature", json::JsonValue::CreateNumberValue(.2));
     ask.Insert(L"messages", messages);
-    r = post(setup.api, L"/openai/v1/chat/completions", key.text, L"application/json", winrt::to_string(ask.Stringify()), setup.polish, quit);
+    r = post(setup.api, L"/openai/v1/chat/completions", { L"Authorization: Bearer ", key.text, L"\r\nContent-Type: application/json" },
+             winrt::to_string(ask.Stringify()), setup.polish, quit);
 
     const auto choices = r.status == 200 ? member(parsed(r.body), L"choices") : nullptr;
     if (!choices || choices.ValueType() != json::JsonValueType::Array || !choices.GetArray().Size()) return said;
@@ -431,6 +306,7 @@ void paste(const std::wstring& said, double settle, HANDLE quit, const std::func
 struct Take {
     const winrt::handle stop{ CreateEventW(nullptr, TRUE, FALSE, nullptr) }, done{ CreateEventW(nullptr, TRUE, FALSE, nullptr) };
     std::shared_ptr<Take> before;   // its text lands first
+    bool ask = false;               // the assistant's: its words are asked, not pasted
     bool send = false;              // under the part's mutex
 };
 
@@ -469,6 +345,7 @@ TalkKey::Do TalkKey::key(int vk, bool down, double now, bool& swallow) {
         if (choosing) return contains(picked_, vk) ? picked() : Nothing;
         if (!mine || phase_ != Held) return Nothing;
         if (now - began_ >= Tap) return stop(Send);
+        if (attending) return stop(Tapped);
         if (now - tapped_ <= Twice) return phase_ = Free, tapped_ = -1e9, Nothing;
         phase_ = Off, tapped_ = began_;
         return Drop;
@@ -486,6 +363,11 @@ TalkKey::Do TalkKey::key(int vk, bool down, double now, bool& swallow) {
         swallow = true;
         eaten_.push_back(vk);
         return stop(Drop);
+    }
+    if (vk == VK_ESCAPE && attending) {
+        swallow = true;
+        eaten_.push_back(vk);
+        return Escaped;
     }
     const int x = plain();
     if (!mine) {
@@ -512,7 +394,7 @@ TalkKey::Do TalkKey::picked() {
     const std::vector<int> these = std::exchange(picked_, {});
     if (!contains(these, VK_ESCAPE)) {   // Esc: as it was
         if (these == std::vector<int>{ VK_DELETE }) keys.clear();
-        else if (fits(these)) keys = these;
+        else if (fits(these) && !(other && sameKeys(these, *other))) keys = these;
         else return Nothing;   // refused: it goes on waiting
     }
     choosing = false;
@@ -576,9 +458,10 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
         idle{ CreateEventW(nullptr, TRUE, TRUE, nullptr) };   // no thread of this part runs
 
     std::mutex mutex;                      // over what follows; never held while anything is waited for
-    TalkKey talk;
+    TalkKey talk, ask;                     // the dictation's and the assistant's, in one hook
+    const Ears ears;
     News news;
-    bool allowed = true, hooking = false, mask = false;
+    bool allowed = true, hooking = false, mask = false, tapped = false, escaped = false;   // the last two: to be told
     std::shared_ptr<Take> listening, last;   // the one that hears now; the newest
     int writing = 0, threads = 0;
 
@@ -589,18 +472,23 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
 
     static inline thread_local Impl* hooked = nullptr;   // whose hook this thread has
 
-    Impl(std::function<void()> c, DictationSetup s) : changed(std::move(c)), setup(std::move(s)) {
-        talk.held = [](int vk) { return GetAsyncKeyState(vk) < 0; };
+    Impl(std::function<void()> c, DictationSetup s, Ears e) : changed(std::move(c)), setup(std::move(s)), ears(std::move(e)) {
+        talk.held = ask.held = [](int vk) { return GetAsyncKeyState(vk) < 0; };
+        talk.other = &ask.keys, ask.other = &talk.keys;
     }
 
     // ------------------------------------------------------------ under `mutex`
 
-    bool wanted() const { return allowed && (!talk.keys.empty() || talk.choosing); }
+    bool wanted() const { return allowed && (!talk.keys.empty() || talk.choosing || !ask.keys.empty() || ask.choosing); }
+    bool hears() const { return talk.listening() || ask.listening(); }
 
     void publish() {
-        const Dictating state = talk.listening() ? Dictating::Listening : writing ? Dictating::Writing : Dictating::No;
-        if (state == news.state && talk.keys == news.keys && talk.choosing == news.choosing) return;
+        const Dictating state = hears() ? Dictating::Listening : writing ? Dictating::Writing : Dictating::No;
+        const bool forAssistant = state != Dictating::No && last && last->ask && (hears() || last->send);
+        if (state == news.state && talk.keys == news.keys && talk.choosing == news.choosing && ask.keys == news.askKeys &&
+            ask.choosing == news.choosingAsk && forAssistant == news.forAssistant) return;
         news.state = state, news.keys = talk.keys, news.choosing = talk.choosing;
+        news.askKeys = ask.keys, news.choosingAsk = ask.choosing, news.forAssistant = forAssistant;
         fresh = true;
     }
 
@@ -614,18 +502,51 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
         }).detach();
     }
 
-    // what the key's rules ask for
-    void apply(TalkKey::Do what) {
+    // what a key's rules ask for
+    void apply(TalkKey& key, TalkKey::Do what) {
         if (what == TalkKey::Begin) {
+            (&key == &talk ? ask : talk).finish();   // a tap of the other's from before is no half of a double tap
             listening = std::make_shared<Take>();
+            listening->ask = &key == &ask;
             listening->before = std::exchange(last, listening);
             spawn([this, take = listening] { run(take); });
-        } else if ((what == TalkKey::Send || what == TalkKey::Drop) && listening) {
+        } else if ((what == TalkKey::Send || what == TalkKey::Drop || what == TalkKey::Tapped) && listening) {
             if (what == TalkKey::Send) listening->send = true, ++writing;
             SetEvent(listening->stop.get());
             listening = nullptr;
         }
+        tapped |= what == TalkKey::Tapped;
+        escaped |= what == TalkKey::Escaped;
         publish();
+    }
+    void finish() { apply(talk, talk.finish()), apply(ask, ask.finish()); }
+
+    // A real key, to the two talk keys. True: it goes no further.
+    bool typed(int vk, bool down) {
+        const double now = seconds();
+        bool swallow = false;
+        const auto give = [&](TalkKey& key) {
+            bool eaten = false;
+            const TalkKey::Do what = key.key(vk, down, now, eaten);
+            swallow |= eaten;
+            apply(key, what);
+            // a press that began or ended a listening: the release of Win or Alt must not open a menu after it
+            if (down && (what == TalkKey::Begin || what == TalkKey::Send))
+                mask = std::any_of(key.keys.begin(), key.keys.end(),
+                                   [](int k) { return k == VK_LWIN || k == VK_RWIN || k == VK_LMENU || k == VK_RMENU; });
+        };
+        if (!down) give(talk), give(ask);   // whoever swallowed its press swallows its release
+        else if (talk.choosing) give(talk);
+        else if (ask.choosing) give(ask);
+        else {
+            TalkKey& first = ask.listening() ? ask : talk;
+            TalkKey& second = &first == &ask ? talk : ask;
+            // while one listens the other's key does nothing; where the two share a key, the longer one wins as any third key
+            if (first.listening() && contains(second.keys, vk) && !shares(first.keys, second.keys)) return false;
+            give(first);
+            if (!swallow && !first.listening()) give(second);
+        }
+        return swallow;
     }
 
     // the hook there, or not, as things now are
@@ -642,22 +563,19 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
         const std::lock_guard lock(telling);
         if (!gone && changed) changed();
     }
+    // the assistant is told: never after the end
+    template <class F, class... A> void hear(const F& told, const A&... with) {
+        const std::lock_guard lock(telling);
+        if (!gone && told) told(with...);
+    }
 
     // As short as it can be; of the key nothing stays but what the rules need.
     static LRESULT CALLBACK proc(int code, WPARAM w, LPARAM l) {
         if (code == HC_ACTION && hooked) {
             const auto& k = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(l);
             if (!(k.flags & LLKHF_INJECTED)) {   // no program's keys start the microphone, nor do those that paste
-                const bool down = !(k.flags & LLKHF_UP);
-                bool swallow = false;
                 const std::lock_guard lock(hooked->mutex);
-                const TalkKey::Do what = hooked->talk.key(static_cast<int>(k.vkCode), down, seconds(), swallow);
-                hooked->apply(what);
-                // a press that began or ended a listening: the release of Win or Alt must not open a menu after it
-                if (down && (what == TalkKey::Begin || what == TalkKey::Send))
-                    hooked->mask = std::any_of(hooked->talk.keys.begin(), hooked->talk.keys.end(),
-                                               [](int key) { return key == VK_LWIN || key == VK_RWIN || key == VK_LMENU || key == VK_RMENU; });
-                if (swallow) return 1;
+                if (hooked->typed(static_cast<int>(k.vkCode), !(k.flags & LLKHF_UP))) return 1;
             }
         }
         return CallNextHookEx(nullptr, code, w, l);
@@ -674,17 +592,24 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
             const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, proc, GetModuleHandleW(nullptr), 0);
             lock.lock();
             while (wanted()) {
-                const bool masking = std::exchange(mask, false), on = talk.listening();
+                const bool masking = std::exchange(mask, false), on = hears();
+                const bool tap = std::exchange(tapped, false), esc = std::exchange(escaped, false);
                 lock.unlock();
                 if (masking) press({ { Mask, true }, { Mask, false } });
                 announce();
+                if (tap) hear(ears.tapped);
+                if (esc) hear(ears.escaped);
                 const HANDLE told = poke.get();
                 MsgWaitForMultipleObjects(1, &told, FALSE, on ? 100u : INFINITE, QS_ALLINPUT);
                 for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
                 lock.lock();
-                if (talk.listening() && seconds() - ticked >= .1) ticked = seconds(), apply(talk.tick(ticked));
+                if (hears() && seconds() - ticked >= .1) {
+                    ticked = seconds();
+                    TalkKey& key = ask.listening() ? ask : talk;
+                    apply(key, key.tick(ticked));
+                }
             }
-            talk.reset();
+            talk.reset(), ask.reset();
             publish();
             lock.unlock();
             if (hook) UnhookWindowsHookEx(hook);
@@ -710,13 +635,13 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
                 const std::lock_guard lock(mutex);
                 send = take->send;
             }
-            if (trouble == Trouble::None && send && voiced(heard)) said = words(setup, heard, quit.get(), trouble);
+            if (trouble == Trouble::None && send && voiced(heard)) said = words(setup, heard, !take->ask, quit.get(), trouble);
         } catch (...) { trouble = Trouble::Offline; }
         level = 0;
         if (trouble != Trouble::None && !ending()) {
             {
                 const std::lock_guard lock(mutex);
-                if (listening == take) talk.finish(), listening = nullptr;   // it could not begin, or broke off
+                if (listening == take) (take->ask ? ask : talk).finish(), listening = nullptr;   // it could not begin, or broke off
                 ++news.troubles, news.trouble = trouble, fresh = true;
                 publish();
             }
@@ -737,10 +662,16 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
             }
             announce();
         };
-        if (!said.empty() && !ending()) paste(said, setup.paste, quit.get(), landed);
+        if (!said.empty() && !ending()) {
+            if (take->ask) hear(ears.asked, said);
+            else paste(said, setup.paste, quit.get(), landed);
+        }
         landed();
         SetEvent(take->done.get());
     }
+
+    void use(TalkKey& key, std::vector<int> keys);
+    void choose(TalkKey& key, bool on);
 
     void end() {
         {
@@ -750,7 +681,7 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
         {
             const std::lock_guard lock(mutex);
             allowed = false;
-            apply(TalkKey::Drop);
+            apply(talk, TalkKey::Drop);
             SetEvent(quit.get());
             SetEvent(poke.get());
         }
@@ -758,8 +689,8 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
     }
 };
 
-Dictation::Dictation(std::function<void()> changed, DictationSetup setup)
-    : d(std::make_shared<Impl>(std::move(changed), std::move(setup))) {}
+Dictation::Dictation(std::function<void()> changed, DictationSetup setup, Ears ears)
+    : d(std::make_shared<Impl>(std::move(changed), std::move(setup), std::move(ears))) {}
 Dictation::~Dictation() { d->end(); }
 
 Dictation::News Dictation::now() const {
@@ -768,43 +699,53 @@ Dictation::News Dictation::now() const {
 }
 float Dictation::level() const { return d->level; }
 
-void Dictation::use(std::vector<int> keys) {
+void Dictation::Impl::use(TalkKey& key, std::vector<int> keys) {
     if (!TalkKey::fits(keys)) keys.clear();   // out of a file: a letter there would be swallowed for good
     {
-        const std::lock_guard lock(d->mutex);
-        if (keys != d->talk.keys) {
-            d->apply(d->talk.finish());
-            d->talk.keys = std::move(keys);
+        const std::lock_guard lock(mutex);
+        if (!keys.empty() && sameKeys(keys, *key.other)) keys.clear();   // the same for both cannot be
+        if (keys != key.keys) {
+            apply(key, key.finish());
+            key.keys = std::move(keys);
         }
-        d->arrange();
+        arrange();
     }
-    d->announce();
+    announce();
 }
+void Dictation::use(std::vector<int> keys) { d->use(d->talk, std::move(keys)); }
+void Dictation::useAsk(std::vector<int> keys) { d->use(d->ask, std::move(keys)); }
 
 void Dictation::allow(bool on) {
     {
         const std::lock_guard lock(d->mutex);
         d->allowed = on;
-        if (!on) d->talk.reset(), d->apply(TalkKey::Drop);
+        if (!on) d->talk.reset(), d->ask.reset(), d->apply(d->talk, TalkKey::Drop);
         d->arrange();
     }
     d->announce();
 }
 
-void Dictation::choose(bool on) {
+void Dictation::Impl::choose(TalkKey& key, bool on) {   // one of the two at a time
     {
-        const std::lock_guard lock(d->mutex);
-        if (on) d->apply(d->talk.finish());
-        d->talk.choose(on);
-        d->arrange();
+        const std::lock_guard lock(mutex);
+        if (on) finish(), (&key == &talk ? ask : talk).choose(false);
+        key.choose(on);
+        arrange();
     }
-    d->announce();
+    announce();
+}
+void Dictation::choose(bool on) { d->choose(d->talk, on); }
+void Dictation::chooseAsk(bool on) { d->choose(d->ask, on); }
+
+void Dictation::attend(bool on) {
+    const std::lock_guard lock(d->mutex);
+    d->ask.attending = on;
 }
 
 void Dictation::finish() {
     {
         const std::lock_guard lock(d->mutex);
-        d->apply(d->talk.finish());
+        d->finish();
     }
     d->announce();
 }

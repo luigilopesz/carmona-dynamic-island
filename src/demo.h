@@ -26,6 +26,7 @@ struct Demo {
     Music music = Music::Playing;
     std::vector<Session> sessions;
     Dictation::News dictation;   // the made-up one's: no key hook and no microphone; a test says what it does
+    Assistant::News assistant;   // and the assistant's: no picture of the screen and no click
 
     explicit Demo(double now) : since(now) {}
     double pos(double now) const;

@@ -1,16 +1,18 @@
 #pragma once
+#include "assistant.h"   // Helping, HelpTrouble
 #include "call.h"
 #include "dictation.h"   // Dictating, Trouble
 #include "library.h"   // Saved: the state of the "+"
+#include "update.h"    // Updating: the menu's update row
 #include <algorithm>
 #include <string>
 #include <vector>
 
 enum class Look { Strip, Slim, Large };
-enum class Front { None, Music, Claude, Menu, Chat, Note, Voice };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's. Voice: the wave of a dictation
+enum class Front { None, Music, Claude, Menu, Chat, Note, Voice, Help };   // Menu: the right-click menu is open. Chat: WhatsApp's own pill. Note: a note's. Voice: the wave of a dictation. Help: the assistant's
 enum class Sign { None, Chat, Shot, Meeting, Timer, Call, Voice };       // on the circle
 // with Front::Note; a ringing call: its card only. Trouble: a dictation that went wrong, a short note
-enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer, Call, Trouble };
+enum class NoteKind { None, Power, Headphones, Shot, Meeting, Timer, Call, Trouble, Updated };
 enum class ClaudeState { Working, Needs, Done };
 enum class Music { None, Paused, Playing };
 enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, Row2, Row3, Spotify, Body, Shuffle, Loop, Save, Seek,
@@ -19,10 +21,18 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     Decline, Accept,      // and of a call's, in the same two places
     CallMute, HangUp,     // and of a call that runs
     CallShow,             // and its logo and name: WhatsApp's window comes back
-    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its four rows, and
+    Ok, Ok0, Ok1, Ok2, Ok3,       // a finished conversation's, cleared with no window asked for: the top one's, the rows'
+    Pin, Pin0, Pin1, Pin2, Pin3,  // the pins, in the same order
+    HelpStop, HelpOk,     // the assistant's: of its card that asks, and also on its pill: OK where it asks, Stop where it looks or works
+    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its seven rows, and
     // from Demo on the made-up player's choices
-    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Key, Quit, Demo, DemoEnd = Demo + 10 };   // Key: the dictation's
+    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Key, AskKey, ApiKeys, CheckUpdates, Quit, Demo, DemoEnd = Demo + 10,   // Key: the dictation's, AskKey: the assistant's
+    // and its API keys page's: the way back, then for each of the four entries Get and the button at its right
+    Back, Get0, Get1, Get2, Get3, Do0, Do1, Do2, Do3 };
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
+// The API keys page: what an entry's line says. Copy, Refused and Workspace are what became
+// of a Paste and stand for a while; the others are what lies there.
+enum class KeyLine { None, Checking, Works, Saved, Windows, Copy, Refused, Workspace };
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
 
@@ -72,9 +82,9 @@ inline float claudeHeight(int lines, int others, bool buttons = false, bool limi
 // The right-click menu is a card 300 wide. Here is where each choice is on it: the logic clicks there, the renderer draws there.
 struct MenuBox { float x, y, w, h; };
 constexpr float kMenuWidth = 300;
-inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::DemoEnd; }
+inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::Do3; }
 // monitors: there is more than one, and so a row of their numbers under the timer's, with what follows it 40 lower
-inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 384.f : 272.f) + (monitors ? 40 : 0); }
+inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 504.f : 392.f) + (monitors ? 40 : 0); }
 inline MenuBox menuBox(Control c, bool monitors = false) {
     // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
     if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
@@ -83,8 +93,42 @@ inline MenuBox menuBox(Control c, bool monitors = false) {
     const float down = monitors ? 40.f : 0;
     if (c <= Control::Quit) return { 0, 96 + down + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
     const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
-    return { 16 + 268 / 3.f * (i % 3), 256 + down + 28.f * (i / 3), 268 / 3.f, 28 };
+    return { 16 + 268 / 3.f * (i % 3), 376 + down + 28.f * (i / 3), 268 / 3.f, 28 };
 }
+
+// The menu's API keys page, on the same card in the place of its rows: the way back, 40
+// high, then Groq, Claude, Spotify and the calendar, 54 each, with the menu's margins above and below.
+constexpr int kKeys = 4;
+constexpr float kKeysHeight = 16 + 40 + 54 * kKeys + 16;
+// line: what each entry says; sure: whose Remove asks "Sure?", -1: none
+struct KeysPage {
+    bool open = false;
+    KeyLine line[kKeys]{};
+    int sure = -1;
+};
+// Get is there while nothing is that works; at the right Remove where something is kept, else Paste, and none while tried
+inline bool hasGet(KeyLine l) { return l == KeyLine::None || l >= KeyLine::Copy; }
+inline bool hasRemove(KeyLine l) { return l == KeyLine::Works || l == KeyLine::Saved; }
+// Where the page's buttons are on the card, as menuBox is for the menu's choices; w 0: it is not there
+inline MenuBox keysBox(Control c, const KeyLine (&line)[kKeys]) {
+    if (c == Control::Back) return { 0, 16, kMenuWidth, 40 };
+    const bool get = c < Control::Do0;
+    const int i = static_cast<int>(c) - static_cast<int>(get ? Control::Get0 : Control::Do0);
+    const float y = 56 + 54.f * i + 13;
+    if (get) return { 168, y, hasGet(line[i]) ? 48.f : 0.f, 28 };
+    const float w = line[i] == KeyLine::Checking ? 0.f : hasRemove(line[i]) ? 72.f : 58.f;
+    return { 280 - w, y, w, 28 };   // it ends where the switch ends
+}
+
+// The assistant's card, as wide as Claude's: its logo in a disc, to the right of it the sentence in up to three lines
+// and a grey line under them (none on an answer), and where it asks Stop and OK under both. The top of the words, where
+// the buttons start, the card's height, and where the two are on it.
+inline float helpTop(int lines, bool grey) { return lines == 1 && !grey ? 34.5f : 25; }   // one line alone: beside the logo's middle
+inline float helpButtons(int lines) { return 25 + 19.f * (lines + 1) + 12; }
+inline float helpHeight(int lines, bool grey, bool asks) {
+    return asks ? helpButtons(lines) + 44 + 21 : std::max(88.f, helpTop(lines, grey) + 19.f * (lines + grey) + 25);
+}
+inline MenuBox helpBox(Control c, int lines) { return { c == Control::HelpOk ? 208.f : 23.5f, helpButtons(lines), 176.5f, 44 }; }
 
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
 constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
@@ -92,7 +136,9 @@ constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 // What the menu says. screens: how many monitors it offers, with one there is no row for them; screen: the one the
 // island is on, from the left, from 0 (-1: none of those).
 // key: the dictation's talk key, as written; choosing: the next keys pressed become it
-struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; std::wstring key = L"Off"; bool choosing = false; };
+struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; std::wstring key = L"Off"; bool choosing = false;
+                  std::wstring askKey = L"Off"; bool choosingAsk = false;   // and the assistant's, the same way
+                  std::wstring found; };   // the newer island's version, for the update row
 
 struct Layer { float opacity = 0, blur = 0; };
 
@@ -108,26 +154,85 @@ struct Session {
     double since = 0;                     // when it entered this state, same clock as step()
     unsigned request = 0;                 // the one the card's buttons answer; 0: no buttons
     bool canAllow = false;                // Allow too, not only Deny
+    bool pinned = false;                  // only as Logic::shown() says it
     bool operator==(const Session&) const = default;
 };
 
+// The most urgent state from the from-th on: a question, then a finish, then work. The circle's ring and the pin's dot
+// say it.
+inline ClaudeState urgent(const std::vector<Session>& of, size_t from = 0) {
+    ClaudeState out = ClaudeState::Working;
+    for (size_t i = from; i < of.size(); ++i) {
+        if (of[i].state == ClaudeState::Needs) return ClaudeState::Needs;
+        if (of[i].state == ClaudeState::Done) out = ClaudeState::Done;
+    }
+    return out;
+}
+
 // What the card shows of the session on top, whose text takes `lines` lines (all of them, as measured): how many of them
-// (a request's up to 8, any other up to 3), and whether Deny and Allow are below. Allow only where the whole text is.
-struct CardTop { int lines = 0; bool deny = false, allow = false; };
+// (a request's up to 8, any other up to 3), and what is below: Deny and Allow, or a finished one's OK and Open. Allow only
+// where the whole text is.
+struct CardTop {
+    int lines = 0;
+    bool deny = false, allow = false, done = false;
+    bool buttons() const { return deny || done; }
+};
 inline CardTop cardTop(const Session& s, int lines) {
     const bool asks = s.state == ClaudeState::Needs && s.request != 0;
-    return { std::min(lines, asks ? 8 : 3), asks, asks && s.canAllow && lines >= 1 && lines <= 8 };
+    return { std::min(lines, asks ? 8 : 3), asks, asks && s.canAllow && lines >= 1 && lines <= 8, s.state == ClaudeState::Done };
 }
 // Where Deny and Allow are on the card: two capsules side by side under the text, inset 23.5 as the rows. Deny alone has
-// the whole width.
+// the whole width. A finished one's OK and Open are in the same two places.
 inline MenuBox answerBox(Control c, const CardTop& top) {
-    return { c == Control::Allow ? 208.f : 23.5f, claudeRows(top.lines), top.allow ? 176.5f : 361.f, 44 };
+    return { c == Control::Allow || c == Control::Open ? 208.f : 23.5f, claudeRows(top.lines), top.allow || top.done ? 176.5f : 361.f, 44 };
 }
+
+// The OK of a finished conversation in the slim pill, from the pill's corner: at its right end with as much room as above
+// and below; with the dot of the microphone or camera (dot: 0..1) left of that one's room.
+constexpr float kOkWidth = 54, kOkHigh = 28, kOkInset = (36.7f - kOkHigh) / 2;
+inline MenuBox okBox(float width, float dot) { return { width - 16 * dot - kOkInset - kOkWidth, kOkInset, kOkWidth, kOkHigh }; }
+constexpr float kPillPin = 16;   // what the small pin after a pinned one's name takes of the pill
+// The pin of the card's top part, from the card's corner: at the arrow's top left, and in its place where there is none.
+inline MenuBox topPin(bool arrow) { return arrow ? MenuBox{ 309.5f, 8, 30, 30 } : MenuBox{ 347, 26.5f, 30, 30 }; }
+// On the row that starts at y: a finished one's OK where the word "Done" was, and the pin at the row's right end.
+constexpr float kRowWord = 244.5f;
+inline MenuBox rowOk(float y) { return { kRowWord, y + 4, 44, 22 }; }
+inline MenuBox rowPin(float y) { return { 360.5f, y, 30, 30 }; }
 
 // A call's time as it is written: "0:42", from an hour on "1:02:07".
 inline std::wstring callClock(int seconds) {
     const auto two = [](int n) { return (n < 10 ? L":0" : L":") + std::to_wstring(n); };
     return (seconds < 3600 ? std::to_wstring(seconds / 60) : std::to_wstring(seconds / 3600) + two(seconds / 60 % 60)) + two(seconds % 60);
+}
+
+// The pill's Stop while it looks and works: round, as high as the small OK, and ending where
+// that one ends.
+inline MenuBox stopBox(float width, float dot) {
+    const MenuBox ok = okBox(width, dot);
+    return { ok.x + ok.w - ok.h, ok.y, ok.h, ok.h };
+}
+
+// What the assistant's card and pill say. say: the sentence; ask: what it asks, on the
+// pill and under the sentence on the card; key: the assistant's, as written (empty: off). asks: it wants to do a step.
+// ringed: there is a ring (else an answer). theirs: this one only the owner clicks. works: it looks or works, the pill
+// says say ("Looking" without one) and has Stop.
+struct Help {
+    std::wstring say, ask, key;
+    bool asks = false, ringed = false, theirs = false, works = false;
+    bool operator==(const Help&) const = default;
+};
+
+// The menu's update row, by where looking for a newer island stands. found: the newer version, as "0.2.0".
+inline std::wstring updateWords(Updating u, const std::wstring& found) {
+    switch (u) {
+        case Updating::Checking: return L"Checking\x2026";
+        case Updating::Getting: case Updating::Ready: return L"Getting " + found + L"\x2026";
+        case Updating::UpToDate: return L"Up to date";
+        case Updating::Offline: return L"GitHub can't be reached";
+        case Updating::Failed: return L"The update failed";
+        case Updating::NotAllowed: return L"Windows didn't allow it";
+        default: return L"Check for updates";
+    }
 }
 
 // Changes rarely. The renderer redraws text only when `version` changes.
@@ -146,11 +251,14 @@ struct Content {
     Limits limits;
     Call call;                                    // the one its card says; the last one's words stay while the card goes
     std::wstring who;                             // who wrote last on WhatsApp, or the group's name; empty: not known
+    Help help;                                    // the assistant's words; the last ones stay while its card goes
 };
 
 // What the renderer measured, fed back to the logic whenever Content changes.
 // claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
-struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill; };
+// helpLines: of the assistant's sentence on its card, 1 to 3; helpSlim: how wide its one-line pill is.
+struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
+                 int helpLines = 1; float helpSlim = 193; };
 
 // Everything that moves, for one frame.
 struct Frame {
@@ -194,4 +302,10 @@ struct Frame {
     float saveAge = 9;                            // seconds since the song was saved or removed: "+" and check swap
     float squish = 0;                             // DIP the picture is lower by for a moment, and wider; below 0: the bounce
     float pulse = 1;                              // how strong what is blue is, the signs of a session at work: 1 to .72
+    // The assistant, with Front::Help. helping No: it is listening. In the slim look its pill, in the large one its card.
+    Helping helping = Helping::No;
+    HelpTrouble helpTrouble = HelpTrouble::None;  // what the short note of NoteKind::Trouble says, if not a dictation's
+    Layer slimHelp, largeHelp;
+    KeysPage keys;                                // with Front::Menu: its API keys page, while that is open
+    Updating update = Updating::Idle;             // with Front::Menu: what its update row says, see updateWords()
 };

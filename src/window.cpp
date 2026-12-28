@@ -169,7 +169,7 @@ struct Window::Impl {
     POINT moved{}, patch{};          // last pointer position on us, and the spot kept after a shrink
     ULONGLONG shaped = 0;            // when the input region was last rebuilt
     bool full = false, deskFull = false, dark = false, reduced = false, settling = false;
-    bool through = false;            // see-through: pale, and no mouse
+    bool through = false;            // see-through: pale, and the mouse goes to the window below
     bool real = false;               // the move, press or release at hand is the mouse's own
     bool pad = false;                // the wheel at hand is a touchpad's
     bool glowing = false;            // a spark runs: its glow reaches past the outline, and below the line

@@ -462,7 +462,7 @@ void theProgram() {
         send(app.window.input(), WM_MOUSEMOVE, cursorAt);
         send(app.window.input(), WM_RBUTTONUP, cursorAt);
         turnFor(app, 1);
-        check(!drawn.empty() && std::fabs(drawn.back().h - 424) < .5f, "its menu has the row, over the demo choices");
+        check(!drawn.empty() && std::fabs(drawn.back().h - 464) < .5f, "its menu has the row, over the demo choices");
         const MenuBox box = menuBox(Control::Screen2, true);
         cursorAt = spot(A, s, -kMenuWidth / 2 + box.x + box.w / 2, 11.3f + box.y + box.h / 2);
         send(app.window.input(), WM_MOUSEMOVE, cursorAt);
@@ -568,6 +568,16 @@ void theDictation() {
         check(last.front != Front::Voice, "and the island has heard of it");
         app.demo.dictation.keys = {};
         news(.5);
+
+        // the assistant, with made-up news: while Claude has the screen the island takes clicks, for its Stop
+        RECT taken;
+        const auto takesNothing = [&] { return GetWindowRgnBox(app.window.input(), &taken) == NULLREGION; };
+        app.demo.assistant.state = Helping::Looking;
+        news(1);
+        const bool looking = last.front == Front::Help && !takesNothing() && !app.logic.seeThrough();
+        app.demo.assistant.state = Helping::No;
+        news(1);
+        check(looking && !takesNothing(), "while Claude looks the island takes clicks, and afterwards too");
     }
     check(got() == "90\r\nlyrics\r\n", "no talk key: written as before");
 }

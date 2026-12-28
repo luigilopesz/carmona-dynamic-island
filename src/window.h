@@ -57,7 +57,8 @@ public:
     POINTFLOAT local(POINT screen) const;    // a point of the desk in island coordinates
     POINT onDesk(float x, float y) const;    // and back
     void update(const Frame& f);   // fits both windows to this frame; call it before drawing the frame
-    void seeThrough(bool on);      // the island fades to 20 % (0.12 s), and the mouse goes to the window below
+    // on: the island fades to 20 % (0.12 s) and the mouse goes to the window below
+    void seeThrough(bool on);
     void raise();                  // back over the other windows, those that lie over the others too
 private:
     struct Impl;

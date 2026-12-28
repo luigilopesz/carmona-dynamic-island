@@ -14,6 +14,8 @@
 //   render_demo --dictation <png>  nothing shows: the dictation's waves, the menu's talk key and its troubles, enlarged
 //   render_demo --blue <png>       no window: what pulsates in blue, counted in the renderer itself, and a picture
 //   render_demo --quiet            no window: when the drawing's caches are emptied and when its device goes (80 s of waiting)
+//   render_demo --pin <png>        nothing shows: a finished conversation's OK and the pin, on light and dark, enlarged
+//   render_demo --assistant <png>  nothing shows: the assistant's pill, card and menu row, on light and dark, enlarged
 //   render_demo --card <png>       no window: Claude's card with Deny and Allow, an answer and the limits, checked, and a picture
 //   render_demo --limits <png>     nothing shows: the two limits in Claude's slim pill, its width, colours and repaints, checked
 //   render_demo --split <png>     no window: how the circle comes out of the pill, and how the large player takes it in,
@@ -161,14 +163,14 @@ static int check() {
 }
 
 // ---------- the frames: the mockup's own values, frozen at each state ----------
-struct Shot {
+struct Frozen {
     const char* name;
     Look look;
     Front front;
     float left, top, w, h, rTop, rBottom, p, lm, ly, split, stretch, ci;
     float layers[12];   // opacity and blur of: large music, large Claude, slim music, slim Claude, slim none, shared
 };
-static const Shot kShots[] = {
+static const Frozen kShots[] = {
     { "strip", Look::Strip, Front::None, -60.0000f, 0.0000f, 120.0000f, 4.0000f, 0.0000f, 4.0000f,
       0.0000f, 0.0000f, 0.0000f, 0.0000f, 1.0000f, 0.0000f, { 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 0.0000f, 6.0000f } },
     { "nothing", Look::Slim, Front::None, -62.5000f, 11.3000f, 125.0000f, 36.7000f, 18.3500f, 18.3500f,
@@ -228,7 +230,7 @@ static void colour(float (&to)[3], uint32_t c) { to[0] = (c >> 16 & 255) / 255.f
 
 struct Scene { Frame f; Content c; };
 
-static Scene scene(const Shot& s) {
+static Scene scene(const Frozen& s) {
     Scene out;
     Frame& f = out.f;
     Content& c = out.c;
@@ -291,8 +293,8 @@ static const Extra kExtras[] = {
     { "spark", "slim-wave", [](Frame& f, Content&) { f.spark = .3f; } },
     { "pressed", "large-wave", [](Frame& f, Content&) { f.pressed = Control::Next; } },
 };
-static const Shot& shotNamed(const char* name) {
-    for (const Shot& s : kShots)
+static const Frozen& shotNamed(const char* name) {
+    for (const Frozen& s : kShots)
         if (!strcmp(s.name, name)) return s;
     abort();
 }
@@ -1337,7 +1339,7 @@ struct NoWindow {
     void step() {
         f = logic.step(t);
         const std::vector<Session> shown = logic.shown();
-        const auto alike = [](const Session& a, const Session& b) { return a.id == b.id && a.state == b.state; };
+        const auto alike = [](const Session& a, const Session& b) { return a.id == b.id && a.state == b.state && a.pinned == b.pinned; };
         if (!std::equal(shown.begin(), shown.end(), content.sessions.begin(), content.sessions.end(), alike)) {
             content.sessions = shown;
             content.version = ++version;
@@ -1945,7 +1947,7 @@ static int cardSheet(const wchar_t* path) {
         is(c.what, "lines", top.lines == c.shown);
         is(c.what, "buttons", top.deny == c.deny && top.allow == c.allow);
         is(c.what, "limits", m.claudeLimit == c.limit);
-        is(c.what, "height", m.claudeLarge == claudeHeight(c.shown, c.others, c.deny, c.limit));
+        is(c.what, "height", m.claudeLarge == claudeHeight(c.shown, c.others, top.buttons(), c.limit));
 
         Tile t{ c.what, (int)std::ceil(416 * s), (int)std::ceil((m.claudeLarge + 8) * s), {} };
         t.px = inMemory(d2f.get(), wic.get(), t.w, t.h, [&](ID2D1DeviceContext* dc) {
@@ -2334,7 +2336,7 @@ static int shots(const std::wstring& folder) {
     Stage stage(backdrop, area);
     int saved = 0;
     bool shadows = true;
-    for (const Shot& shot : kShots) {
+    for (const Frozen& shot : kShots) {
         const bool dark = !strcmp(shot.name, "slim-dark");
         paintBackdrop(backdrop, dark ? RGB(30, 30, 32) : RGB(255, 255, 255));
         stage.renderer.darkBehind(dark);
@@ -3542,7 +3544,7 @@ static int monitorSheet(const wchar_t* path) {
         n.logic.rightClick(0, 2, false, n.t), n.wait(1.2);
         pump(300);
         tiles.push_back({ kHigh, readStage(renderer, 520 - kAxis, kWide, kHigh), n.f });
-        const float high = screens > 1 ? 312.f : 272.f;
+        const float high = screens > 1 ? 432.f : 392.f;
         if (std::fabs(n.f.h - high) > .5f) bad++, printf("FAIL %d monitors: the menu is %.1f high, not %.0f\n", screens, n.f.h, high);
         // the white field is on the island's number and at no other place of the row
         for (int i = 0; screens > 1 && i < 4; i++) {
@@ -4056,7 +4058,7 @@ static int dictationSheet(const wchar_t* path) {
     const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
         0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
     constexpr float kScale = 1.25f;
-    constexpr int kWide = 360, kHigh = 70, kMenuWide = 420, kMenuHigh = 360, kGap = 8;
+    constexpr int kWide = 360, kHigh = 70, kMenuWide = 420, kMenuHigh = 410, kGap = 8;
     constexpr int kAcross = kGap + 6 * (2 * kWide + kGap);
     constexpr int kStates = kGap + 4 * (2 * kHigh + kGap), kSteps = kGap + 8 * (2 * kHigh + kGap), kMenus = kGap + 2 * (2 * kMenuHigh + kGap);
     Renderer renderer(hidden, kScale);
@@ -4151,6 +4153,159 @@ static int dictationSheet(const wchar_t* path) {
     return 0;
 }
 
+// render_demo --pin <png>: a finished conversation's OK and the pin, as the logic and the renderer make them, at 125 %,
+// on a window never shown, enlarged twice, over a bright ground (left) and a dark one.
+static int pinSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float kScale = 1.25f;
+    constexpr int kWide = 530, kPill = 68, kCard = 320, kGap = 8, kAcross = kGap + 2 * (2 * kWide + kGap);
+    const auto W = ClaudeState::Working, N = ClaudeState::Needs, D = ClaudeState::Done;
+    Renderer renderer(hidden, kScale);
+    const std::vector<uint32_t> art = madeUpCover();
+    std::vector<uint32_t> sheet((size_t)kAcross * kGap, 0xff5e6070);
+    const auto scene = [&](int high, auto run) {
+        const size_t from = sheet.size() / kAcross;
+        sheet.resize((from + 2 * high + kGap) * kAcross, 0xff5e6070);
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            renderer.darkBehind(dark != 0);
+            n.content.version = ++NoWindow::version;
+            n.wait(1);
+            run(n);
+            pump(100);
+            const std::vector<uint32_t> px = readStage(renderer, (int)std::ceil(260 * kScale) - kWide / 2, kWide, high);
+            for (int j = 0; j < 2 * high; j++)
+                for (int i = 0; i < 2 * kWide; i++)
+                    sheet[(from + j) * kAcross + kGap + dark * (2 * kWide + kGap) + i] =
+                        over(px[(size_t)(j / 2) * kWide + i / 2], dark ? 0xff0b0b0d : 0xffe9e9ee);
+        }
+    };
+    const auto open = [](NoWindow& n) { n.logic.pointer(0, 29, n.t), n.wait(1.5); };
+    const auto leave = [](NoWindow& n) { n.logic.pointerGone(n.t), n.wait(2); };
+    // a session at work, pinned by the pin at its arrow's top left
+    const auto pinned = [&](NoWindow& n) {
+        n.tell({ at(0, W, 3) }), n.wait(2), open(n);
+        callPress(n, 120.5f, 34.3f), n.wait(.5), leave(n);
+    };
+
+    // the slim pill: Done; OK under the mouse; with the microphone's dot and the limits
+    scene(kPill, [&](NoWindow& n) { n.tell({ at(0, D, 3) }), n.wait(3); });
+    scene(kPill, [&](NoWindow& n) {
+        n.tell({ at(0, D, 3) }), n.wait(3);
+        n.logic.pointer(n.f.left + n.f.w - kOkInset - kOkWidth / 2, 29, n.t), n.wait(1);
+    });
+    scene(kPill, [&](NoWindow& n) {
+        n.content.limits = { 40, 41, L"22:40" };
+        n.logic.device(true, false, n.t);
+        n.tell({ at(0, D, 3) }), n.wait(3);
+    });
+    // pinned and at work: no dot, a green one, an orange one; and finished, beside a song, while another asks
+    scene(kPill, [&](NoWindow& n) { pinned(n); });
+    scene(kPill, [&](NoWindow& n) { pinned(n), n.tell({ at(0, W, 3), at(1, D, 4) }), n.wait(3); });
+    scene(kPill, [&](NoWindow& n) { pinned(n), n.tell({ at(0, W, 3), at(1, N, 4) }), n.wait(3); });
+    scene(kPill, [&](NoWindow& n) {
+        pinned(n);
+        n.content.title = L"Slow Harbour", n.content.cover = renderer.cover(art.data(), 64, 64);
+        n.logic.music(Music::Playing, true, n.t), n.tell({ at(0, D, 5), at(1, N, 4) }), n.wait(10);
+    });
+    // the card of a finished one with two rows, one of them Done and one pinned by its own pin
+    scene(kCard, [&](NoWindow& n) {
+        Session done = at(0, D, 3);
+        done.ask = L"All 214 tests pass.";
+        n.tell({ done, at(1, D, 2), at(2, W, 1) }), n.wait(3), open(n);
+        callPress(n, 171.5f, 11.3f + claudeRows(1, true) + 30 + 15), n.wait(.3);
+        n.logic.pointer(0, 50, n.t), n.wait(1);
+    });
+    // a question: its arrow, the pin, Deny and Allow
+    scene(kCard, [&](NoWindow& n) {
+        Session asks = at(0, N, 3);
+        asks.ask = L"git push origin main", asks.request = 1, asks.canAllow = true;
+        n.tell({ asks, at(1, W, 2) }), n.wait(3), open(n);
+    });
+    renderer.darkBehind(false);
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    const int high = (int)(sheet.size() / kAcross);
+    saveRaw(wic.get(), sheet, kAcross, high, path);
+    DestroyWindow(hidden);
+    printf("ok   the sheet of OK and the pin, %d x %d\n", kAcross, high);
+    return 0;
+}
+
+// render_demo --assistant <png>: the assistant's pill and card, the menu's row for its key and its longest trouble, as the logic
+// and the renderer make them, at 125 %, on a window never shown, enlarged twice, over a bright ground (left) and a dark one.
+static int assistantSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float kScale = 1.25f;
+    constexpr int kWide = 530, kPill = 68, kCard = 200, kMenu = 420, kGap = 8, kAcross = kGap + 2 * (2 * kWide + kGap);
+    Renderer renderer(hidden, kScale);
+    std::vector<uint32_t> sheet((size_t)kAcross * kGap, 0xff5e6070);
+    const auto scene = [&](int high, auto run) {
+        const size_t from = sheet.size() / kAcross;
+        sheet.resize((from + 2 * high + kGap) * kAcross, 0xff5e6070);
+        for (int dark = 0; dark < 2; dark++) {
+            NoWindow n{ renderer };
+            renderer.darkBehind(dark != 0);
+            n.content.version = ++NoWindow::version;
+            n.wait(1);
+            run(n);
+            pump(100);
+            const std::vector<uint32_t> px = readStage(renderer, (int)std::ceil(260 * kScale) - kWide / 2, kWide, high);
+            for (int j = 0; j < 2 * high; j++)
+                for (int i = 0; i < 2 * kWide; i++)
+                    sheet[(from + j) * kAcross + kGap + dark * (2 * kWide + kGap) + i] =
+                        over(px[(size_t)(j / 2) * kWide + i / 2], dark ? 0xff0b0b0d : 0xffe9e9ee);
+        }
+    };
+    // the engine's news, after the measure App::frame takes of it
+    const auto help = [](NoWindow& n, Helping state, const wchar_t* say, Logic::Box at, bool theirs = false) {
+        Assistant::News news;
+        news.state = state, news.say = say, news.name = L"Attach", news.theirs = theirs;
+        n.content.help = { news.say, news.name, L"Right Ctrl", state == Helping::Asking, at.r > at.l, theirs };
+        n.content.version = ++NoWindow::version;
+        n.logic.metrics(n.renderer.measure(n.content));
+        n.logic.assistant(news, at, n.t), n.step();
+        n.wait(1.5);
+    };
+    const Logic::Box away{ 300, 400, 340, 440 }, under{ 150, 60, 190, 90 }, none{};
+    const wchar_t* const plus = L"It's the plus button, left of the box you write in.";
+    scene(kPill, [](NoWindow& n) {
+        Dictation::News news;
+        news.state = Dictating::Listening, news.forAssistant = true;
+        n.logic.dictation(news, n.t), n.step();
+        for (int i = 0; i < 90; i++) n.logic.voice(.5f + .3f * (float)std::sin(n.t * 23)), n.wait(1.0 / 60);
+    });
+    scene(kPill, [&](NoWindow& n) { help(n, Helping::Looking, L"", none); });
+    scene(kPill, [&](NoWindow& n) { help(n, Helping::Doing, plus, away); });
+    scene(kCard, [&](NoWindow& n) { help(n, Helping::Showing, plus, away); });
+    scene(kCard, [&](NoWindow& n) {
+        help(n, Helping::Showing, L"Open the menu with your name at the top right, choose Settings, then Privacy. The switch you want is the third one down.", away);
+    });
+    scene(kCard, [&](NoWindow& n) { help(n, Helping::Showing, L"Send is at the bottom right of the message.", away, true); });
+    scene(kCard + 40, [&](NoWindow& n) { help(n, Helping::Asking, plus, away); });
+    scene(kPill, [&](NoWindow& n) { help(n, Helping::Asking, plus, under); });
+    scene(kCard, [&](NoWindow& n) { help(n, Helping::Showing, L"That box is where your message goes. The plus at its left adds a file.", none); });
+    scene(kMenu, [](NoWindow& n) {
+        n.content.menu.key = L"Off", n.content.menu.askKey = L"Right Ctrl";
+        n.logic.rightClick(0, 2, false, n.t), n.wait(1.5);
+    });
+    scene(kPill, [](NoWindow& n) {
+        Assistant::News news;
+        news.troubles = 1, news.trouble = HelpTrouble::Declined;
+        n.logic.assistant(news, {}, n.t), n.step(), n.wait(1.5);
+    });
+    renderer.darkBehind(false);
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    const int high = (int)(sheet.size() / kAcross);
+    saveRaw(wic.get(), sheet, kAcross, high, path);
+    DestroyWindow(hidden);
+    printf("ok   the assistant's sheet, %d x %d\n", kAcross, high);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc > 6 && !wcscmp(argv[1], L"--other")) return other(argv[2], { _wtoi(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]), _wtoi(argv[6]) });
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -4169,6 +4324,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"--calls")) return callSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--dictation")) return dictationSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--monitors")) return monitorSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--pin")) return pinSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--assistant")) return assistantSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--blue")) return pulsing() | blueSheet(argv[2]);
     if (argc > 1 && !wcscmp(argv[1], L"--quiet")) return quietMoment();
     if (argc > 2 && !wcscmp(argv[1], L"--card")) return cardSheet(argv[2]);
@@ -4180,6 +4337,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --dictation <png> | --monitors <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --dictation <png> | --monitors <png> | --pin <png> | --assistant <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

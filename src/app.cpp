@@ -21,7 +21,7 @@ constexpr uint32_t NoCover = 0xff2c2c2e, GreyTop = 0xd6d6d6, GreyFoot = 0x8c8c8c
 bool same(const std::vector<Session>& a, const std::vector<Session>& b) {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const Session& x, const Session& y) {
         return x.id == y.id && x.project == y.project && x.ask == y.ask && x.state == y.state && x.since == y.since &&
-               x.request == y.request && x.canAllow == y.canAllow;
+               x.request == y.request && x.canAllow == y.canAllow && x.pinned == y.pinned;
     });
 }
 
@@ -65,9 +65,13 @@ double seconds() {
     return static_cast<double>(t.QuadPart) / per.QuadPart;
 }
 
-bool claimIsland() {
-    const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\CarmonaIsland");   // held until the process ends
-    return mutex && GetLastError() != ERROR_ALREADY_EXISTS;
+HANDLE claimIsland(unsigned wait) {
+    for (const ULONGLONG until = GetTickCount64() + wait;; Sleep(50)) {
+        const HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\CarmonaIsland");
+        if (mutex && GetLastError() != ERROR_ALREADY_EXISTS) return mutex;
+        if (mutex) CloseHandle(mutex);   // else this program's own would keep the claim there
+        if (GetTickCount64() >= until) return nullptr;
+    }
 }
 
 Prefs readPrefs(const std::filesystem::path& folder) {
@@ -84,17 +88,20 @@ Prefs readPrefs(const std::filesystem::path& folder) {
     };
     const std::string_view size = line(), look = line(), monitor = line();
     // one to three virtual keys with a space between; anything else: none
-    for (std::string_view keys = line(); !keys.empty();) {
-        int key = 0;
-        const auto [end, error] = std::from_chars(keys.data(), keys.data() + keys.size(), key);
-        keys.remove_prefix(end - keys.data());
-        if (error != std::errc() || key < 1 || key > 254 || p.keys.size() == 3 || (!keys.empty() && keys.front() != ' ')) {
-            p.keys.clear();
-            break;
+    const auto read = [](std::string_view keys) {
+        std::vector<int> out;
+        while (!keys.empty()) {
+            int key = 0;
+            const auto [end, error] = std::from_chars(keys.data(), keys.data() + keys.size(), key);
+            keys.remove_prefix(end - keys.data());
+            if (error != std::errc() || key < 1 || key > 254 || out.size() == 3 || (!keys.empty() && keys.front() != ' ')) return std::vector<int>();
+            out.push_back(key);
+            if (!keys.empty()) keys.remove_prefix(1);
         }
-        p.keys.push_back(key);
-        if (!keys.empty()) keys.remove_prefix(1);
-    }
+        return out;
+    };
+    p.keys = read(line());
+    p.askKeys = read(line());
     for (const int percent : { 80, 90, 110 })
         if (size == std::to_string(percent)) p.size = percent;
     p.lyrics = look == "lyrics";
@@ -114,6 +121,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     logic.size(kept.size / 100.0, seconds());
     logic.mode(lyrics = kept.lyrics);
     talkKeys = demo.dictation.keys = kept.keys;
+    askKeys = demo.dictation.askKeys = kept.askKeys;
     startsWithWindows = readStartup;
     startWithWindows = writeStartup;
     // one of Windows' sounds, once; silent where the scheme has none
@@ -129,6 +137,24 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     // Only the real one, never a test's: its songs go to the lyrics service, it hears of the owner's messages, devices,
     // screenshots, meetings and Claude's questions, and it grows their pointer
     if (std::wstring_view(player) != L"Spotify.exe") return;
+    keyStore = L"Dynamic Island/";   // from here on Key::read looks in the Credential Manager first
+    apiKeys = std::make_unique<Keys>(folder, news);
+    openPage = [](const wchar_t* url) { shellOpen(url); };
+    checkUpdate = [this, news] {
+        AllowSetForegroundWindow(ASFW_ANY);   // so that Windows' question for an administrator may come to the front
+        if (!updater) {
+            UpdateSetup setup;
+            setup.self = self, setup.window = window.input();
+            updater = std::make_unique<Update>(news, std::move(setup));
+        }
+        updater->start();
+    };
+    anew = [this, news](int i) {   // it begins again, so that the new one works at once
+        if (i == 2) {
+            std::thread([old = std::move(library)] {}).detach();   // the old one ends beside the drawing
+            library = std::make_unique<Library>(folder, news);
+        } else meetings = std::make_unique<Meetings>(seconds, news, folder);
+    };
     texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     whatsapp = std::make_unique<WhatsApp>(news);
     calls = std::make_unique<Calls>(news);
@@ -144,8 +170,15 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     screenshots = std::make_unique<Shots>(news);
     meetings = std::make_unique<Meetings>(seconds, news, folder);
     asks = std::make_unique<Asks>(news);
-    dictation = std::make_unique<Dictation>(news);
+    assistant = std::make_unique<Assistant>(news, std::vector<HWND>{ window.picture(), window.input() });
+    // what the dictation's hook and recording hear for it, on their threads
+    Dictation::Ears ears;
+    ears.asked = [to = assistant.get()](std::wstring words) { to->ask(std::move(words)); };
+    ears.tapped = [to = assistant.get()] { to->ok(); };
+    ears.escaped = [to = assistant.get()] { to->stop(); };
+    dictation = std::make_unique<Dictation>(news, DictationSetup{}, std::move(ears));
     dictation->use(kept.keys);
+    dictation->useAsk(kept.askKeys);
     openShot = [this] { screenshots->open(); };
     dragShot = [this] { screenshots->drag(window.input()); };
     openMeeting = [this](const std::string& id) { meetings->open(id); };
@@ -237,6 +270,18 @@ void App::act(const Action& a, double now) {
         case Action::Save: if (library) library->click(track.song); else extras.saved = extras.saved == Saved::Yes ? Saved::No : Saved::Yes; break;
         case Action::Seek: if (spotify) spotify->seek(a.at); else demo.seek(a.at, now); break;
         case Action::Menu: pick(a.item, now); break;
+        case Action::GetKey: if (openPage) openPage(kGetPages[a.request]); break;
+        case Action::CheckUpdate: if (checkUpdate) checkUpdate(); break;
+        case Action::PasteKey: case Action::RemoveKey: {
+            const int i = static_cast<int>(a.request);
+            const bool paste = a.kind == Action::PasteKey;
+            // made up (--demo): whatever is pasted is good
+            const KeyLine is = apiKeys ? (paste ? apiKeys->paste(i, window.input()) : apiKeys->remove(i))
+                             : !paste ? KeyLine::None : i < 2 ? KeyLine::Works : KeyLine::Saved;
+            logic.apiKey(i, is, now);
+            if (anew && i >= 2 && is != KeyLine::Copy) anew(i);
+            break;
+        }
         case Action::Ring: if (ring) ring(); break;
         case Action::OpenShot: if (openShot) openShot(); break;
         case Action::DragShot: if (dragShot) dragShot(); break;   // afterwards all is read again, as after any click
@@ -251,6 +296,12 @@ void App::act(const Action& a, double now) {
         case Action::ChooseKey: case Action::StopChoosing:
             if (dictation) dictation->choose(a.kind == Action::ChooseKey);
             else demo.dictation.choosing = a.kind == Action::ChooseKey;
+            break;
+        case Action::HelpOk: if (assistant) assistant->ok(); break;   // made up: there is nothing to click
+        case Action::HelpStop: if (assistant) assistant->stop(); else demo.assistant.state = Helping::No; break;
+        case Action::ChooseAskKey: case Action::StopChoosingAsk:
+            if (dictation) dictation->chooseAsk(a.kind == Action::ChooseAskKey);
+            else demo.dictation.choosingAsk = a.kind == Action::ChooseAskKey;
             break;
         case Action::Move:   // the island is its line: nothing jumps
             window.moveTo(monitor);
@@ -269,6 +320,7 @@ void App::choose(Command command) {
             if (restCalls) restCalls(islandPaused);
             if (allowPointer) allowPointer(!deskFull && !islandPaused);
             if (dictation) dictation->allow(!islandPaused);
+            if (assistant && islandPaused) assistant->stop();
             break;
         case Command::Quit: PostQuitMessage(0); break;
         case Command::SongLyrics: case Command::SongPlain: case Command::SongLong:
@@ -293,6 +345,18 @@ void App::tell(double now) {
         if (texts && track.music != Music::None) texts->song(track.song, track.title, track.artist, track.album, track.dur);
     }
     refill(now);   // first: a new song's widest line, before the logic sizes anything for it
+    if (apiKeys)   // the try of a pasted key has ended
+        for (int i = 0; i < 2; ++i)
+            if (const KeyLine came = apiKeys->came(i); came != KeyLine::None) {
+                logic.apiKey(i, apiKeys->line(i), now);
+                if (came >= KeyLine::Copy) logic.apiKey(i, came, now);
+            }
+    if (updater) {   // where looking for a newer island stands; once one is in place, this one quits as with Quit
+        const Update::Now found = updater->now();
+        content.menu.found = found.version;
+        logic.update(found.state, now);
+        if (found.state == Updating::Ready && !updated) updated = true, choose(Command::Quit);
+    }
     const auto asked = requests ? requests() : std::vector<Asks::Request>();
     if (spotify) {
         logic.music(track.music, hasLyrics, now);
@@ -352,8 +416,30 @@ void App::tell(double now) {
     }
     // after the sources: whether there is something in the pill decides where the wave goes
     const Dictation::News said = dictation ? dictation->now() : demo.dictation;
-    if (said.keys != talkKeys) talkKeys = said.keys, remember();   // the owner chose another
+    // Read after the dictation's news: it says that it heard no more only once the assistant has the words. The logic hears
+    // of the assistant first, so that the island does not go back for a moment between the two.
+    const Assistant::News help = assistant ? assistant->now() : demo.assistant;
+    if (said.keys != talkKeys || said.askKeys != askKeys) talkKeys = said.keys, askKeys = said.askKeys, remember();   // the owner chose another
     content.menu.key = keyWords(said.keys), content.menu.choosing = said.choosing;
+    content.menu.askKey = keyWords(said.askKeys), content.menu.choosingAsk = said.choosingAsk;
+    if (dictation) dictation->attend(help.state != Helping::No);   // a tap of its key and Esc are the assistant's
+    if (help.state != Helping::No) {   // as it goes its pill and card keep what they say
+        Help words{ help.say, help.ask, askKeys.empty() ? L"" : keyWords(askKeys), help.state == Helping::Asking, !IsRectEmpty(&help.target), help.theirs,
+                    help.state == Helping::Looking || help.state == Helping::Doing };
+        if (words != content.help) {   // the logic needs their sizes first
+            content.help = std::move(words);
+            ++content.version;
+            metrics = renderer.measure(content);
+            metrics.widestLine = widest;
+            logic.metrics(metrics);
+        }
+    }
+    Logic::Box target{};   // what is ringed, in the island's coordinates
+    if (!IsRectEmpty(&help.target)) {
+        const POINTFLOAT from = window.local({ help.target.left, help.target.top }), to = window.local({ help.target.right, help.target.bottom });
+        target = { from.x, from.y, to.x, to.y };
+    }
+    logic.assistant(help, target, now);
     if (dictating == Dictating::No && said.state != Dictating::No) window.raise();   // over the other topmost windows
     dictating = said.state;
     logic.dictation(said, now);
@@ -449,6 +535,7 @@ void App::frame(double now) {
         settings = false;
         logic.reducedMotion(reducedMotion);
         renderer.reducedMotion(reducedMotion);
+        if (assistant) assistant->still(reducedMotion);
         logic.fullScreen(fullScreen, now);
         // told here and not by the window's event, which also comes while the window is made, before there is a pointer
         if (allowPointer) allowPointer(!deskFull && !islandPaused);
@@ -496,7 +583,10 @@ void App::rightClick(int x, int y) {
     content.menu.paused = islandPaused;
     content.menu.startup = startsWithWindows();   // as it is now: Windows' own settings change it too
     const POINTFLOAT at = window.local({ x, y });
-    logic.rightClick(at.x, at.y, content.menu.demo, seconds());
+    const double now = seconds();
+    if (apiKeys)   // as they lie now, for the API keys page
+        for (int i = 0; i < kKeys; ++i) logic.apiKey(i, apiKeys->line(i), now);
+    logic.rightClick(at.x, at.y, content.menu.demo, now);
     pointing = dirty = true;
 }
 
@@ -524,14 +614,20 @@ void App::pick(Control item, double now) {
 void App::remember() {
     if (folder.empty()) return;
     if (writer.joinable()) writer.join();
-    std::string keys;
-    for (const int key : talkKeys) keys += (keys.empty() ? "" : " ") + std::to_string(key);
-    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor), keys] {
+    const auto written = [](const std::vector<int>& from) {
+        std::string out;
+        for (const int key : from) out += (out.empty() ? "" : " ") + std::to_string(key);
+        return out;
+    };
+    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor), keys = written(talkKeys),
+                           asks = written(askKeys)] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
-        // never chosen: two lines, as before; a talk key is the fourth, after the monitor's, which may be empty
+        // never chosen: two lines, as before; a talk key is the fourth, after the monitor's, which may be empty, and the
+        // assistant's the fifth, after the talk key's, which may be empty too
         spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n") +
-              (screen.empty() && keys.empty() ? "" : screen + "\r\n") + (keys.empty() ? "" : keys + "\r\n"));
+              (screen.empty() && keys.empty() && asks.empty() ? "" : screen + "\r\n") + (keys.empty() && asks.empty() ? "" : keys + "\r\n") +
+              (asks.empty() ? "" : asks + "\r\n"));
     });
 }
 

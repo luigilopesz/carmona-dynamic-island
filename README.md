@@ -2,19 +2,29 @@
 
 # Dynamic Island for Windows
 
-**Your music and your Claude Code sessions, in one living black pill at the top of the screen.**
+**Your music, your Claude Code sessions and an assistant that can use your PC,<br>in one living black pill at the top of the screen.**
 
-<img src="docs/readme/hero.webp" width="900" alt="The island plays a song, opens into a player, lets Claude's circle go, and shows Claude's question with Deny and Allow">
+<a href="docs/readme/film.mp4"><img src="docs/readme/film.webp" width="900" alt="The film: the island plays a song, opens into the player, tells when Claude Code needs you and when it is done, and who wrote on WhatsApp"></a>
 
-`Windows 11` · `C++20` · `one 1.4 MB file` · `about 6 MB of memory at rest` · `no framework`
+**[▶ Watch it with sound](docs/readme/film.mp4)** <sub>(23 seconds, in Portuguese)</sub>
+
+`Windows 11` · `C++20` · `one 1.6 MB file` · `about 6 MB of memory with a song` · `no framework`
+
+**[What it does](#what-it-does)** · **[Get started](#get-started)** · **[Set-up guide](docs/setup.md)** · **[Your keys](#your-keys-pasted-not-typed)** · **[What leaves your PC](#what-leaves-your-pc)** · **[How it works](#how-it-works)**
 
 </div>
 
-A phone's island hides a camera. A PC has no camera to hide, so this one has to earn its place: it shows the song you are listening to, tells you the moment Claude Code needs you, lets you answer from there, types what you say, and gets out of the way the rest of the time.
+A phone's island hides a camera. A PC has no camera to hide, so this one has to earn its place. It shows the song you are listening to, tells you the moment Claude Code needs you and lets you answer from there, types what you say, clicks what you ask for, and gets out of the way the rest of the time.
 
-It is a young, personal project for Windows 11. There is no ready-made program to download: you build it yourself with one command.
+The film is a drawing. **This is the real one,** painted by the island's own code:
+
+<div align="center">
+<img src="docs/readme/hero.webp" width="900" alt="The island plays a song, opens into a player, lets Claude's circle go, and shows Claude's question with Deny and Allow">
+</div>
 
 ## What it does
+
+### Your music
 
 | | |
 |:---:|:---:|
@@ -22,56 +32,114 @@ It is a young, personal project for Windows 11. There is no ready-made program t
 | **The slim pill.** The wave follows the song you hear, bass on the left, treble on the right. | **Lyrics in time,** one click on the microphone away. No timed lyrics for a song? The wave stays. |
 | <img src="docs/readme/player.png" alt="The large player: cover, title, time bar, shuffle, back, pause, next and loop"> | <img src="docs/readme/player-lyrics.png" alt="The large player with the line being sung and the next one"> |
 | **Rest the mouse on it** and it opens into a full player. Drag the bar to jump. | **The same player** with the line being sung and the next one. The "+" saves the song. |
+
+### Claude Code
+
+| | |
+|:---:|:---:|
 | <img src="docs/readme/both.png" alt="The song's pill with Claude's circle beside it"> | <img src="docs/readme/needs-you.png" alt="Claude's pill: my-app, Needs you; the song waits in the circle beside it"> |
 | **Two things at once.** While Claude works, it has a circle of its own beside the song. Click it to swap. | **Claude needs you:** a white spark of light runs along the edge every 5 seconds until you answer. |
 | <img src="docs/readme/card.png" alt="Claude asks to run npm test: the open card with Deny and Allow, and a second session at work"> | <img src="docs/readme/limits.png" alt="A finished session on the open card: the start of the answer, and rings for the 5-hour and the weekly limit"> |
-| **Deny or Allow, right there.** Allow is offered only when you can read the whole command on the card. You can always answer in Claude Code as well. | **Claude is done:** the start of the answer, your other sessions, and how much of your limits is used. |
-| <img src="docs/readme/whatsapp.png" alt="WhatsApp's pill: Marin Vale, New message"> | <img src="docs/readme/timer.png" alt="A timer with 18 minutes left as the circle beside the song's pill"> |
-| **A WhatsApp message** says in the pill who wrote, for 5 seconds, then turns the circle green. A click opens WhatsApp. | **A timer** of 5, 10, 25 or 60 minutes, two clicks away in the menu. |
-| <img src="docs/readme/headphones.png" alt="A short pill: Headphones, battery at 80 percent"> | <img src="docs/readme/meeting.png" alt="The card of the next meeting: Design review, 14:00 to 14:30, with buttons to open and to close it"> |
-| **Bluetooth headphones, charger, low battery:** a few seconds in the pill, then the song is back. | **Your next meeting,** from ten minutes before it starts. The arrow joins a Google Meet, Zoom or Teams call, or else opens your calendar. |
+| **Deny or Allow, right there.** Allow is offered only when you can read the whole command on the card. You can always answer in Claude Code as well. | **Claude is done:** the start of the answer, your other sessions, and how much of your limits is used. **OK** clears it without opening any window, **Open** takes you there. |
+
+**Pin the conversation that matters:** it keeps the pill, also over your song, and what the others say is a green or an orange dot on Claude's logo.
+
+### Ask, and it is done
+
+<div align="center">
+<img src="docs/readme/assistant.png" width="720" alt="The assistant's pill says Clicking Attach, with a round Stop; below, its card asks before it clicks Send, with Stop and OK">
+</div>
+
+Hold a key and say what you want.
+
+- **"How do I attach a file here?"** It answers, and draws a ring round the button on your screen.
+- **"Open my downloads and sort them by date."** It does it: it clicks, types, scrolls and opens things on its own, and the pill says what it is doing.
+- **It stops for your OK** before it sends, posts or deletes something. Paying, passwords, signing in, installing and giving permissions stay yours. <kbd>Esc</kbd> or Stop ends it at once.
+- **It picks the model by itself:** Claude Haiku for a simple task, Sonnet for a harder one, Opus for the hardest. "Open Spotify" needs none of them.
+
+Its way of working follows [BUA Dive](https://github.com/AliSharjeell/BUADive), with thanks.
+
+### Say it, and it is typed
+
+| | |
+|:---:|:---:|
 | <img src="docs/readme/dictation.png" alt="A white sound wave fills the pill"> | <img src="docs/readme/dictation-song.png" alt="A white sound wave in the circle beside the song's pill"> |
 | **Hold a key, speak, let go:** your words are typed where the cursor is. Tap it twice to keep your hands free. | **With a song or Claude in the pill,** the white wave keeps to the circle. |
 
-And the small things: a finished Claude takes the pill in green, and one click brings you back to it: to the conversation in the desktop app, to the window of a terminal. A new screenshot waits in the circle for a minute, ready to be dragged into another window. A dot shows that a program uses your microphone or camera. And if you lose the mouse pointer, shake the mouse: the pointer grows into the Mac's arrow, and shrinks back 2 seconds after you stop.
+### The rest of your day
 
-## Try it
+| | |
+|:---:|:---:|
+| <img src="docs/readme/whatsapp.png" alt="WhatsApp's pill: Marin Vale, New message"> | <img src="docs/readme/timer.png" alt="A timer with 18 minutes left as the circle beside the song's pill"> |
+| **A WhatsApp message** says in the pill who wrote, never what, for 5 seconds, then turns the circle green. A click opens WhatsApp. | **A timer** of 5, 10, 25 or 60 minutes, two clicks away in the menu. |
+| <img src="docs/readme/headphones.png" alt="A short pill: Headphones, battery at 80 percent"> | <img src="docs/readme/meeting.png" alt="The card of the next meeting: Design review, 14:00 to 14:30, with buttons to open and to close it"> |
+| **Bluetooth headphones, charger, low battery:** a few seconds in the pill, then the song is back. | **Your next meeting,** from ten minutes before it starts. The arrow joins a Google Meet, Zoom or Teams call, or else opens your calendar. |
 
-You need Windows 11, git, the Spotify app (the island listens to no other player) and the [Visual C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**.
+And the small things: a new screenshot waits in the circle for a minute, ready to be dragged into another window. A dot shows that a program uses your microphone or camera. And if you lose the mouse pointer, shake the mouse: the pointer grows into the Mac's arrow, and shrinks back 2 seconds after you stop.
 
-```bat
+## Get started
+
+<div align="center">
+
+### [⬇ Download island.exe](https://github.com/luigilopesz/carmona-dynamic-island/releases/latest/download/island.exe)
+
+<sub>1.6 MB, for Windows 11. Nothing to install, no account.</sub>
+
+</div>
+
+1. **Put it where it can stay** and double-click it.
+2. **Windows warns you,** because the file is not signed: **More info**, then **Run anyway**. Rather not? Build it yourself, below: it is the same code.
+3. **Play something in the Spotify app,** and it is there. A right-click on the island has everything there is to set, and Quit.
+
+**A new version later?** Right-click, **Check for updates**. The island fetches it and starts again by itself.
+
+<details>
+<summary><b>Build it yourself</b></summary>
+
+You need git and the [Visual C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**. The build takes about a minute.
+
+```powershell
 git clone https://github.com/luigilopesz/carmona-dynamic-island
 cd carmona-dynamic-island
 .\build.cmd
 .\build\island.exe
 ```
 
-The build takes about a minute. Then play something in the Spotify app and it is there: no login, no setup. A right-click on the island has everything there is to set, and Quit.
+</details>
 
-To look around without Spotify, quit it and start `.\build\island.exe --demo`: it plays a made-up song, and its right-click menu brings in others and made-up Claude sessions.
+**The rest is up to you.** Each of these takes a few minutes, and the [set-up guide](docs/setup.md) goes through it step by step:
 
-Everything else is optional:
-
-| For | Do this once |
+| Add | What it takes |
 |---|---|
-| **Claude Code** | Copy the folder `claude-addon` to `%USERPROFILE%\.claude\skills\dynamic-island` and start a new session. It is a plugin of a few hooks that writes each session's state into a file on your PC; what Claude does stays the same. |
-| **Allow and Deny** | Quit the island, copy `build\island.exe` into `C:\Program Files\Dynamic Island` and start it there; again after each new build. Only an administrator can write to that folder, so another program cannot swap the file for its own. It is no shield against a harmful program that already runs with your rights. |
-| **WhatsApp** | Nothing, if the WhatsApp app for Windows shows its notifications and Windows lets apps read them (Settings, Privacy, Notifications). The island never asks for it. |
-| **Dictation** | Get a key at [Groq](https://console.groq.com/keys) and save it as the environment variable `GROQ_API_KEY` of your Windows account. Then right-click the island, click **Dictation key** and press the key you want to hold. It is off until you do. |
-| **Meetings** | [Put a small script into your own Google account](docs/calendar/README.md). The island never sees your password. |
-| **The "+" that saves a song** | [Register an app of your own at Spotify](docs/research/spotify-save.md); the steps are at the end of that page. Needs Spotify Premium. |
+| [Claude Code](docs/setup.md#2-claude-code) | one more small download |
+| [Deny and Allow](docs/setup.md#2-claude-code) | the program in the `Program Files` folder |
+| [WhatsApp](docs/setup.md#3-whatsapp) | Windows' notifications, switched on |
+| [Dictation](docs/setup.md#5-dictation) | a Groq key |
+| [The assistant](docs/setup.md#6-the-assistant) | a Groq key and a Claude key |
+| [The "+" that saves a song](docs/setup.md#7-the--that-saves-a-song) | an app of your own at Spotify, and Premium |
+| [Meetings](docs/setup.md#8-meetings) | a small script in your own Google account |
+
+Only curious? Start it as `island.exe --demo`: it plays made-up songs and Claude sessions, without Spotify.
+
+### Your keys: pasted, not typed
+
+<div align="center">
+<img src="docs/readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, Calendar is still empty, with the buttons Get and Paste">
+</div>
+
+Right-click the island, **API keys**. **Get** opens the page where a key is made, **Paste** takes it from the clipboard, and the island tries it at once and says whether it works. No hidden files, no environment variables. The Groq and the Claude key lie encrypted in Windows' own Credential Manager, and the island never shows them again.
 
 ## Is it for you?
 
 **Yes,** if you live between Spotify and Claude Code and want something that looks right, moves right and costs next to nothing.
 
-**No,** if you want weather, notes, an AI chat, themes or a finished installer. [Atoll](https://github.com/Fuwni/dynamic-island-windows) is a Windows island that has them. This one does few things on purpose, and has no settings beyond its menu.
+**No,** if you want weather, notes or themes. [Atoll](https://github.com/Fuwni/dynamic-island-windows) is a Windows island that has them. This one does few things on purpose, and has no settings beyond its menu.
 
 ## So light you forget it
 
 | | |
 |---|---:|
-| Program | one file, 1.4 MB |
+| Program | one file, 1.6 MB |
 | Memory, nothing going on | 4.5 MB |
 | Memory, a song plays, with the wave | 5.7 MB |
 | Memory, a song plays, with lyrics | 9.4 MB |
@@ -122,7 +190,7 @@ Nothing going on, or a full-screen window? Then only a line of about 4 pixels is
 | scroll down there, or on the line | comes back |
 | hold <kbd>Ctrl</kbd> over it | turns see-through, and clicks go to the window below |
 | click the circle | swaps the song and Claude, or opens what the circle stands for |
-| right-click | size from 80 to 110 %, timer, monitor (if you have several), pause, start with Windows, dictation key, quit |
+| right-click | size from 80 to 110 %, timer, monitor (if you have several), pause, start with Windows, dictation key, assistant key, API keys, check for updates, quit |
 | go full screen | is that thin line until you come back |
 
 Scrolling works a little beside and below the island too, and on a touchpad it goes by the way your fingers move.
@@ -144,6 +212,7 @@ flowchart LR
     N[Windows] -->|WhatsApp, battery, headphones,<br>microphone, camera| L
     V[Your voice, while you hold the key] -->|Groq writes it down| L
     G[Your calendar script] -->|next meetings| L
+    Q[Your question and a picture<br>of the screen] -->|Claude answers| L
     L["Logic<br>what is shown, when, for how long"] -->|one frame| D[Shape and drawing] --> O[Windows compositor]
 ```
 
@@ -151,15 +220,34 @@ flowchart LR
 - **One outline.** Pill, neck and circle are a single path, calculated anew for each frame while it moves and not at all while it rests.
 - **Sharp at every size.** What sits still is painted for exactly the pixels it lands on, so text stays crisp at 80 % as at 110 %.
 
-**What leaves your PC:** the title, artist, album and length of each song Spotify plays, to [LRCLIB](https://lrclib.net), to find its lyrics. If you set them up, the "+" talks to Spotify, the meetings to your own Google script, and a dictation sends what you say while it runs to [Groq](https://groq.com), which writes it down and tidies it up. Nothing else: no account, no statistics.
+## What leaves your PC
 
-**What stays:** the song's wave hears Spotify only; the microphone is on during a dictation and at no other time. With a dictation key chosen, the island watches the keyboard for that key and notes no other. A dictated text is pasted through the clipboard, which gets back what it held. Of a WhatsApp message's notification the island reads who wrote (or the group's name), shows it and keeps it nowhere; never the message. Of a call that rings it reads who calls, the same way. While it rings, and for as long as a voice call accepted on the island then runs, the island keeps that window of WhatsApp's off the screen; if it had taken your keyboard and Windows does not let the island give it back, your typing goes there unseen. Claude's questions stay in a file on your own disk, and only a real mouse can press Allow.
+No account, no statistics, and nothing that you did not switch on, apart from the first line:
+
+| | Goes to | When |
+|---|---|---|
+| Title, artist, album and length of a song | [LRCLIB](https://lrclib.net), to find its lyrics | each new song |
+| What you say | [Groq](https://groq.com), which writes it down | only while you dictate or ask |
+| Your question, **a picture of the whole screen**, and the names of the buttons and text fields in the window in front with what stands in them, never a password | Anthropic, which keeps them for 30 days | with a question to the assistant, and again after each round of its steps, up to 20 times |
+| A key you paste | the service it belongs to | once to try it, then with each request |
+| "Is this song saved?", "save it" | Spotify | with the "+" set up |
+| "Is there a newer version?" | GitHub | only when you click **Check for updates** |
+| "What are my next meetings?" | your own Google script | every 5 minutes, with the calendar set up |
+
+**What stays:**
+
+- **Your microphone** is on during a dictation or a question to the assistant and at no other time. The song's wave hears Spotify only.
+- **Your keyboard:** with a key chosen for either, the island watches for those keys, and for <kbd>Esc</kbd> while a question is open, and notes no other.
+- **Your screen:** the picture is only ever in memory.
+- **Your clipboard:** a dictated text is pasted through it, and it gets back what it held.
+- **WhatsApp:** the island reads who wrote or calls (or the group's name), shows it and keeps it nowhere; never the message. While a call rings, and for as long as a voice call accepted on the island then runs, it keeps that window of WhatsApp's off the screen. If that window had taken your keyboard and Windows does not let the island give it back, your typing goes there unseen.
+- **Claude's questions** stay in a file on your own disk, and only a real mouse can press Allow or the assistant's OK (a tap of its key is OK too).
 
 ## Status and licence
 
-Young and still changing: in use since 23 December 2026, on one PC with one screen. A second monitor is untested. [The plan](docs/plan.md) says exactly how everything should behave, and its last section lists what has not been tried for real yet.
+Young and still changing: in use since 23 December 2026, on one PC with one screen. A second monitor is untested. The assistant's clicking is its newest part and has seen little real use so far: watch it, and keep a finger near <kbd>Esc</kbd>. [The plan](docs/plan.md) says exactly how everything should behave, and its last section lists what has not been tried for real yet.
 
-No licence has been chosen so far, so normal copyright applies: read it and learn from it, but ask before you reuse the code.
+No licence has been chosen so far, so normal copyright applies: read it and learn from it, but ask before you reuse the code. The download is there to be used.
 
 Imagined, judged and nitpicked down to half a pixel by [luigilopesz](https://github.com/luigilopesz). Designed, written and tested with [Claude Code](https://claude.com/claude-code), which now tells its owner through this very island when it needs an answer.
 

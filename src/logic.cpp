@@ -1,6 +1,8 @@
 // A port of targets(), springs(), ramps(), hover() and the clocks of prototype/island-mockup.html.
 #include "logic.h"
 #include "order.h"
+#undef near   // assistant.h brings windows.h, which still defines these two
+#undef far
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -33,7 +35,7 @@ struct RampRate { double full, back; };
 // A note's card is small and its words begin sooner than the large looks': the same fade, 100 ms earlier (see layer()).
 constexpr double Sooner = 100;
 constexpr RampRate Rates[] = {{430, 2.5}, {430, 2.5}, {230, 1.25}, {230, 1.25}, {230, 1.25}, {150, 1.5}, {150, 1}, {430, 2.5},
-                              {230, 1.25}, {150, 1}, {230, 1.25}, {430 - Sooner, 2.5}, {150, 1}, {230, 1.25}};
+                              {230, 1.25}, {150, 1}, {230, 1.25}, {430 - Sooner, 2.5}, {150, 1}, {230, 1.25}, {230, 1.25}, {430, 2.5}};
 constexpr RampRate Reduced = {120, 1};
 // the second circle's neck and stretch
 constexpr double NeckHeld = PillH + 5.6;  // from the pill end's middle to the circle's: farther than this the neck breaks
@@ -67,11 +69,22 @@ bool inBox(double x, double y, double left, double top, double w, double h, doub
 int rank(ClaudeState s) { return s == ClaudeState::Needs ? 0 : s == ClaudeState::Done ? 1 : 2; }
 // the buttons that answer somebody: armed, they take the hand alone
 bool answers(Control c) {
-    return c == Control::Allow || c == Control::Deny || c == Control::Decline || c == Control::Accept || c == Control::CallMute || c == Control::HangUp;
+    return c == Control::Allow || c == Control::Deny || c == Control::Decline || c == Control::Accept || c == Control::CallMute || c == Control::HangUp ||
+           c == Control::HelpStop || c == Control::HelpOk;
+}
+
+// Which of shown() a button of Claude's is for: the top one's arrow, Open, OK and pin 0, a row's from 1; -1: no such one
+int whose(Control c) {
+    if (c == Control::Open || c == Control::Ok || c == Control::Pin) return 0;
+    for (const Control first : {Control::Row0, Control::Ok0, Control::Pin0})
+        if (const int n = static_cast<int>(c) - static_cast<int>(first); n >= 0 && n < 4) return n + 1;
+    return -1;
 }
 
 // borrows the pill, never a circle or card
-bool isShort(NoteKind k) { return k == NoteKind::Power || k == NoteKind::Headphones || k == NoteKind::Trouble; }
+bool isShort(NoteKind k) { return k == NoteKind::Power || k == NoteKind::Headphones || k == NoteKind::Trouble || k == NoteKind::Updated; }
+// looking for a newer island has ended, and the menu's row says how
+bool ended(Updating u) { return u >= Updating::UpToDate && u <= Updating::NotAllowed; }
 bool hasCard(NoteKind k) { return k == NoteKind::Timer || k == NoteKind::Meeting; }
 Sign signOf(NoteKind k) {
     return k == NoteKind::Timer ? Sign::Timer : k == NoteKind::Meeting ? Sign::Meeting : k == NoteKind::Call ? Sign::Call : Sign::Shot;
@@ -217,14 +230,14 @@ void Logic::reveal(Tracked& e, double now) {
     e.revealAt = Never;
     e.missed = onlyTheLine() && calls(e);
     if (onlyTheLine() || !calls(e)) return;  // or it was opened while its spark ran
-    if (phoneRings() || menu_ || waveMain_ || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note)) || waits(e))
+    if (phoneRings() || menu_ || waveMain_ || helping() || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note)) || waits(e))
         e.owed = Takeover;  // later
     else e.takeUntil = now + Takeover;
 }
 
 // The menu or the player has closed, the mouse has left or the button is let go: what waited for that has the pill now.
 void Logic::turn(double now) {
-    if (phoneRings() || waveMain_) return;   // nothing of Claude's runs out unseen under a call or the wave
+    if (phoneRings() || waveMain_ || helping()) return;   // nothing of Claude's runs out unseen under a call, the wave or the assistant
     for (auto& e : sessions_) {
         if (e.owed == 0 || waits(e)) continue;
         e.missed |= (off_ || onlyTheLine()) && calls(e);  // its turn comes unseen
@@ -286,16 +299,41 @@ void Logic::dictation(const Dictation::News& n, double now) {
         writingAt_ = now;   // since when the ripple runs
         dictating_ = n.state;
     }
-    if (n.troubles != troubles_) troubles_ = n.troubles, trouble_ = n.trouble, short_ = NoteKind::Trouble, shortUntil_ = now + 5;
-    choosing_ = n.choosing;
+    if (n.troubles != troubles_) {
+        troubles_ = n.troubles, trouble_ = n.trouble, helpTrouble_ = HelpTrouble::None;
+        short_ = NoteKind::Trouble, shortUntil_ = now + 5;
+    }
+    choosing_ = n.choosing, choosingAsk_ = n.choosingAsk, forHelp_ = n.forAssistant;
     hover(now);
     aim();
 }
 
 void Logic::voice(float level) { voiceLevel_ = std::isfinite(level) ? std::clamp(level, 0.f, 1.f) : 0; }
 
-void Logic::stopChoosing() {
-    if (choosing_) actions_.push_back({Action::StopChoosing}), choosing_ = false;
+void Logic::assistant(const Assistant::News& n, const Box& at, double now) {
+    advance(now);
+    if (n.troubles != helpTroubles_) helpTroubles_ = n.troubles, helpTrouble_ = n.trouble, short_ = NoteKind::Trouble, shortUntil_ = now + 5;
+    if (n.state != help_.state || n.say != help_.say || n.ask != help_.ask || n.theirs != help_.theirs ||
+        at.l != helpAt_.l || at.t != helpAt_.t || at.r != helpAt_.r || at.b != helpAt_.b) {
+        help_ = n, helpAt_ = at;
+        ++helpAsks_, readUntil_ = 0;   // its buttons are armed anew and its reading time starts anew
+        pressed_ = Control::None;      // and what is held down was for what it said before
+        // Where there is room beside what is ringed, 8 DIP larger all round: the card, else the pill, else the pill all the
+        // same, see-through. Decided here alone, for where it will be at rest, so that nothing flickers.
+        const auto covers = [&](double w, double h) {
+            return at.r > at.l && at.l - 8 < w / 2 && at.r + 8 > -w / 2 && at.t - 8 < Top + h && at.b + 8 > Top;
+        };
+        const bool asks = n.state == Helping::Asking;
+        room_ = (asks || n.state == Helping::Showing) && !covers(LargeW, helpHeight(helpLines(), true, asks)) ? Room::Card
+                : !covers(metrics_.helpSlim, PillH) ? Room::Pill : Room::None;
+    }
+    hover(now);
+    aim();
+}
+
+void Logic::stopChoosing(Control but) {
+    if (choosing_ && but != Control::Key) actions_.push_back({Action::StopChoosing}), choosing_ = false;
+    if (choosingAsk_ && but != Control::AskKey) actions_.push_back({Action::StopChoosingAsk}), choosingAsk_ = false;
 }
 
 void Logic::notice(NoteKind kind, double seconds, double now) {
@@ -421,10 +459,10 @@ void Logic::wheel(int delta, double now, bool touchpad, bool held) {
     bool& away = rang_ ? away_ : tucked_;   // a call is put into the line for as long as it rings, and no longer
     const auto in = [this](const Box& b) { return px_ >= b.l && px_ <= b.r && py_ >= b.t && py_ <= b.b; };
     // while it is hidden, also where the pointer hid it: the pill may be a narrower one by now
-    const bool near = !held && present_ && !off_ && !through_ && !going_ && (in(around()) || (away && in(hid_)));
+    const bool near = !held && present_ && !off_ && !seeThrough() && !going_ && (in(around()) || (away && in(hid_)));
     // in real full screen the wheel is the game's, a call that rings and came out over it aside; the menu has no use for
-    // it, nor has a held time bar
-    if ((full_ && !rang_) || menu_ || pressed_ == Control::Seek || !(inside() || near)) return;
+    // it, nor has a held time bar; under the assistant nothing is tucked away
+    if ((full_ && !rang_) || menu_ || (helped_ && !rang_) || pressed_ == Control::Seek || !(inside() || near)) return;
     if (delta * way_ > 0) {
         steps_ = 0;  // a few steps back inside a turn are forgotten as it runs on
         return;
@@ -448,6 +486,35 @@ void Logic::wheel(int delta, double now, bool touchpad, bool held) {
     aim();
     const Feel f = away ? Tuck : Back;  // not as an island that closes or one that a mouse brings out
     response_ = f.response, damping_ = f.damping, quick_ = away;
+}
+
+void Logic::apiKey(int i, KeyLine l, double now) {
+    advance(now);
+    if (l >= KeyLine::Copy) said_[i] = l, saidUntil_[i] = l == KeyLine::Copy ? now + 4 : Never;
+    else keys_.line[i] = l;
+    dirty_ = true;
+}
+
+void Logic::update(Updating u, double now) {
+    advance(now);
+    if (u == engine_) return;   // no news: what has been put away stays away
+    engine_ = u;
+    row_ = !menu_ && ended(u) ? Updating::Idle : u;
+    dirty_ = true;
+}
+
+KeysPage Logic::page() const {
+    KeysPage p = keys_;
+    for (int i = 0; i < kKeys; ++i)
+        if (said_[i] != KeyLine::None) p.line[i] = said_[i];
+    return p;
+}
+
+void Logic::forgetSaid() {
+    std::fill_n(said_, kKeys, KeyLine::None);
+    std::fill_n(saidUntil_, kKeys, Never);
+    keys_.sure = -1, sureUntil_ = Never;
+    if (ended(row_)) row_ = Updating::Idle;
 }
 
 void Logic::screens(int count, int at, double now) {
@@ -509,7 +576,7 @@ void Logic::pointer(float x, float y, double now, bool real) {
         return inBox(ax, ay, s_[Dx].x - (w + Gap * share()) / 2, top, w, h, std::min(r, h / 2));
     };
     // (with nothing left to show there is nothing to reopen, but the menu always has its choices)
-    const bool back = moved && !through_ && !gone_ && s_[H].x > Closed && (menuLeft_ || music_ != Music::None || anyShown()) &&
+    const bool back = moved && !seeThrough() && !gone_ && s_[H].x > Closed && (menuLeft_ || music_ != Music::None || anyShown()) &&
                       shows(x, y) && !shows(px_, py_);
     px_ = x, py_ = y;
     havePos_ = present_ = true;
@@ -561,7 +628,7 @@ void Logic::pointerGone(double now) {
 }
 
 void Logic::press(float x, float y, double now, bool real) {
-    if (through_) return;
+    if (seeThrough()) return;
     // A press on the island is use of it. A pointer that only lay there as the shape came up under it counts from here as
     // one that has this instant moved onto it. Beside the island, this does nothing.
     if (!hovering_) havePos_ = false, pointer(x, y, now, false);   // false: a press is no move over Allow or Deny
@@ -569,14 +636,24 @@ void Logic::press(float x, float y, double now, bool real) {
     px_ = x, py_ = y;
     havePos_ = present_ = true;
     pressed_ = controlAt(x, y);
-    // Allow and Deny take only a press of the hardware, once armed. Any other press on one is as one on the card; on a
-    // call's two it is nothing at all, as is any press just after a call's card has gone.
-    if (answers(pressed_) && !(real && pressed_ == over_))
-        pressed_ = pressed_ == Control::Allow || pressed_ == Control::Deny ? Control::Body : Control::None;
+    // The pill's Stop while the assistant looks or works is not armed: any press of the hardware on it is a stop.
+    const bool stop = pressed_ == Control::HelpStop && helpWorks();
+    // Allow and Deny, and the assistant's Stop and OK, take only a press of the hardware, once armed. Any other press on
+    // one is as one on the card; on a call's two it is nothing at all, as is any press just after a call's card has gone.
+    if (answers(pressed_) && !(real && (pressed_ == over_ || stop)))
+        pressed_ = pressed_ == Control::Allow || pressed_ == Control::Deny || pressed_ == Control::HelpStop || pressed_ == Control::HelpOk
+                       ? Control::Body : Control::None;
     // A running call's name lies where the lower half of its pill was: until the card has been seen for half a second, a
     // click there was meant for the pill
     if (pressed_ == Control::CallShow && !(t_ >= restedAt_ + .5)) pressed_ = Control::Body;
     if (t_ < deafUntil_) pressed_ = Control::None;
+    // And it stops on the press: with every step the pill changes its width, and the release may find Stop moved on. Not in
+    // the half second after an OK by mouse: Stop stands where the small OK was, and the second half of a double click on
+    // that is nothing at all.
+    if (stop && pressed_ == Control::HelpStop) {
+        if (t_ >= okAt_ + .5) act(pressed_);
+        pressed_ = Control::None;
+    }
     pressedOn_ = sessionAt(pressed_);
     downX_ = x, downY_ = y;
     hover(now);
@@ -597,8 +674,12 @@ void Logic::release(float x, float y, double now, bool real) {
         // a slim click can move the buttons away from under the pointer: that must not count as resting
         if (look == Look::Slim) held_ = true, restDue_ = Never;
         if (look == Look::Large && c != Control::Body) stay_ = true;
-        if (c != Control::Key) stopChoosing();   // another click
+        stopChoosing(c);   // another click
+        const bool paged = keys_.open;
         act(c);
+        // a click anywhere on an entry of the API keys page puts away what it said
+        if (const double i = (y - target_.y - 56) / 54; paged && target_.front == Front::Menu && i >= 0 && i < kKeys)
+            said_[static_cast<int>(i)] = KeyLine::None, saidUntil_[static_cast<int>(i)] = Never;
     }
     pressed_ = Control::None;
     hover(now);
@@ -615,7 +696,7 @@ void Logic::cancel(double now) {
 void Logic::rightClick(float x, float y, bool demo, double now) {
     // Nothing over a call's card: it is scrolled away first. From the line the menu opens, also while it rings, though the
     // pointer there has already called the card out.
-    if (through_ || going_ || pressed_ == Control::Seek || target_.front == Front::Voice ||
+    if (seeThrough() || going_ || pressed_ == Control::Seek || target_.front == Front::Voice || target_.front == Front::Help ||
         (target_.note == NoteKind::Call && target_.look == Look::Large && !(fromStrip_ && y <= 10))) return;
     advance(now);
     px_ = x, py_ = y;
@@ -627,6 +708,7 @@ void Logic::rightClick(float x, float y, bool demo, double now) {
         // (the player is wider), it stays until the pointer moves away.
         openUp();
         menu_ = stay_ = true;
+        keys_.open = false;   // each time on its rows
         if (phoneRings()) overCall_ = true, rang_ = false;   // the card steps aside until the menu has closed
         demo_ = demo;
         heldX_ = x, heldY_ = y;
@@ -640,6 +722,7 @@ void Logic::rightClick(float x, float y, bool demo, double now) {
 // Nothing opens again until the pointer has left, and what waited for the menu is shown.
 void Logic::closeMenu() {
     stopChoosing();
+    forgetSaid();
     menu_ = open_ = stay_ = false;
     suppress_ = hovering_;
     restDue_ = Never;
@@ -654,13 +737,23 @@ void Logic::size(double k, double now) {
     aim();
 }
 
-// Where the controls are once the motion ends; a control counts only while its layer can be seen.
+// Where the controls are once the motion ends; a control counts only while its layer can be seen. The assistant's Stop on
+// its pill is where it is drawn now: every step's sentence sets that pill moving, and a stop does not wait for it.
 Control Logic::controlAt(double x, double y) const {
     const Target& t = target_;
     const auto near = [&](double cx, double cy, double w, double h) { return std::abs(x - cx) <= w / 2 && std::abs(y - cy) <= h / 2; };
     if (t.look == Look::Slim) {
         if (t.split > 0 && s_[Split].x > .16 && std::hypot(x - (t.left + t.w - R + Gap), y - (t.y + R)) <= R) return Control::Circle;
+        if (helpWorks() && layer(Hp).opacity > Seen) {
+            const MenuBox b = stopBox(static_cast<float>(s_[W].x), static_cast<float>(t.extra / 12));
+            if (near(s_[Dx].x - (s_[W].x + Gap * share()) / 2 + b.x + b.w / 2, s_[Y].x + b.y + b.h / 2, b.w, b.h))
+                return Control::HelpStop;
+        }
         if (!inBox(x, y, t.left, t.y, t.w, t.h, R)) return Control::None;
+        if (t.front == Front::Help && help_.state == Helping::Asking && !hearsForHelp() && layer(Hp).opacity > Seen) {
+            const MenuBox b = okBox(static_cast<float>(t.w), static_cast<float>(t.extra / 12));
+            if (near(t.left + b.x + b.w / 2, t.y + b.y + b.h / 2, b.w, b.h)) return Control::HelpOk;
+        }
         if (t.front == Front::Music && layer(Sm).opacity > Seen) {
             const double first = t.left + (t.lyr ? t.w - t.extra - 104 : (t.w - t.extra) / 2 - 40);
             const Control small[] = {Control::Mode, Control::Toggle, Control::Next};
@@ -668,13 +761,22 @@ Control Logic::controlAt(double x, double y) const {
                 if (near(first + 40 * i, t.y + R, 36, 36)) return small[i];
         }
         if (t.front == Front::None && layer(Sn).opacity > Seen) return Control::Spotify;
-        // a finished Claude's pill is its arrow: one click to the conversation
-        if (t.front == Front::Claude && layer(Cl).opacity > Seen && finished()) return Control::Open;
+        // a finished one's OK; beside it the pill is as any other of Claude's
+        if (t.front == Front::Claude && layer(Cl).opacity > Seen && finished()) {
+            const MenuBox b = okBox(static_cast<float>(t.w), static_cast<float>(t.extra / 12));
+            if (near(t.left + b.x + b.w / 2, t.y + b.y + b.h / 2, b.w, b.h)) return Control::Ok;
+        }
         return Control::Body;
     }
     if (t.look != Look::Large || !inBox(x, y, t.left, t.y, t.w, t.h, t.rTop)) return Control::None;
     const double cx = x - t.left, cy = y - t.y;
     const auto at = [&](double bx, double by) { return std::abs(cx - bx) <= 26 && std::abs(cy - by) <= 23; };
+    if (t.front == Front::Help && help_.state == Helping::Asking && layer(Hc).opacity > Seen) {
+        for (const Control c : {Control::HelpStop, Control::HelpOk}) {
+            const MenuBox b = helpBox(c, helpLines());
+            if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return c;
+        }
+    }
     if (t.front == Front::Note && layer(Nl).opacity > Seen) {
         const bool call = t.note == NoteKind::Call;
         if (std::hypot(cx - kNoteMain, cy - kNoteCard / 2) <= 24) return !call ? Control::NoteMain : rang_ ? Control::Decline : Control::CallMute;
@@ -682,7 +784,13 @@ Control Logic::controlAt(double x, double y) const {
         // a running call's logo and name, from the disc's left edge to where the name fades out
         if (call && !rang_ && cx >= 20 && cx <= 270 && std::abs(cy - kNoteCard / 2) <= 24) return Control::CallShow;
     }
-    if (t.front == Front::Menu && layer(Mn).opacity > Seen) {
+    if (t.front == Front::Menu && layer(Mn).opacity > Seen && keys_.open) {
+        const KeysPage p = page();
+        for (int i = static_cast<int>(Control::Back); i <= static_cast<int>(Control::Do3); ++i) {
+            const MenuBox b = keysBox(static_cast<Control>(i), p.line);
+            if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return static_cast<Control>(i);
+        }
+    } else if (t.front == Front::Menu && layer(Mn).opacity > Seen) {
         const Control end = demo_ ? Control::DemoEnd : Control::Quit;
         for (int i = static_cast<int>(Control::Size80); i <= static_cast<int>(end); ++i) {
             const auto c = static_cast<Control>(i);
@@ -709,48 +817,58 @@ Control Logic::controlAt(double x, double y) const {
     if (t.front == Front::Claude && layer(Cg).opacity > Seen) {
         const auto list = shown();
         const CardTop card = list.empty() ? CardTop{} : cardTop(list[0], metrics_.claudeLines);
-        // the arrow; on a finished one the card's whole top part is it, the answer's lines too
-        if ((cx >= LargeW - 68.5 && cx <= LargeW - 23.5 && cy >= 19 && cy <= 64) || (cy < claudeRows(card.lines) && finished()))
+        const auto on = [&](const MenuBox& b) { return cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h; };
+        if (!list.empty() && on(topPin(!card.done))) return Control::Pin;
+        // the arrow; a finished one has none, but OK and Open under its answer
+        if (card.done) {
+            for (const Control c : {Control::Ok, Control::Open})
+                if (on(answerBox(c, card))) return c;
+        } else if (cx >= LargeW - 68.5 && cx <= LargeW - 23.5 && cy >= 19 && cy <= 64)
             return Control::Open;
-        for (const Control c : {Control::Deny, Control::Allow}) {
-            const MenuBox b = answerBox(c, card);
-            if ((c == Control::Allow ? card.allow : card.deny) && cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return c;
-        }
+        for (const Control c : {Control::Deny, Control::Allow})
+            if ((c == Control::Allow ? card.allow : card.deny) && on(answerBox(c, card))) return c;
         // the other sessions, 30 high each, stacked on the card's 14 of bottom padding and above the limits' 30
         const int rows = static_cast<int>(list.size()) - 1;
         for (int i = 0; i < rows; ++i) {
             const double top = t.h - 14 - 30 * (rows - i) - (metrics_.claudeLimit ? 30 : 0);
-            if (cx >= 23.5 && cx <= LargeW - 23.5 && cy >= top && cy < top + 30) return static_cast<Control>(static_cast<int>(Control::Row0) + i);
+            const auto nth = [i](Control first) { return static_cast<Control>(static_cast<int>(first) + i); };
+            if (on(rowPin(static_cast<float>(top)))) return nth(Control::Pin0);
+            if (list[i + 1].state == ClaudeState::Done && on(rowOk(static_cast<float>(top)))) return nth(Control::Ok0);
+            if (cx >= 23.5 && cx <= LargeW - 23.5 && cy >= top && cy < top + 30) return nth(Control::Row0);
         }
     }
     return Control::Body;
 }
 
 std::string Logic::sessionAt(Control c) const {
-    if (c < Control::Open || c > Control::Row3) return {};
+    const int i = whose(c);
+    if (i < 0) return {};
     const auto list = shown();
-    const auto i = static_cast<size_t>(c) - static_cast<size_t>(Control::Open);   // the arrow is [0]'s, Row0 [1]'s
-    return i < list.size() ? list[i].id : std::string();
+    return i < static_cast<int>(list.size()) ? list[i].id : std::string();
 }
 
 void Logic::act(Control c) {
     if (dead(c, hasLyrics_, extras_)) return;
-    // An opened one's green goes and the next finished one is under the same mouse: the second half of a double click
-    // asks for nothing, on the pill as on the card's top part and its rows.
-    if (c >= Control::Open && c <= Control::Row3 && t_ < askedUntil_) return;
+    // A cleared or opened one's green goes and the next finished one is under the same mouse: the second half of a double
+    // click asks for nothing and clears nothing, on the pill as on the card's top part and its rows.
+    if (((c >= Control::Open && c <= Control::Row3) || (c >= Control::Ok && c <= Control::Ok3)) && t_ < askedUntil_) return;
     const auto ask = [this](Action::Kind kind, std::string id = {}) { actions_.push_back({kind, std::move(id)}); };
     const auto sessions = shown();
     // the user is on the way to that session: no alert has to hold the pill any more, but for what else still asks or waits
     // to be opened over a paused song
-    const auto openSession = [&](size_t i) {
-        if (i >= sessions.size()) return;
-        ask(Action::OpenSession, sessions[i].id);
+    // as opening it does, but nothing is asked for: that is all of OK
+    const auto putAway = [&](size_t i) {
         askedUntil_ = t_ + .5;
         for (auto& e : sessions_) {
             if (e.latest.id == sessions[i].id && sessions[i].state == ClaudeState::Done) e.dismissed = true;
             if (!holds(e)) e.takeUntil = e.owed = 0;
         }
         if (forced_ == Front::Claude) forced_ = Front::None;
+    };
+    const auto openSession = [&](size_t i) {
+        if (i >= sessions.size()) return;
+        ask(Action::OpenSession, sessions[i].id);
+        putAway(i);
     };
     const auto getOutOfTheWay = [this] {
         open_ = false;
@@ -812,6 +930,9 @@ void Logic::act(Control c) {
                     if (forced_ == Front::Claude) forced_ = Front::None;   // an earlier choice of Claude's would keep it out
                     if (anyShown()) round_ = target_.note, target_.sign = Sign::None;   // Claude is next, then the note again
                 }
+                // with a pin on screen the song is not back by itself
+                if (target_.cover && std::any_of(sessions.begin(), sessions.end(), [](const Session& s) { return s.pinned; }))
+                    forced_ = Front::Music;
                 if (target_.note == NoteKind::Meeting) meetingPill_ = 0;
                 chosen_ = NoteKind::None;
                 target_.front = target_.cover ? Front::Music : Front::Claude;   // the note's pill does not hold against it
@@ -824,8 +945,19 @@ void Logic::act(Control c) {
             // the circle stays where it is until the pointer leaves, so a second click swaps back
             if (hovering_ && !anchored_) anchored_ = true, anchorX_ = s_[Dx].x + (s_[W].x + Gap * share()) / 2 - R;
             break;
+        case Control::HelpStop: case Control::HelpOk:
+            ask(c == Control::HelpOk ? Action::HelpOk : Action::HelpStop);
+            if (c == Control::HelpOk) okAt_ = t_;
+            over_ = Control::None;   // the next click needs its own move
+            break;
         case Control::Body:
             if (target_.front == Front::Voice) { ask(Action::Finish); break; }
+            if (target_.front == Front::Help) {
+                // hands-free, a click ends the listening as on a dictation's wave; an answer or a step is put away by one
+                if (hearsForHelp()) ask(Action::Finish);
+                else if (help_.state == Helping::Showing) ask(Action::HelpStop);
+                break;
+            }
             // a running call's pill opens its card; the card, a connecting pill and an ended one do nothing
             if (target_.note == NoteKind::Call) {
                 if (target_.look == Look::Slim && opens(target_.note)) openUp();
@@ -852,6 +984,25 @@ void Logic::act(Control c) {
             }
             break;
         case Control::Open: openSession(0), getOutOfTheWay(); break;
+        case Control::Ok: case Control::Ok0: case Control::Ok1: case Control::Ok2: case Control::Ok3: {
+            const auto i = static_cast<size_t>(whose(c));
+            if (i >= sessions.size()) break;
+            putAway(i);
+            over_ = Control::None;   // the next click needs its own move
+            if (anyShown()) break;
+            // none left: the card closes, and with no song the empty pill is not left under the mouse for the next click
+            if (music_ == Music::None) leave(t_);
+            else if (target_.look == Look::Large) getOutOfTheWay();
+            break;
+        }
+        case Control::Pin: case Control::Pin0: case Control::Pin1: case Control::Pin2: case Control::Pin3: {
+            const auto i = static_cast<size_t>(whose(c));
+            if (i >= sessions.size()) break;
+            pinned_ = sessions[i].pinned ? std::string() : sessions[i].id;
+            over_ = Control::None;
+            if (!pinned_.empty() && forced_ == Front::Music) forced_ = Front::None;   // chosen before the pin: it gives way
+            break;
+        }
         case Control::Row0: case Control::Row1: case Control::Row2: case Control::Row3:
             openSession(static_cast<size_t>(c) - static_cast<size_t>(Control::Row0) + 1);
             break;
@@ -902,10 +1053,37 @@ void Logic::act(Control c) {
             aim();
             response_ = Tuck.response, damping_ = Tuck.damping, quick_ = true;
             break;
-        case Control::Key:   // the menu stays: it says "Press a key"
-            if (choosing_) stopChoosing();
-            else choosing_ = true, ask(Action::ChooseKey);
+        case Control::Key: case Control::AskKey: {   // the menu stays: it says "Press a key"
+            const bool talk = c == Control::Key;
+            bool& on = talk ? choosing_ : choosingAsk_;
+            if (on) stopChoosing();
+            else on = true, ask(talk ? Action::ChooseKey : Action::ChooseAskKey);
             break;
+        }
+        case Control::ApiKeys: keys_.open = true; break;   // the card stays, with its other page
+        case Control::CheckUpdates:   // the card stays, and the row says what becomes of it
+            if (row_ == Updating::Checking || row_ == Updating::Getting || row_ == Updating::Ready) break;   // under way
+            engine_ = row_ = Updating::Checking;
+            if (demo_) demoDone_ = t_ + 1;
+            else ask(Action::CheckUpdate);
+            break;
+        case Control::Back: keys_.open = false; break;
+        case Control::Get0: case Control::Get1: case Control::Get2: case Control::Get3:
+            ask(Action::GetKey);
+            actions_.back().request = static_cast<unsigned>(c) - static_cast<unsigned>(Control::Get0);
+            closeMenu();   // the browser comes
+            break;
+        case Control::Do0: case Control::Do1: case Control::Do2: case Control::Do3: {
+            const int i = static_cast<int>(c) - static_cast<int>(Control::Do0);
+            if (!hasRemove(page().line[i])) ask(Action::PasteKey);
+            else if (keys_.sure != i) {   // the first click only asks "Sure?", for 3 s
+                keys_.sure = i, sureUntil_ = t_ + 3;
+                break;
+            } else if (t_ < sureUntil_ - 2.5) break;   // a double click's second half: it counts from .5 s on
+            else ask(Action::RemoveKey), keys_.sure = -1, sureUntil_ = Never;
+            actions_.back().request = static_cast<unsigned>(i);
+            break;
+        }
         case Control::None: break;
         default:  // the menu's: a size and the switch leave it open, the rest closes it
             actions_.push_back({Action::Menu, {}, c});
@@ -919,7 +1097,7 @@ void Logic::act(Control c) {
 // ---------------------------------------------------------------- the pointer
 
 bool Logic::inside() const {
-    if (!present_ || (off_ && !menu_) || through_ || going_) return false;
+    if (!present_ || (off_ && !menu_) || seeThrough() || going_) return false;
     const Target& t = target_;
     double x = px_, y = py_, ax = std::abs(x);
     if (t.look == Look::Strip && ax <= 80 && y >= 0 && y <= 10) return true;
@@ -932,11 +1110,11 @@ bool Logic::inside() const {
 
 bool Logic::canOpen() const {
     if (open_ || suppress_ || held_ || pressed_ != Control::None || t_ < deafUntil_) return false;
-    // the empty pill, WhatsApp's and the wave's never grow
-    if (target_.front == Front::None || target_.front == Front::Chat || target_.front == Front::Voice) return false;
+    // the empty pill, WhatsApp's, the wave's and the assistant's never grow under the mouse
+    if (target_.front == Front::None || target_.front == Front::Chat || target_.front == Front::Voice || target_.front == Front::Help)
+        return false;
     if (target_.front == Front::Note && !opens(target_.note)) return false;
-    Control c = controlAt(px_, py_);
-    if (c == Control::Open && finished()) c = Control::Body;  // a finished one's arrow is all over it: resting there opens
+    const Control c = controlAt(px_, py_);
     // Claude's pill opens from anywhere on it, not from the song's circle beside it or the gap before that
     if ((target_.front == Front::Claude || target_.front == Front::Note) && s_[H].x <= Closed) return c == Control::Body;
     return c == Control::None || c == Control::Body;  // resting on a button never opens
@@ -964,6 +1142,7 @@ void Logic::openUp() {
 
 void Logic::leave(double now) {
     stopChoosing();
+    if (menu_) forgetSaid();
     menuLeft_ = menu_;
     menu_ = hovering_ = open_ = suppress_ = fromStrip_ = held_ = stay_ = anchored_ = false;
     leaveDue_ = restDue_ = Never;
@@ -981,7 +1160,8 @@ void Logic::light(double now) {
     const Control c = t_ < deafUntil_ ? Control::None : held ? pressed_ : on ? controlAt(px_, py_) : Control::None;
     // the bare island is no button, and nor is one while a click on it does nothing
     // nor a call's logo and name: the two buttons would step back for it
-    if (c != Control::None && c != Control::Body && c != Control::CallShow && !dead(c, hasLyrics_, extras_) && (!answers(c) || c == over_))
+    if (c != Control::None && c != Control::Body && c != Control::CallShow && !dead(c, hasLyrics_, extras_) &&
+        (!answers(c) || c == over_ || (c == Control::HelpStop && helpWorks())))
         lit_ = c, unlitAt_ = Never;
     else if (lit_ != Control::None) {
         unlitAt_ = std::min(unlitAt_, now + .15);  // counted from where it left the button
@@ -1018,7 +1198,9 @@ bool Logic::finished() const {
     return !s.empty() && s[0].state == ClaudeState::Done;
 }
 
-std::vector<Session> Logic::shown() const {
+std::vector<Session> Logic::shown() const { return ordered(target_.look == Look::Large && target_.front == Front::Claude); }
+
+std::vector<Session> Logic::ordered(bool card) const {
     std::vector<Session> out;
     for (const auto& e : sessions_)
         if (const Session* s = onScreen(e)) out.push_back(*s);
@@ -1026,6 +1208,13 @@ std::vector<Session> Logic::shown() const {
         if (rank(a.state) != rank(b.state)) return rank(a.state) < rank(b.state);
         return a.state == ClaudeState::Needs ? a.since < b.since : a.since > b.since;
     });
+    // The pinned one is on top, but on the card one that asks goes before it: only the top has Deny and Allow.
+    const auto pin = std::find_if(out.begin(), out.end(), [this](const Session& s) { return s.id == pinned_; });
+    if (pin != out.end()) {
+        pin->pinned = true;
+        const bool behind = card && out[0].state == ClaudeState::Needs && pin->state != ClaudeState::Needs;
+        std::rotate(out.begin() + behind, pin, pin + 1);
+    }
     // the open Claude card keeps the order it has, newcomers go to the end
     const auto place = [this](const Session& s) { return std::find(kept_.begin(), kept_.end(), s.id) - kept_.begin(); };
     stableSort(out, [&](const Session& a, const Session& b) { return place(a) < place(b); });
@@ -1036,7 +1225,7 @@ std::vector<Session> Logic::shown() const {
 void Logic::aim() {
     // A dictation's wave that had the pill gives it back: what waited has it now. Under the mouse it goes into the line,
     // not to whatever comes there.
-    const bool voice = dictating_ != Dictating::No && !off_ && !going_;
+    const bool voice = dictating_ != Dictating::No && !forHelp_ && !off_ && !going_;   // the assistant's listening is its own
     if (waveMain_ && !voice && !rang_) {
         waveMain_ = false;
         pressed_ = Control::None;
@@ -1055,12 +1244,22 @@ void Logic::aim() {
         if (!ringing) {
             pressed_ = Control::None;
             if (target_.look == Look::Large) deafUntil_ = t_ + .5;
-        } else
-            for (auto& e : sessions_)
-                if (e.takeUntil != 0 && e.takeUntil != Never) e.owed = std::max({e.owed, .3, e.takeUntil - t_}), e.takeUntil = 0;
+        } else keepTurns();
         leave(t_);   // and as it goes, turn() in here gives the seconds back
         menuLeft_ = false;
         rang_ = ringing;
+    }
+    // The assistant, from the first word of a question until it is over: as it comes an open card or the menu closes and
+    // Claude's seconds are kept, as for a ringing call. As it goes, what comes under the mouse takes no click meant for it.
+    if (const bool help = helping(); help != helped_) {
+        helped_ = help;
+        pressed_ = Control::None;
+        if (help) {
+            keepTurns();
+            leave(t_);
+            menuLeft_ = false;
+        } else if (hovering_ && !rang_) leave(t_), deafUntil_ = t_ + .5;
+        else turn(t_);
     }
     Target t;
     const bool claudeOn = anyShown();
@@ -1083,10 +1282,13 @@ void Logic::aim() {
     if (off_ || onlyTheLine()) short_ = NoteKind::None;   // only the line there: nothing, and nothing late
     // A question goes before a finish, in the pill and in time: while one is on screen only a question's takeover counts
     const bool question = asked();
-    const bool take = std::any_of(sessions_.begin(), sessions_.end(), [question](const Tracked& e) {
-        return e.takeUntil != 0 && (!question || e.latest.state == ClaudeState::Needs);
+    // A pinned one on screen has the pill, over a playing song too, and no other's alert takes anything
+    const bool pinOn = std::any_of(sessions_.begin(), sessions_.end(),
+                                   [this](const Tracked& e) { return e.latest.id == pinned_ && onScreen(e); });
+    const bool take = std::any_of(sessions_.begin(), sessions_.end(), [&](const Tracked& e) {
+        return e.takeUntil != 0 && (pinOn ? e.latest.id == pinned_ : !question || e.latest.state == ClaudeState::Needs);
     });
-    t.front = claudeOn && (take || !musicOn || expired) ? Front::Claude : musicOn ? Front::Music : Front::None;
+    t.front = claudeOn && (take || pinOn || !musicOn || expired) ? Front::Claude : musicOn ? Front::Music : Front::None;
     if (forced_ == Front::Claude && claudeOn) t.front = Front::Claude;
     if (forced_ == Front::Music && musicOn && !take) t.front = Front::Music;  // a new alert still has its turn
     // the open Claude card stays: a player in its place would take a click meant for a session
@@ -1136,8 +1338,9 @@ void Logic::aim() {
     if (talk && (!aside_ || call_.stage == CallStage::Ended)) t.front = Front::Note, t.note = NoteKind::Call;
     // The wave has the pill with nothing else on and where only the line shows, and keeps it: what starts meanwhile waits.
     // Else it has the circle, below.
-    if (voice && (waveMain_ || t.front == Front::None || onlyTheLine())) t.front = Front::Voice;
+    if (voice && (waveMain_ || t.front == Front::None || onlyTheLine() || helped_)) t.front = Front::Voice;
     if (menu_) t.front = Front::Menu;  // over all of that: while it is open nothing else takes the island
+    if (helped_ && t.front != Front::Voice) t.front = Front::Help;   // the assistant, also from the line; a dictation's wave has its turn
     if (ringing) t.front = Front::Note, t.note = NoteKind::Call;   // and a call over everything
     else waveMain_ = t.front == Front::Voice;
     if (t.front != Front::Note) t.note = NoteKind::None;
@@ -1147,23 +1350,39 @@ void Logic::aim() {
         return e.latest.state == ClaudeState::Done && e.takeUntil != 0 && e.takeUntil != Never;
     });
     const bool borrows = (target_.front == Front::Chat || (!open_ && !onPill && !onCircle && pressed_ == Control::None)) &&
-                         !menu_ && !(t.front == Front::Claude && (question || finish)) && t.note != NoteKind::Call && !isShort(t.note) &&
+                         !menu_ && !helped_ && !(t.front == Front::Claude && (question || finish)) && t.note != NoteKind::Call && !isShort(t.note) &&
                          !(t.note == NoteKind::Meeting && meetingPill_ != 0);
     if (chatUntil_ != 0 && borrows) t.front = Front::Chat, t.note = NoteKind::None;
     if (t.front == Front::Claude && target_.front != Front::Claude) restDue_ = Never;  // taking the pill under a mouse is no move onto it
     // nothing left to open: what comes later does not open by itself
-    if (t.front == Front::None || t.front == Front::Chat || t.front == Front::Voice || (t.front == Front::Note && !opens(t.note))) open_ = false;
+    if (t.front == Front::None || t.front == Front::Chat || t.front == Front::Voice || t.front == Front::Help ||
+        (t.front == Front::Note && !opens(t.note)))
+        open_ = false;
+    // the assistant has words to show once it has heard; its card only where there is room for them
+    const bool words = t.front == Front::Help && !hearsForHelp();
+    // and with no room for its pill either it is see-through, as with Ctrl, and not in use: what is ringed lies under it, and
+    // a click, the owner's or its own, has to reach that
+    const bool through = words && room_ == Room::None;
+    if (through && !helpThrough_) leave(t_);
+    helpThrough_ = through;
+    // an answer is read from when it is seen: 6 s and .05 for each letter
+    if (!(words && help_.state == Helping::Showing && helpAt_.r <= helpAt_.l)) {
+        if (readUntil_ != Never) readUntil_ = 0;
+    } else if (readUntil_ == 0) readUntil_ = t_ + 6 + .05 * help_.say.size();
     const bool resting = onlyTheLine() || (!musicOn && !claudeOn && chatUntil_ == 0 && short_ == NoteKind::None && timerTotal_ == 0 &&
                                            chosen_ == NoteKind::None && meetingPill_ == 0 && shotPill_ == 0 && !talk);
     t.look = ringing ? (going_ || (away_ && !hovering_) ? Look::Strip : Look::Large)
-             : menu_ ? Look::Large : off_ || going_ ? Look::Strip : t.front == Front::Voice ? Look::Slim : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
+             : menu_ ? Look::Large : off_ || going_ ? Look::Strip : words && room_ == Room::Card ? Look::Large
+             : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
     // a hold on the time bar ends, without a jump, where the card loses the bar
     if (pressed_ == Control::Seek && !(t.look == Look::Large && t.front == Front::Music && seekable(extras_, dur_))) pressed_ = Control::None;
 
     // the dot of the microphone or the camera makes a slim pill 12 wider at its right end
     const double extra = (mic_ || camera_) && !off_ ? 12 : 0;
-    const double slim = extra + (t.front == Front::Claude ? metrics_.claudeSlim
+    const double slim = extra + (words ? metrics_.helpSlim : t.front == Front::Help ? 193
+                                 : t.note == NoteKind::Trouble && helpTrouble_ != HelpTrouble::None ? 230
+                                 : t.front == Front::Claude ? metrics_.claudeSlim
                                  : t.front == Front::Chat ? metrics_.chatSlim
                                  : t.front == Front::None || t.note == NoteKind::Power ? 125
                                  : t.lyr ? std::clamp(std::ceil(metrics_.widestLine) + 42.8 + 8 + 122, 193.0, 420.0)
@@ -1207,13 +1426,13 @@ void Logic::aim() {
     if (onCircle || (onPill && !(musicOn && claudeOn))) t.sign = target_.gap > 0 ? target_.sign : Sign::None;  // gap 0: there is none
     if (t.sign == Sign::Call && !put) t.sign = Sign::None;   // there too: a call that is over is on no circle
     // The wave on the circle, whatever that showed, and where there was none it comes out. Under the mouse it goes as any.
-    if (t.front == Front::Voice) t.sign = Sign::None;
+    if (t.front == Front::Voice || t.front == Front::Help) t.sign = Sign::None;
     else if (voice) t.sign = Sign::Voice;
     // Beside a short note there is no circle. A lasting one with nothing else on has one for a second thing that waits.
     const bool stays = (onPill || onCircle) && target_.gap > 0;    // and under the mouse none goes
     const bool two = t.sign == Sign::Voice ||
                      (t.front == Front::Note ? !isShort(t.note) && (beside || (t.alone ? t.sign != Sign::None : stays))
-                                             : t.front != Front::Chat && t.front != Front::Voice && (musicOn || claudeOn) &&
+                                             : t.front != Front::Chat && t.front != Front::Voice && t.front != Front::Help && (musicOn || claudeOn) &&
                                                    ((musicOn && claudeOn) || t.sign != Sign::None));
     t.gap = two ? Gap : 0;
     t.pillL = -(slim + t.gap) / 2;
@@ -1222,7 +1441,8 @@ void Logic::aim() {
     if (t.look == Look::Strip) t.h = t.rBottom = 4 / size_;  // the line is 4 px high at every size
     if (t.look == Look::Large) {
         t.w = menu_ ? kMenuWidth : LargeW;
-        t.h = menu_ ? menuHeight(demo_, screens_ > 1)
+        t.h = menu_ ? (keys_.open ? kKeysHeight : menuHeight(demo_, screens_ > 1))
+              : t.front == Front::Help ? helpHeight(helpLines(), help_.state == Helping::Asking || helpAt_.r > helpAt_.l, help_.state == Helping::Asking)
               : t.front == Front::Note ? kNoteCard
               : t.front == Front::Claude ? metrics_.claudeLarge : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
@@ -1254,7 +1474,7 @@ void Logic::aim() {
     // The Claude card lasts until it has closed: for as long as moving back can reopen it, it keeps its rows.
     std::vector<std::string> kept;
     if ((t.look == Look::Large && t.front == Front::Claude) || (!kept_.empty() && s_[H].x > Closed))
-        for (const Session& s : shown()) kept.push_back(s.id);
+        for (const Session& s : ordered(true)) kept.push_back(s.id);
     kept_ = std::move(kept);
     target_ = t;
     const double to[] = {t.w, t.h, t.rTop, t.rBottom, t.y, t.p, t.lyr ? 1.0 : 0, t.lyr ? 1.0 : 0, t.split, offset};
@@ -1265,7 +1485,15 @@ void Logic::aim() {
 
 bool Logic::opens(NoteKind kind) const { return hasCard(kind) || (kind == NoteKind::Call && talks() && call_.stage == CallStage::Runs); }
 
+// What waits for a turn that would run out unseen: its seconds are kept for later
+void Logic::keepTurns() {
+    for (auto& e : sessions_)
+        if (e.takeUntil != 0 && e.takeUntil != Never) e.owed = std::max({e.owed, .3, e.takeUntil - t_}), e.takeUntil = 0;
+}
+
 Logic::Buttons Logic::buttons() const {
+    if (target_.front == Front::Help)   // on its card as on its pill
+        return help_.state == Helping::Asking && !hearsForHelp() ? Buttons{helpAsks_, {}, helpLines(), false, 3} : Buttons{};
     if (target_.look != Look::Large) return {};
     if (target_.note == NoteKind::Call) return {call_.id, {}, 0, false, rang_ ? 1 : 2};
     if (target_.front != Front::Claude) return {};
@@ -1287,7 +1515,7 @@ Logic::Buttons Logic::buttons() const {
 void Logic::arm() {
     const Buttons b = buttons();
     if (answers(pressed_) ? !(b == rested_) : sessionAt(pressed_) != pressedOn_) pressed_ = Control::None;
-    const bool there = b.request != 0 && (b.call ? layer(Nl).opacity > Seen : !moving());
+    const bool there = b.request != 0 && (b.call == 1 || b.call == 2 ? layer(Nl).opacity > Seen : !moving());
     if (there && restedAt_ != Never && b == rested_) return;
     rested_ = b;
     restedAt_ = there ? t_ : Never;
@@ -1297,7 +1525,8 @@ void Logic::arm() {
 // ---------------------------------------------------------------- time and motion
 
 double Logic::due() const {
-    double d = std::min({restDue_, leaveDue_, repeatAt_, chatAt_, timerEnd_, meetingAt_});
+    double d = std::min({restDue_, leaveDue_, repeatAt_, chatAt_, timerEnd_, meetingAt_, sureUntil_, demoDone_});
+    for (const double at : saidUntil_) d = std::min(d, at);
     if (!hovering_)   // nothing expires under the pointer
         for (const double at : {meetingPill_, meetingUntil_, shotPill_, shotUntil_})
             if (at != 0) d = std::min(d, at);
@@ -1305,6 +1534,7 @@ double Logic::due() const {
     if (chatUntil_ != 0 && !(hovering_ && target_.front == Front::Chat)) d = std::min(d, chatUntil_);   // as a short note
     if (short_ != NoteKind::None && !(hovering_ && shortOut())) d = std::min(d, shortUntil_);   // one that only waits lapses anyway
     if (talks() && call_.stage == CallStage::Ended) d = std::min(d, overAt_ + 2);   // under the mouse too
+    if (!hovering_ && readUntil_ != 0) d = std::min(d, readUntil_);
     for (const auto& e : sessions_) {
         d = std::min(d, e.revealAt);
         if (!hovering_ && e.takeUntil != 0) d = std::min(d, e.takeUntil);  // nothing expires under the pointer
@@ -1314,6 +1544,11 @@ double Logic::due() const {
 
 void Logic::fire(double now) {
     if (now >= restDue_) { restDue_ = Never; openUp(); }
+    // "Sure?" and "Copy the key first" have had their time, under the mouse too
+    if (now >= sureUntil_) keys_.sure = -1, sureUntil_ = Never;
+    for (int i = 0; i < kKeys; ++i)
+        if (now >= saidUntil_[i]) said_[i] = KeyLine::None, saidUntil_[i] = Never;
+    if (now >= demoDone_) demoDone_ = Never, engine_ = Updating::UpToDate, row_ = menu_ ? engine_ : Updating::Idle;
     if (now >= leaveDue_) leave(now);
     if (!hovering_ && linger_ != 0 && now >= linger_) linger_ = 0;
     if (now >= chatAt_) chatAt_ = Never, chatUntil_ = now + 5;
@@ -1338,6 +1573,8 @@ void Logic::fire(double now) {
         if (!off_) actions_.push_back({Action::Ring}), sparkAt_ = now, repeatAt_ = now + Again;
     }
     if (now >= repeatAt_) sparkAt_ = repeatAt_, repeatAt_ += Again;  // only light: nothing else moves or restarts
+    // an answer that has been read; the mouse on it keeps it
+    if (!hovering_ && readUntil_ != 0 && now >= readUntil_) actions_.push_back({Action::HelpStop}), readUntil_ = Never;
     for (auto& e : sessions_) {
         if (now >= e.revealAt) reveal(e, now);
         if (!hovering_ && e.takeUntil != 0 && now >= e.takeUntil) e.takeUntil = holds(e) ? Never : 0;
@@ -1372,6 +1609,8 @@ bool Logic::wanted(int ramp) const {
         case Cl: return look == Look::Slim && front == Front::Claude;
         case Sn: return look == Look::Slim && front == Front::None;
         case Vo: return look == Look::Slim && front == Front::Voice;
+        case Hp: return look == Look::Slim && front == Front::Help;
+        case Hc: return look == Look::Large && front == Front::Help;
         case Nt: return look == Look::Slim && front == Front::Note;
         case Nl: return look == Look::Large && front == Front::Note;
         case Dt: return (mic_ || camera_ || (look == Look::Strip && live())) && !off_;   // in every look, also on the line
@@ -1397,8 +1636,9 @@ bool Logic::blueSeen() const {
     if (target_.look == Look::Strip || list.empty()) return false;
     if (target_.look == Look::Large)  // the card has every session, the player and the menu none
         return target_.front == Front::Claude && std::any_of(list.begin(), list.end(), works);
-    // slim: the word on Claude's pill, or the ring beside a song
-    return works(list[0]) && (target_.front == Front::Claude || (target_.split > 0 && target_.sign == Sign::None && !target_.cover));
+    // slim: the word on Claude's pill, or the ring beside a song, which says the most urgent of all
+    if (target_.front == Front::Claude) return works(list[0]);
+    return urgent(list) == ClaudeState::Working && target_.split > 0 && target_.sign == Sign::None && !target_.cover;
 }
 
 bool Logic::moving() const {
@@ -1526,7 +1766,7 @@ double Logic::share() const {
 Layer Logic::layer(int ramp) const {
     const double r = ramp_[ramp];
     if (reduced_) return {static_cast<float>(std::min(1.0, r / Reduced.full)), 0};
-    if (ramp == Lg || ramp == Cg || ramp == Mn || ramp == Nl) {
+    if (ramp == Lg || ramp == Cg || ramp == Mn || ramp == Nl || ramp == Hc) {
         const double at = ramp == Nl ? r + Sooner : r;
         return {static_cast<float>(curve(at, {{200, 0}, {270, .8}, {370, .9}, {430, 1}})),
                 static_cast<float>(curve(at, {{200, 10}, {270, 3}, {330, 1.2}, {430, 0}}))};
@@ -1576,6 +1816,8 @@ const Frame& Logic::step(double now) {
     f.largeMusic = layer(Lg);
     f.largeClaude = layer(Cg);
     f.largeMenu = layer(Mn);
+    f.keys = page();
+    f.update = row_;
     f.slimMusic = layer(Sm);
     f.slimClaude = layer(Cl);
     f.slimNone = layer(Sn);
@@ -1589,6 +1831,10 @@ const Frame& Logic::step(double now) {
     f.slimVoice = layer(Vo);
     for (int i = 0; i < kVoice; ++i) f.voice[i] = static_cast<float>(voice_[i]);
     f.trouble = trouble_;
+    f.helpTrouble = helpTrouble_;
+    if (target_.front == Front::Help) f.helping = hearsForHelp() ? Helping::No : help_.state;   // as note: it stays while seen
+    f.slimHelp = layer(Hp);
+    f.largeHelp = layer(Hc);
     f.slimNote = layer(Nt);
     f.largeNote = layer(Nl);
     f.dot = static_cast<float>(std::min(1.0, ramp_[Dt] / (reduced_ ? Reduced : Rates[Dt]).full));
@@ -1637,6 +1883,9 @@ double Logic::nextWake(double now) const {
     double d = std::min(due(), unlitAt_);  // not a timer of advance(): step() alone looks at it
     if (now < deafUntil_) d = std::min(d, deafUntil_);  // nor this: a button under a still mouse lights then
     if (waveVisible() || voiceLive()) d = std::min(d, now + 1.0 / 30);
+    // "Looking" and "Clicking" pulsate as what is blue does
+    if (!reduced_ && target_.front == Front::Help && !hearsForHelp() && (help_.state == Helping::Looking || help_.state == Helping::Doing))
+        d = std::min(d, now + 1.0 / 15);
     if (!reduced_ && blueSeen()) d = std::min(d, now + 1.0 / 15);  // the pulse, which needs no more
     if (showing_ && metrics_.title > TitleRoom) {
         const double phase = std::fmod(now - marqueeFrom_, TitleWait + (metrics_.title + TitleGap) / TitleSpeed);

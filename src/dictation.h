@@ -13,10 +13,13 @@ enum class Trouble { None, NoKey, KeyRefused, Limit, Offline, NoMicrophone, Micr
 // The talk key's rules, and the choosing of it: a key's events and the time go in, what is to be done comes out. It has
 // no hook and no clock of its own.
 struct TalkKey {
-    enum Do { Nothing, Begin, Send, Drop, Chosen };   // listen; stop and send; stop and forget; the choosing is over
+    // listen; stop and send; stop and forget; the choosing is over; the assistant's: forget it, it was a tap; Esc, its own
+    enum Do { Nothing, Begin, Send, Drop, Chosen, Tapped, Escaped };
     std::function<bool(int)> held;                    // is that key down, as Windows has it: a swallowed key never is
     std::vector<int> keys;                            // virtual keys of the talk key; empty: off
+    const std::vector<int>* other = nullptr;          // the other talk key's keys: the same cannot be both
     bool choosing = false;
+    bool attending = false;                           // the assistant's, while a question is open: a tap and Esc are its own
 
     Do key(int vk, bool down, double now, bool& swallow);   // a real key went down (or repeats), or up
     Do tick(double now);                              // every 0.1 s or so while listening
@@ -46,12 +49,21 @@ struct DictationSetup {
 
 class Dictation {
 public:
+    // The assistant's side of the keys. Called from its threads. In here because
+    // signals.cpp has an Ears of its own.
+    struct Ears {
+        std::function<void(std::wstring)> asked;      // what was said with the assistant's key
+        std::function<void()> tapped, escaped;        // that key tapped, Esc: only while attend(true)
+    };
     struct News {
         Dictating state = Dictating::No;
         unsigned troubles = 0; Trouble trouble = Trouble::None;   // one more each time something went wrong, and what
         std::vector<int> keys; bool choosing = false;             // virtual keys of the talk key, empty: off
+        std::vector<int> askKeys; bool choosingAsk = false;       // the assistant's key
+        bool forAssistant = false;                                // this listening is
     };
-    explicit Dictation(std::function<void()> changed, DictationSetup setup = {});   // called from its threads; the island posts itself a message
+    // called from its threads; the island posts itself a message
+    explicit Dictation(std::function<void()> changed, DictationSetup setup = {}, Ears ears = {});
     ~Dictation();                                          // within 0.5 s, whatever the network does
     News now() const;
     float level() const;                                   // 0..1, the voice of the last 1/30 s
@@ -59,6 +71,9 @@ public:
     void allow(bool on);                                   // false while the island is paused: no hook, nothing begins
     void choose(bool on);                                  // the next keys pressed become the talk key
     void finish();                                         // as if the key were let go: a click on the wave
+    void useAsk(std::vector<int> keys);                    // the assistant's key, a second one in the same hook
+    void chooseAsk(bool on);
+    void attend(bool on);                                  // the assistant has a question open
 
 private:
     struct Impl;

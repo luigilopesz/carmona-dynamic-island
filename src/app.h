@@ -1,13 +1,15 @@
 // The island: its two windows, the logic, the renderer, what it shows (Spotify with its sound, lyrics and "+", the
 // Claude sessions and their questions, WhatsApp's news, the charger, headphones, microphone and camera, screenshots and
-// meetings, or with --demo the made-up ones), the dictation, the big pointer, what the right-click menu does and the loop. It joins them;
-// what to show and when is the logic's business.
+// meetings, or with --demo the made-up ones), the dictation, the assistant, the big pointer, what the right-click menu
+// does and the loop. It joins them; what to show and when is the logic's business.
 #pragma once
 #include "asks.h"
+#include "assistant.h"
 #include "calls.h"
 #include "claude.h"
 #include "demo.h"
 #include "dictation.h"
+#include "keys.h"
 #include "library.h"
 #include "logic.h"
 #include "lyrics.h"
@@ -18,6 +20,7 @@
 #include "signals.h"
 #include "sound.h"
 #include "spotify.h"
+#include "update.h"
 #include "whatsapp.h"
 #include "window.h"
 #include <windows.h>
@@ -41,12 +44,14 @@ enum class Command : UINT {
 };
 
 double seconds();      // the one clock: logic, sessions and renderer
-bool claimIsland();    // false: an island is running already
+// Held until it is closed or the process ends; null: an island is running already, also after `wait` ms of asking again.
+HANDLE claimIsland(unsigned wait = 0);
 
-// What is remembered from one run to the next: <folder>\settings.txt, four lines. Missing or rubbish: 100 %, wave,
-// Windows' main monitor and no talk key. The third line, the chosen monitor's name, is there once one was chosen; it is
-// empty where only the fourth is: the dictation's talk key, its virtual keys with spaces between.
-struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys; };
+// What is remembered from one run to the next: <folder>\settings.txt, five lines. Missing or rubbish: 100 %, wave,
+// Windows' main monitor, no talk key and no assistant key. The third line, the chosen monitor's name, is there once one
+// was chosen; it is empty where only a later one is: the dictation's talk key, its virtual keys with spaces between, and
+// in the fifth the assistant's likewise.
+struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys, askKeys; };
 Prefs readPrefs(const std::filesystem::path& folder);
 
 struct App {
@@ -76,6 +81,11 @@ struct App {
     std::function<void(unsigned, CallDo)> pressCall;         // the owner's click on a button of its card
     std::function<void(bool)> restCalls;                     // the island is paused: WhatsApp's window is its own, and comes back
     std::function<void(bool)> allowPointer;                  // the big pointer on or off; empty: there is none
+    std::function<void(const wchar_t*)> openPage;            // the API keys page's Get: in the browser
+    std::function<void(int)> anew;                           // Spotify's Client ID (2) or the calendar's address (3) changed
+    std::function<void()> checkUpdate;                       // the menu's update row, clicked
+    std::filesystem::path self;                              // this program's file as it was at the start: what an update replaces
+    bool updated = false;                                    // a newer one is in its place: the island quits, and main starts it
     Content content;                 // what is drawn
     Metrics metrics;                 // what the logic was last told about it
     // Whether Windows starts the island, and the only way it is changed: the owner's click. The live test puts its own
@@ -97,6 +107,7 @@ struct App {
     bool lyrics = false;             // the wave/lyrics choice: the logic only says that it was changed
     std::wstring monitor;            // the chosen monitor's name; empty: never chosen
     std::vector<int> talkKeys;       // the dictation's talk key as settings.txt has it
+    std::vector<int> askKeys;        // and the assistant's
     Dictating dictating = Dictating::No;   // as last told
     double drawAt = 0, pollAt = 0;
     std::vector<Session> told;       // the sessions as the logic was last told of them
@@ -129,7 +140,10 @@ struct App {
     std::unique_ptr<Meetings> meetings;
     std::unique_ptr<Asks> asks;
     std::unique_ptr<Calls> calls;
-    std::unique_ptr<Dictation> dictation;   // only the real program's; else demo.dictation stands for it
+    std::unique_ptr<Keys> apiKeys;   // the API keys page's; none: all of it is made up, and nothing on the PC is touched
+    std::unique_ptr<Update> updater;   // made at the first click on the menu's update row, not before
+    std::unique_ptr<Assistant> assistant;   // only the real program's; else demo.assistant stands for it
+    std::unique_ptr<Dictation> dictation;   // the same, and after the assistant, which it tells: it goes first
 
 private:
     Events events();

@@ -251,7 +251,7 @@ constexpr float kScale = 2;       // 200 %
 constexpr int kStageHalf = 520;   // the stage's middle, the screen's, at that scale: render.cpp's 260 DIP
 
 void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
-    const RECT all{ 0, 0, 2 * kStageHalf, 720 };   // the menu is the tallest of them
+    const RECT all{ 0, 0, 2 * kStageHalf, 1000 };   // the menu is the tallest of them
     double now = 100;
     // `rest`: the pointer lies here from then on, and the island answers as to a mouse
     auto shoot = [&](const char* name, Island& island, double until, const Frame* last = nullptr) {
@@ -340,6 +340,33 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         shoot("menu", i, 0, &f);
     }
     now += 100;
+    {   // the menu's API keys page: two keys that work, the Client ID saved, no calendar yet
+        Island i(renderer, kHarbour, now);
+        i.play(now, now + 1);
+        i.logic.rightClick(0, 29, false, now + 1);
+        i.play(now + 1, now + 2);
+        const float y = 11.3f + menuBox(Control::ApiKeys).y + 20;   // a click on that row of the menu
+        i.logic.pointer(0, y, now + 2);
+        i.logic.press(0, y, now + 2);
+        i.logic.release(0, y, now + 2);
+        const KeyLine has[kKeys] = { KeyLine::Works, KeyLine::Works, KeyLine::Saved, KeyLine::None };
+        for (int n = 0; n < kKeys; ++n) i.logic.apiKey(n, has[n], now + 2);
+        const Frame f = i.play(now + 2, now + 3.6);
+        shoot("keys", i, 0, &f);
+    }
+    for (const bool asks : { false, true }) {   // the assistant: its pill while it does a step, its card before it sends
+        now += 100;
+        Island i(renderer, kHarbour, now);
+        Assistant::News news;
+        news.state = asks ? Helping::Asking : Helping::Doing;
+        news.say = asks ? L"Your message to Marin is written and the file is attached." : L"Clicking \x201C" L"Attach\x201D";
+        news.ask = asks ? L"Click \x201CSend\x201D?" : L"";
+        i.content.help = { news.say, news.ask, L"Right Alt", asks, true, false, !asks };
+        i.measure();
+        i.logic.assistant(news, { 300, 420, 360, 450 }, now);   // what is ringed: far from the island
+        shoot(asks ? "assistant-card" : "assistant-pill", i, now + 2.6);
+    }
+    now += 100;
     {   // a message has come
         Island i(renderer, kGlasswing, now);
         i.content.who = L"Marin Vale";
@@ -398,7 +425,7 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         i.play(now, now + 2);
         rest(i, now + 2, 30, 30);
         i.play(now + 2.1, now + 4.3);
-        i.logic.pointer(0, 205, now + 4.3);   // down on the limits, where nothing lights up and greys the rest
+        i.logic.pointer(0, 244, now + 4.3);   // down on the limits, where nothing lights up and greys the rest
         const Frame f = i.play(now + 4.4, now + 5.4);
         shoot("limits", i, 0, &f);
     }
