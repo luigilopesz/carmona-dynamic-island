@@ -39,6 +39,8 @@ inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) 
 
 // WhatsApp's own slim pill says who wrote: this wide at least, growing with the name to kChatPillMost.
 constexpr float kChatPill = 246, kChatPillMost = 340;
+// A meeting's says its name: 193 wide at least, growing with the name to this.
+constexpr float kMeetingPillMost = 300;
 
 // The bars of a dictation's wave from its middle outwards: the middle one is now, further out is a moment ago.
 constexpr int kVoice = 13;
@@ -267,7 +269,7 @@ struct Content {
 // claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
 // helpLines: of the assistant's sentence on its card, 1 to 3; helpSlim: how wide its one-line pill is.
 struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
-                 int helpLines = 1; float helpSlim = 193; };
+                 int helpLines = 1; float helpSlim = 193, meetingSlim = 193; };
 
 // Everything that moves, for one frame.
 struct Frame {

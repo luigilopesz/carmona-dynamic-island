@@ -430,7 +430,14 @@ void App::tell(double now) {
             const long long wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             // to the nearest minute: the island's clock and the day's agree to a second only
             const auto at = [&](double t) { return timeOfDay((wall + static_cast<long long>((t - now) * 1000) + 30000) / 60000 * 60000); };
-            content.meeting = n.title, content.meetingTime = at(n.start) + L" - " + at(n.end);
+            content.meetingTime = at(n.start) + L" - " + at(n.end);
+            if (n.title != content.meeting) {   // the pill is measured for the name before the logic sizes anything for it
+                content.meeting = n.title;
+                ++content.version;
+                metrics = renderer.measure(content);
+                metrics.widestLine = widest;
+                logic.metrics(metrics);
+            }
         }
         logic.meeting(n.id, n.start, n.end, now);
     }

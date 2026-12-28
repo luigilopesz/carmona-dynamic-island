@@ -3791,9 +3791,11 @@ static int noteSheet(const wchar_t* path) {
     };
     const auto music = [](NoWindow& n) { n.logic.music(Music::Playing, true, n.t), n.wait(2); };
     const auto timer = [](NoWindow& n, double seconds, double ran) { n.logic.timer(seconds, n.t), n.wait(ran); };
-    const auto meet = [](NoWindow& n, double in) {
-        n.content.meeting = L"Quarterly planning with the whole design team and their guests";
+    const wchar_t* const planning = L"Quarterly planning with the whole design team and their guests";
+    const auto meet = [&](NoWindow& n, double in, const wchar_t* name = nullptr) {
+        n.content.meeting = name ? name : planning;
         n.content.meetingTime = L"14:00 - 14:30";
+        n.logic.metrics(n.renderer.measure(n.content));   // as App does for a new name
         n.logic.meeting("m", n.t + in, n.t + in + 1800, n.t);
     };
     const auto power = [&](int percent, bool plugged, bool saver) {
@@ -3811,6 +3813,8 @@ static int noteSheet(const wchar_t* path) {
     scene(60, [&](NoWindow& n) { timer(n, 5, 6); });
     scene(60, [&](NoWindow& n) { meet(n, 300); });
     scene(60, [&](NoWindow& n) { meet(n, 0); });
+    const wchar_t* const names[] = { L"Design review", planning, L"" };
+    for (const wchar_t* name : names) scene(60, [&](NoWindow& n) { meet(n, 600, name); });
     scene(60, [&](NoWindow& n) { n.logic.shot(1, true, n.t); });
     scene(60, [&](NoWindow& n) { music(n), n.logic.device(true, false, n.t); });
     scene(60, [&](NoWindow& n) { n.logic.device(false, true, n.t); });
@@ -3838,6 +3842,46 @@ static int noteSheet(const wchar_t* path) {
     com_ptr<IWICImagingFactory> wic;
     winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
     saveSheet(wic.get(), tiles, kWide, path);
+
+    // The meeting's name: the pill is as wide as it needs, and what the name paints ends 12 before what the time does,
+    // also on a pill still growing. What the name paints is what differs from the same pill without one.
+    int wrong = 0;
+    for (const wchar_t* name : names) {
+        Content c;
+        c.meeting = name;
+        const float wide = renderer.measure(c).meetingSlim;
+        const bool named = *name, cut = name == planning;
+        if (!named ? wide != 193 : cut ? wide != 300 : wide <= 193 || wide >= 300)
+            ++wrong, printf("FAIL the meeting's pill for \"%ls\" is %.1f wide\n", name, wide);
+        for (const float w : { 150.f, 193.f, 230.f, 270.f, wide }) {
+            if (!named || w > wide) continue;
+            Frame f;
+            f.look = Look::Slim, f.front = Front::Note, f.note = NoteKind::Meeting, f.meetingIn = 10;
+            f.left = -w / 2, f.top = 11.3f, f.w = w, f.h = 36.7f, f.rTop = f.rBottom = 18.35f, f.slimNote = { 1, 0 };
+            const auto drawn = [&](const wchar_t* words) {
+                c.meeting = words;
+                renderer.draw(f, c);
+                pump(120);
+                return readStage(renderer, kMiddle - kWide / 2, kWide, 120);
+            };
+            const auto with = drawn(name), bare = drawn(L"");
+            const int from = kWide / 2 + (int)std::lround((f.left + 38) * kScale);   // right of the calendar
+            int nameEnd = 0, timeStart = kWide, bright = 0;
+            for (size_t i = 0; i < with.size(); i++) {
+                const int x = (int)(i % kWide);
+                if (with[i] != bare[i]) nameEnd = std::max(nameEnd, x + 1);
+                if (x >= from && (bare[i] >> 8 & 255) > 127) timeStart = std::min(timeStart, x);
+            }
+            for (size_t i = 0; i < with.size(); i++)   // the brightest of the name's last 6 DIP
+                if (with[i] != bare[i] && (int)(i % kWide) >= nameEnd - 6 * kScale) bright = std::max(bright, (int)(with[i] >> 8 & 255));
+            const float gap = (timeStart - nameEnd) / kScale;
+            if (nameEnd && gap < 12) ++wrong, printf("FAIL on a pill %.0f wide the name ends %.1f before the time\n", w, gap);
+            // at its own width the name is there, and one that fits is not faded nor has room to spare
+            if (w == wide && (!nameEnd || (!cut && (gap > 16 || bright < 200))))
+                ++wrong, printf("FAIL \"%ls\" on its pill: %.1f before the time, its end %d bright\n", name, nameEnd ? gap : -1.f, bright);
+        }
+    }
+    printf("%-4s the meeting's name in its pill: %d wrong\n", wrong ? "FAIL" : "ok", wrong);
     DestroyWindow(hidden);
 
     // the first four are the battery pill's: its number and its battery sit in the middle of its height
@@ -3863,7 +3907,7 @@ static int noteSheet(const wchar_t* path) {
     printf("%-4s the battery pill: from the middle of its height the number is %+.1f px, the battery %+.1f px\n", high ? "FAIL" : "ok", off[0], off[1]);
     com_ptr<ID2D1Factory> d2f;
     winrt::check_hresult(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), d2f.put_void()));
-    return circleNumbers(d2f.get(), wic.get()) | (int)high;
+    return circleNumbers(d2f.get(), wic.get()) | (int)high | (int)(wrong > 0);
 }
 
 // render_demo --limits <png>: Claude's two limits in its slim pill. Checked: the pill's width with both, one and no limit

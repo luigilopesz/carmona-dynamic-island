@@ -394,6 +394,7 @@ struct Renderer::Impl {
     std::wstring onChat;                      // who WhatsApp's pill says, as it was painted
     CallApp signedApp{};                 // of the call whose logo the circle has
     float endIn = 0;                     // how far the middle of noteEnd is from the pill's right end
+    float nameEndIn = 0;                 // and the end of a meeting's name, on noteMark
     Frame signed_;                       // what noteSign was painted from
     std::vector<uint32_t> shotPixels;
     int shotSide = 0;
@@ -1301,6 +1302,9 @@ struct Renderer::Impl {
         dc->PopAxisAlignedClip();
     }
     static std::wstring minutes(int n) { return n > 0 ? L"in " + std::to_wstring(n) + L" min" : L"now"; }
+    // from the end of a meeting's name to its pill's end: 12, the time and 14. Always with "in 10 min", its widest, so that
+    // no minute changes the pill's width
+    float afterName() { return 12 + std::round(textWidth(minutes(10), name)) + 14; }
 
     // The slim pill: noteMark stays by the left end, noteEnd goes with the right one. Painted when what it says changes.
     void notePill(const Frame& f, const Content& k) {
@@ -1313,13 +1317,14 @@ struct Renderer::Impl {
             std::to_wstring(f.timerLeft) + (f.timerEnded ? L"e" : L"") + std::to_wstring((int)(f.timerShare * 500)) + L" " +
             std::to_wstring(f.meetingIn) + L" " + std::to_wstring(k.shot) + L" " + std::to_wstring(k.devicePercent) + L" " + k.device +
             std::to_wstring((int)f.trouble) +
-            (call ? std::to_wstring((int)k.call.app) + std::to_wstring((int)k.call.stage) + L" " + std::to_wstring(f.callTime) : L"");
+            (call ? std::to_wstring((int)k.call.app) + std::to_wstring((int)k.call.stage) + L" " + std::to_wstring(f.callTime) : L"") + L" " + k.meeting;
         if (key == markKey) return;
         markKey = key;
-        const bool headphones = f.note == NoteKind::Headphones;
+        const bool headphones = f.note == NoteKind::Headphones, meeting = f.note == NoteKind::Meeting;
+        if (meeting) nameEndIn = afterName();
         // a call's left end is not painted again for its time
         const int looks = call ? 10 * (int)k.call.app + (int)k.call.stage : -1;
-        if (!call || looks != markDrawn) put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : f.note == NoteKind::Trouble ? wide : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
+        if (!call || looks != markDrawn) put(noteMark, 0, 0, f.note == NoteKind::Power ? 125.f : f.note == NoteKind::Trouble ? wide : meeting ? kMeetingPillMost : 193.f, 36.7f, [&](ID2D1DeviceContext* dc) {
             switch (f.note) {
                 case NoteKind::Power: {   // "82%" ends where the drawing's does, before the battery at 66.7
                     const uint32_t colour = p.plugged ? kGreen : p.saver ? kYellow : kRed;
@@ -1344,7 +1349,15 @@ struct Renderer::Impl {
                     arc(dc, 21.1f, 18.35f, 10.2f, 3, kOrange, f.timerEnded ? 0 : f.timerShare);
                     if (f.timerEnded) html(dc, L"Timer", name, 38, 8.2f + name.baseline, 0xffffff);
                     break;
-                case NoteKind::Meeting: svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar); break;
+                case NoteKind::Meeting: {
+                    svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar);
+                    // faded only where the widest pill has no room for it: one that fits has its fade behind it.
+                    // On the time's row, as html() has it
+                    const std::wstring words = oneLine(k.meeting);
+                    const float needs = textWidth(words, name), room = kMeetingPillMost - 38 - nameEndIn;
+                    fading(dc, words, name, 38, row_(dc, 8.2f + name.baseline, -.15f), 38 + (needs > room ? room : needs + 16));
+                    break;
+                }
                 case NoteKind::Shot: shotAt(dc, 9.4f, 6.65f, 23.4f, 5.7f); break;
                 case NoteKind::Call:
                     appLogo(dc, k.call.app, 10, 8.35f, 20);
@@ -2390,6 +2403,9 @@ struct Renderer::Impl {
             nt.node.Offset({ X(f.left), y, 0 });
             notePill(f, k);
             centre(noteEnd, pillW - endIn, 18.35f);
+            // on a pill still growing a meeting's name ends before the time
+            if (f.note == NoteKind::Meeting)
+                noteMark.v.Size({ std::min((float)noteMark.w, std::round(std::max(38.f, pillW - nameEndIn) * s)), (float)noteMark.h });
         }
         show(sm, f.slimMusic.opacity, f.slimMusic.blur, f.w, 38);
         if (f.slimMusic.opacity > .01f) {
@@ -2610,6 +2626,8 @@ Metrics Renderer::measure(const Content& c) {
         const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);
         m.chatSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(news) + 14 + 12, kChatPill, kChatPillMost);
     }
+    if (!c.meeting.empty())   // calendar, name and time
+        m.meetingSlim = std::clamp(38 + std::ceil(d->textWidth(oneLine(c.meeting), d->name)) + d->afterName(), 193.f, kMeetingPillMost);
     return m;
 }
 

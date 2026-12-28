@@ -1398,6 +1398,7 @@ void Logic::aim() {
     const double extra = (mic_ || camera_) && !off_ ? 12 : 0;
     const double slim = extra + (words ? metrics_.helpSlim : t.front == Front::Help ? 193
                                  : t.note == NoteKind::Trouble && helpTrouble_ != HelpTrouble::None ? 230
+                                 : t.note == NoteKind::Meeting ? metrics_.meetingSlim
                                  : t.front == Front::Claude ? metrics_.claudeSlim
                                  : t.front == Front::Chat ? metrics_.chatSlim
                                  : t.front == Front::None || t.note == NoteKind::Power ? 125

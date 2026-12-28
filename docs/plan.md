@@ -112,7 +112,7 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - *Lasting:* a timer, the next meeting (from 10 minutes before until 5 after its start) and a new screenshot (60 s). Beside a song or Claude they are the circle, alone they have the pill. A second one is then the circle, and so is a paused song beside a timer or a meeting.
 - The circle goes to the first of: Claude's question, a running call that is not in the pill, an ended timer, a meeting, WhatsApp, a screenshot, a finished Claude, a running timer, Claude at work or the cover.
 - *Timer:* 5, 10, 25 or 60 minutes from the right-click menu; pause, end or again on its card. The circle says only the minutes left ("25m"), in the last minute the seconds. At the end the spark every 5 seconds and one sound of Windows, until you click it away. This is the island's only sound.
-- *Meeting:* pill and circle say only "in 5 min"; its title is on the card. Open goes to the meeting's link or to the calendar.
+- *Meeting:* the pill says its title and "in 5 min", growing with the title from 193 to 300, past that the title fades out; the circle says only the minutes; the card has title and times. Open goes to the meeting's link or to the calendar.
 - *Screenshot:* drag it from the circle into another window (a copy; the file stays where it is) or click to open it. Only pictures Windows saves into its Screenshots folder.
 - *Dot:* orange while a program uses the microphone, green for the camera; on the 4 px line its right end takes the colour, and is green while a call runs.
 

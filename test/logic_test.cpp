@@ -6561,6 +6561,27 @@ void a_meeting_is_the_circle_beside_a_song_and_comes_into_the_pill_by_a_click() 
     CHECK(s.f.sign == Sign::Meeting);
 }
 
+// the name is measured for the meeting's note alone
+void the_meetings_pill_is_as_wide_as_measured_for_its_name_and_no_other_notes_is() {
+    Metrics m;
+    m.meetingSlim = 260;
+    Sim s;
+    s.logic.metrics(m);
+    meet(s, 500);
+    s.wait(2);
+    CHECK(pillIs(s.f, NoteKind::Meeting));
+    NEAR(s.f.w, 260, .05);
+    s.logic.device(true, false, s.t);
+    s.wait(1);
+    NEAR(s.f.w, 272, .05);
+    Sim other;
+    other.logic.metrics(m);
+    other.logic.timer(300, other.t);
+    other.wait(2);
+    CHECK(pillIs(other.f, NoteKind::Timer));
+    NEAR(other.f.w, 193, .05);
+}
+
 void a_meeting_takes_the_pill_from_a_song_and_from_claude_for_its_8_seconds() {
     for (const bool song : {true, false}) {
         Sim s;
@@ -10024,6 +10045,7 @@ int main() {
     RUN(a_meeting_takes_the_pill_from_a_song_and_from_claude_for_its_8_seconds);
     RUN(a_meetings_card_opens_it_or_sends_it_away_for_good);
     RUN(a_meeting_is_the_circle_beside_a_song_and_comes_into_the_pill_by_a_click);
+    RUN(the_meetings_pill_is_as_wide_as_measured_for_its_name_and_no_other_notes_is);
     RUN(a_new_screenshot_has_its_pill_for_8_of_its_60_seconds_and_no_spark);
     RUN(the_mouse_on_a_screenshot_holds_it_and_a_newer_one_starts_again);
     RUN(a_click_on_a_screenshot_opens_it_and_a_drag_takes_it_along);
