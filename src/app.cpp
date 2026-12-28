@@ -235,8 +235,6 @@ void App::act(const Action& a, double now) {
         case Action::OpenSession: if (claude) openSession(a.session); else demo.open(a.session, now); break;
         case Action::OpenWhatsApp: if (openWhatsApp) openWhatsApp(); break;   // made up: there is no WhatsApp to open
         case Action::OpenClaude: if (openClaude) openClaude(); break;
-        case Action::Ask: if (dictation) dictation->handsFree(); break;   // made up: nothing listens
-        case Action::OpenWeather: if (openPage) openPage(L"https://open-meteo.com/"); break;
         case Action::ModeChanged: lyrics = !lyrics, remember(); break;
         case Action::Shuffle: if (spotify) spotify->shuffle(a.shuffle); else extras.shuffle = a.shuffle; break;
         case Action::Loop: if (spotify) spotify->loop(a.loop); else extras.loop = a.loop; break;

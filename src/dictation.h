@@ -24,8 +24,6 @@ struct TalkKey {
     Do key(int vk, bool down, double now, bool& swallow);   // a real key went down (or repeats), or up
     Do tick(double now);                              // every 0.1 s or so while listening
     Do finish();                                      // as if the key were let go
-    Do handsFree(double now);                         // listens hands-free at once, no key pressed
-    bool holds() const { return !eaten_.empty(); }    // a swallowed key is not up yet
     void choose(bool on);
     void reset();                                     // the hook is gone: what was held is forgotten
     bool listening() const { return phase_ != Off; }
@@ -73,7 +71,6 @@ public:
     void allow(bool on);                                   // false while the island is paused: no hook, nothing begins
     void choose(bool on);                                  // the next keys pressed become the talk key
     void finish();                                         // as if the key were let go: a click on the wave
-    void handsFree();                                      // for the assistant, as a double tap of its key; with none chosen too
     void useAsk(std::vector<int> keys);                    // the assistant's key, a second one in the same hook
     void chooseAsk(bool on);
     void attend(bool on);                                  // the assistant has a question open

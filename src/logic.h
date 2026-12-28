@@ -7,7 +7,7 @@
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
     Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
-    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys, OpenClaude, Ask, OpenWeather } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys, OpenClaude } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
 // HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)

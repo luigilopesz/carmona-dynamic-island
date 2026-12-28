@@ -10,7 +10,7 @@ One small program for this PC. It floats at the top centre of the screen, shows 
 
 | State | What you see |
 |---|---|
-| Nothing going on | A 4 px line stuck to the top edge; under the mouse a pill with the time and the weather, and a click on it opens "Today" |
+| Nothing going on | A slim pill with the time and the weather; a click on it opens "Today". What waits (WhatsApp, a screenshot, a paused song) is the circle beside it |
 | Music, slim | Cover, microphone (lyrics on/off), pause, next, wave (or the current lyric line) |
 | Music, large (on hover) | The player from your picture. Below: shuffle, back, pause, next, loop. The "+" beside the song, the microphone under the wave |
 | Claude, slim | Project name and "Needs you", "Done" or "Working"; after "Done" a green OK |
@@ -21,7 +21,7 @@ One small program for this PC. It floats at the top centre of the screen, shows 
 | Full screen | Only the 4 px line; hover brings the pill back; a call that rings opens its card all the same |
 | Mouse shaken | The pointer grows into the Mac's arrow, black with a white edge |
 | Charger, headphones | A short pill with the battery or the headphones, 4 to 8 seconds |
-| Timer, meeting, screenshot | A circle beside the song or Claude, a pill of its own when nothing else is on |
+| Timer, meeting, screenshot | A circle beside the song or Claude. With nothing else on a timer or a meeting has the pill; a screenshot has it for 8 seconds, then it is the circle beside the time |
 | Microphone or camera in use | A small orange or green dot at the right end |
 | The assistant | Hold its key and ask: a card answers, a ring marks the thing on the screen, or it does it for you, with your OK before anything is sent or deleted |
 
@@ -50,10 +50,10 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - Any other window may cover it for about 10 seconds, then the island is back on top.
 
 **Music**
-- Paused music stays for 30 seconds, then shrinks to the line. Hovering brings it back.
-- While a Claude session is active the pill goes to Claude instead of the line, and the song's cover stays beside it as the circle for as long as Spotify has a song, however long it has been paused. A click on it gives the player pill, where play can be pressed.
+- Paused music stays for 30 seconds, then gives way to the time, with its cover on the circle beside it; a click on that brings the player pill, and the mouse on the time's pill changes nothing. Out of the line (full screen, tucked away) hovering brings the song back.
+- While a Claude session is active the pill goes to Claude instead of the time, and the song's cover stays beside it as the circle for as long as Spotify has a song, however long it has been paused. A click on it gives the player pill, where play can be pressed.
 - The circle comes out of the pill as on the iPhone: stretched, on a neck that thins until it snaps, a little past its place and back, round at rest. Out of the 4 px line it grows with the pill, and it goes back the same way without the swing.
-- What you click stays. A click on the song's circle makes Spotify the main thing, with Claude as the circle, and so it stays: when the mouse leaves, through hours of pause, through play and the next song, and while sessions start, work and end. It ends when you click Claude's circle, when Spotify has no song any more or when the island quits. A moment with no Claude session does not end it (a paused song still goes to the line after 30 seconds then). A new alert from Claude still has its turn in the pill. (A click on Claude's circle holds only until something changes in a session.)
+- What you click stays. A click on the song's circle makes Spotify the main thing, with Claude as the circle, and so it stays: when the mouse leaves, through hours of pause, through play and the next song, and while sessions start, work and end. It ends when you click Claude's circle, when Spotify has no song any more or when the island quits. A moment with no Claude session does not end it (a paused song still gives way to the time after 30 seconds then). A new alert from Claude still has its turn in the pill. (A click on Claude's circle holds only until something changes in a session.)
 - A pinned conversation (see Claude) has the pill over a playing song too: the song is the circle. A click on that circle brings the song into the pill, where it stays, and a click on Claude's circle brings the conversation back. The circle beside the song has the ring of the most urgent of all conversations.
 - The microphone, shuffle and loop are green with a dot when they are on (loop also has "one song"), a saved song has a green check: Spotify's own signs. Layout "Like Spotify", chosen on 23 December from three (`prototype/button-layouts.png`).
 - The wave/lyrics choice is remembered. Songs without timed lyrics show the wave.
@@ -89,7 +89,7 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - More messages spark again, but never within 5 seconds of WhatsApp's last spark, and not while a spark is running.
 - A question from Claude goes first: an orange circle beside the song stays orange until you answer. With the question in the pill the circle beside it is WhatsApp's. "Working" and "done" lend WhatsApp the circle.
 - A click on the circle opens WhatsApp; nothing waits any more and the circle is what it was, or goes. It does not swap the song and Claude.
-- With nothing else on the pill goes back into the line. While the message waits, moving onto the line brings it out again, with the last name. A song or a session that comes while it is out has the pill after its 5 seconds.
+- With nothing else on the time takes its place, with WhatsApp's circle beside it. While the message waits, moving onto the line (full screen, tucked away) brings this pill out again, with the last name. A song or a session that comes while it is out has the pill after its 5 seconds.
 - Nothing under a mouse in use is exchanged: the circle, the empty pill and WhatsApp's own pill change after the mouse has left them, and no circle comes or goes that would move the pill under it.
 - Full screen or tucked away: only the spark on the line, once. Paused from the menu: nothing. Afterwards the circle is there if the message still waits, without a late spark.
 - With the player, Claude's card or the menu open it stays; the spark runs on it, and the circle is WhatsApp's once it has closed (WhatsApp's pill first, if its 5 seconds still run).
@@ -109,7 +109,7 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 
 **Notes, the circle and the dot**
 - *Short:* plugging in the charger (4 s), low battery at 20 and 10 % (8 s), Bluetooth headphones connecting (5 s), the calendar just connected ("Calendar connected", 5 s). They borrow the pill and give it back; never under the mouse, over a card or over a question of Claude's.
-- *Lasting:* a timer, the next meeting (from 10 minutes before until 5 after its start) and a new screenshot (60 s). Beside a song or Claude they are the circle, alone they have the pill. A second one is then the circle, and so is a paused song beside a timer or a meeting.
+- *Lasting:* a timer, the next meeting (from 10 minutes before until 5 after its start) and a new screenshot (60 s). Beside a song or Claude they are the circle, alone they have the pill: a timer while it runs, a meeting until it has gone or is closed, a screenshot for its first 8 seconds, after which it is the circle beside the time. A second one is then the circle, and so is a paused song beside a timer or a meeting.
 - The circle goes to the first of: Claude's question, a running call that is not in the pill, an ended timer, a meeting, WhatsApp, a screenshot, a finished Claude, a running timer, Claude at work or the cover.
 - *Timer:* 5, 10, 25 or 60 minutes from the right-click menu; pause, end or again on its card. The circle says only the minutes left ("25m"), in the last minute the seconds. At the end the spark every 5 seconds and one sound of Windows, until you click it away. This is the island's only sound.
 - *Meeting:* the pill says its title and "in 5 min", growing with the title from 193 to 300, past that the title fades out; the circle says only the minutes; the card has title and times. Open goes to the meeting's link or to the calendar.
@@ -122,8 +122,9 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - Off in full screen and while the island is paused.
 
 **Nothing on**
-- The pill, 193 wide: the time and the weather; without weather the date and the time; from an hour before a meeting that starts today its name and start, drawn as the meeting's own pill. No timer runs for the time while the pill is not there.
-- A click opens **Today** (408 × 226, or 190 with no meeting later today): time, date, weather with "Open-Meteo" under it (a click on that corner opens its page), the next meeting, and four buttons. **Spotify** opens it; **Timer** turns the four into 5, 10, 25 and 60; **Claude** opens the Claude app, else `claude:`, else claude.ai; **Ask** has the assistant listen as after a double tap of its key, with or without a key chosen. Resting the mouse never opens it, and what comes meanwhile waits, except a ringing call, the menu, a dictation and the assistant.
+- With nothing else on the pill is there, with the mouse or without. It is the 4 px line only tucked away by the wheel, in full screen, paused from the menu, and for the moment of a move to another monitor.
+- The pill, 193 wide: the time and the weather; without weather the date and the time; from an hour before a meeting that starts today its name and start, drawn as the meeting's own pill. The time is exchanged as the minute turns: one wake a minute, and none while the pill is not there.
+- A click opens **Today** (408 × 226, or 190 with no meeting later today): time, date, the weather level with the time, the next meeting, and three buttons. **Spotify** opens it; **Timer** turns the four into 5, 10, 25 and 60; **Claude** opens the Claude app, else `claude:`, else claude.ai. Resting the mouse never opens it, and what comes meanwhile waits, except a ringing call, the menu, a dictation and the assistant.
 
 **Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, the weather on/off (off until switched on), the dictation key, the assistant key, API keys, check for updates, quit.
 

@@ -90,21 +90,22 @@ const auto Done = ClaudeState::Done;
 
 // ---------------------------------------------------------------- looks
 
-void nothing_on_is_the_strip() {
+void nothing_on_is_the_pill() {
     Sim s;
     s.to(2);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim);
     CHECK(s.f.front == Front::None);
-    NEAR(s.f.w, 120, .01);
-    NEAR(s.f.h, 4, .01);
-    NEAR(s.f.top, 0, .01);
-    NEAR(s.f.left, -60, .01);
-    NEAR(s.f.rTop, 0, .01);
-    NEAR(s.f.rBottom, 4, .01);
+    NEAR(s.f.w, 193, .01);
+    NEAR(s.f.h, 36.7, .01);
+    NEAR(s.f.top, 11.3, .01);
+    NEAR(s.f.left, -96.5, .01);
+    NEAR(s.f.rTop, 18.35, .01);
+    NEAR(s.f.rBottom, 18.35, .01);
 }
 
 void pointer_in_the_top_zone_shows_the_empty_pill() {
     Sim s;
+    s.logic.fullScreen(true, 0);  // the line
     s.point(81, 5);
     s.wait(1);
     CHECK(s.f.look == Look::Strip);  // beside the zone
@@ -190,7 +191,7 @@ void paused_music_lingers_30_seconds() {
     s.to(34.9);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);
     s.to(35.1);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 }
 
 void lingering_music_gives_way_to_claude() {
@@ -210,6 +211,7 @@ void lingering_music_gives_way_to_claude() {
 
 void hover_brings_the_paused_song_back() {
     Sim s;
+    s.logic.fullScreen(true, 0);  // the line
     s.play();
     s.pause();
     s.to(40);
@@ -357,7 +359,7 @@ void needs_without_music_simply_stays() {
     Sim s;
     s.tell({session("a", Needs, 0)});
     s.to(.5);
-    CHECK(s.f.look == Look::Strip && s.logic.shown().empty());  // only the spark, on the strip
+    CHECK(s.f.look == Look::Slim && s.logic.shown().empty());  // only the spark, on the pill
     NEAR(s.f.spark, .5, .001);
     s.to(1);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Claude);
@@ -685,6 +687,7 @@ void moving_back_onto_what_still_shows_reopens_a_closing_island() {
     CHECK(s.f.look == Look::Large);
 
     Sim p;  // a paused song only shows for a pointer, so leaving takes it away altogether
+    p.logic.fullScreen(true, 0);  // the line
     p.play();
     p.pause();
     p.to(40);
@@ -705,7 +708,7 @@ void moving_back_onto_what_still_shows_reopens_a_closing_island() {
     g.tell({});
     CHECK(g.f.h > 60);
     g.point(0, g.f.top + g.f.h - 5);
-    CHECK(g.f.look == Look::Strip);
+    CHECK(g.f.look == Look::Slim);
 
     Sim l = wideLyrics(false);  // the closing card grows as wide as the lyric pill, over a pointer beside it
     l.openOn(-100, 29);
@@ -1105,12 +1108,12 @@ void a_song_paused_for_an_hour_keeps_its_circle_beside_claude() {
     NEAR(s.f.circleCover, 1, .001);
     s.tell({});  // the session ends: the 30 s are long over
     s.wait(2);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 
     Sim w = playing();
     w.pause();
     w.to(3600);
-    CHECK(w.f.look == Look::Strip);
+    CHECK(w.f.look == Look::Slim && w.f.front == Front::None);
 }
 
 // tucked into the line, the song paused: the mouse in the middle brings the pill out, crossing it opens nothing, and the
@@ -1765,6 +1768,7 @@ void a_claude_alert_waits_while_the_bar_is_held() {
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Claude);  // then it has its turn
 
     Sim p;  // over a paused song that had run out, where any session would take the card at once
+    p.logic.fullScreen(true, 0);  // the line
     p.logic.player(movable(), 0);
     p.play();
     p.to(2);
@@ -1822,8 +1826,10 @@ void splitting_moves_like_the_mockup() {
 }
 void strip_to_slim_moves_like_the_mockup() {
     Sim s;
-    s.to(2);
+    s.logic.fullScreen(true, 0);  // the line
     s.play();
+    s.to(2);
+    s.logic.fullScreen(false, s.t);
     against(s, s.t, StripToSlim);
 }
 
@@ -2296,7 +2302,7 @@ void music_that_starts_or_stops_from_nothing_grows_from_dots_and_flattens_again(
     CHECK(s.f.amp < .9f && s.f.shared.opacity > 0);  // flattening while the wave is still to be seen
     s.to(2.175);
     NEAR(s.f.amp, .5, .02);
-    CHECK(s.f.w < 193);  // and while the pill leaves
+    CHECK(s.f.w == 193);  // the pill stays, with the time
     s.to(2.36);
     NEAR(s.f.amp, 0, 0);
     NEAR(s.f.paused, 1, 0);
@@ -2358,7 +2364,8 @@ void the_small_animations_have_their_own_clocks() {
 
 void at_rest_it_sleeps_for_ever() {
     Sim s;
-    CHECK(s.logic.nextWake(0) == INFINITY);
+    s.to(1);  // the pill's words are there
+    CHECK(s.logic.nextWake(1) == INFINITY);
     s.logic.reducedMotion(true);  // else what is blue pulsates: see at the end
     s.tell({session("a", Working, 0)});
     s.to(5);
@@ -2402,6 +2409,7 @@ void it_wakes_exactly_for_the_timers() {
     NEAR(f.logic.nextWake(3), 6, 1e-9);
 
     Sim p;
+    p.logic.fullScreen(true, 0);  // the line
     p.point(0, 5);
     p.wait(2);
     CHECK(p.logic.nextWake(p.t) == INFINITY);
@@ -2983,7 +2991,7 @@ void a_song_that_expired_under_the_pointer_stays_a_second_longer() {
     s.to(41.2);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);
     s.to(41.4);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 }
 
 void a_takeover_that_ran_out_under_the_pointer_stays_300_ms_longer() {
@@ -3196,7 +3204,7 @@ void the_choice_ends_with_claudes_circle_or_no_song_and_not_with_the_last_sessio
     Sim none = chosen();  // Esc in Claude takes an idle session off the list for a while
     none.tell({});
     none.wait(2);
-    CHECK(none.f.look == Look::Strip);  // without a session the long paused song is the line, as ever
+    CHECK(none.f.look == Look::Slim && none.f.front == Front::None);  // without a session the long paused song gives way to the time, as ever
     none.tell({session("a", Working, none.t)});
     none.wait(2);
     CHECK(pillOf(none.f, Front::Music));
@@ -3320,7 +3328,7 @@ void a_finish_over_a_paused_song_keeps_the_island_until_it_works_again_or_the_so
     opened.wait(60);
     CHECK(opened.click(70, 29).empty());  // OK
     opened.wait(2);
-    CHECK(opened.f.front == Front::Music && opened.logic.shown().empty());
+    CHECK(opened.f.front == Front::None && opened.logic.shown().empty());
 
     Sim during = busy();  // paused during the 8 s of a playing song
     during.tell({session("a", Done, during.t)});
@@ -3470,7 +3478,7 @@ void a_resting_pointer_that_never_clicks_holds_nothing() {
     s.to(paused + 29.9);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);
     s.to(paused + 30.1);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
     s.wait(3);  // and the motion has ended
     CHECK(!s.logic.pointerMatters());
 }
@@ -3483,7 +3491,7 @@ void a_press_beside_the_island_is_not_use_of_it() {
     CHECK(!s.logic.pointerMatters());
     s.pause();
     s.wait(30.1);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 }
 
 // the other side of the rule: a press by a pointer already in use is no new arrival, so it starts no rest of its own
@@ -4756,6 +4764,7 @@ void the_line_stays_4_px_at_every_size() {
     for (const double k : {.8, .9, 1.0, 1.1}) {
         Sim s;
         s.logic.size(k, 0);
+        s.logic.fullScreen(true, 0);  // the line
         s.wait(3);
         CHECK(s.f.look == Look::Strip);
         NEAR(s.f.h * k, 4, .01);
@@ -5330,7 +5339,7 @@ void with_nothing_else_on_whatsapps_own_pill_comes_for_5_s() {
     chat(s, 1);
     CHECK(s.f.spark < .1f);
     s.to(2.8);
-    CHECK(s.f.look == Look::Strip);  // the spark first
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);  // the spark first
     s.to(3);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Chat);
     s.to(5);
@@ -5341,11 +5350,13 @@ void with_nothing_else_on_whatsapps_own_pill_comes_for_5_s() {
     s.to(7.8);
     CHECK(s.f.front == Front::Chat);
     s.to(8);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
     s.wait(2);
-    NEAR(s.f.h, 4, .01);
+    NEAR(s.f.h, 36.7, .01);
     NEAR(s.f.slimChat.opacity, 0, .001);
 
+    s.logic.fullScreen(true, s.t);
+    s.wait(1);
     s.point(0, 5);  // the line brings this pill, not the empty one
     s.wait(1);
     CHECK(s.f.look == Look::Slim && s.f.front == Front::Chat);
@@ -5365,7 +5376,7 @@ void with_nothing_else_on_whatsapps_own_pill_comes_for_5_s() {
     e.wait(2);
     CHECK(opens(e.click(30, 29)));
     e.wait(1);
-    CHECK(e.f.look == Look::Strip);
+    CHECK(e.f.look == Look::Slim && e.f.front == Front::None);
 
     Sim a;  // another message from the same person while it is out does not keep it
     a.to(2);
@@ -5375,7 +5386,7 @@ void with_nothing_else_on_whatsapps_own_pill_comes_for_5_s() {
     a.to(7.8);
     CHECK(a.f.front == Front::Chat);
     a.to(8);
-    CHECK(a.f.look == Look::Strip);
+    CHECK(a.f.look == Look::Slim && a.f.front == Front::None);
 }
 
 void a_song_or_a_session_takes_the_pill_and_whatsapp_has_the_circle() {
@@ -5425,7 +5436,9 @@ void a_song_or_a_session_takes_the_pill_and_whatsapp_has_the_circle() {
     CHECK(p.f.front == Front::Chat);  // or as the mouse goes
     p.gone();
     p.wait(8);
-    CHECK(p.f.look == Look::Strip);
+    CHECK(p.f.look == Look::Slim && p.f.front == Front::None);
+    p.logic.fullScreen(true, p.t);
+    p.wait(1);
     p.point(0, 5);  // from the line it does, and WhatsApp has the circle
     p.wait(2);
     CHECK(p.f.front == Front::Music);
@@ -5458,7 +5471,7 @@ void full_screen_and_the_wheel_see_only_the_spark() {
     n.logic.fullScreen(false, n.t);
     for (int i = 0; i < 12; ++i) {
         n.wait(.5);
-        CHECK(n.f.look == Look::Strip);
+        CHECK(n.f.look == Look::Slim && n.f.front == Front::None);
     }
 
     Sim o;  // one that was out goes, and does not come back
@@ -5470,7 +5483,7 @@ void full_screen_and_the_wheel_see_only_the_spark() {
     CHECK(o.f.look == Look::Strip);
     o.logic.fullScreen(false, o.t);
     o.wait(.5);
-    CHECK(o.f.look == Look::Strip);
+    CHECK(o.f.look == Look::Slim && o.f.front == Front::None);
 
     Sim w;  // tucked away by the wheel
     w.point(0, 5);
@@ -5503,7 +5516,9 @@ void paused_from_the_menu_a_message_does_nothing_until_resumed() {
         CHECK(s.f.spark >= .9f);
         if (song) NEAR(s.f.circleSign, 1, .001), NEAR(s.f.split, 1, .001);
         else {
-            CHECK(s.f.look == Look::Strip);
+            CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
+            s.logic.fullScreen(true, s.t);
+            s.wait(1);
             s.point(0, 5);
             s.wait(1);
             CHECK(s.f.front == Front::Chat);
@@ -5638,7 +5653,7 @@ void a_song_that_ends_under_the_mouse_leaves_the_empty_pill_and_no_circle_comes_
     s.tell({session("a", Working, s.t)});
     s.wait(2);
     CHECK(s.f.front == Front::Claude);
-    NEAR(s.f.split, 0, .001);  // nor a circle that would move the pill from under the mouse
+    NEAR(s.f.split, 1, .001);  // the circle it had stays: none goes from under the mouse either
     s.gone();
     s.wait(2);
     NEAR(s.f.split, 1, .001);
@@ -5655,7 +5670,7 @@ void a_song_that_ends_under_the_mouse_leaves_the_empty_pill_and_no_circle_comes_
         CHECK(o.f.front == Front::None);
     }
     o.wait(1);
-    CHECK(o.f.look == Look::Strip);
+    CHECK(o.f.look == Look::Slim && o.f.front == Front::None);
 }
 
 void with_reduced_motion_a_message_sparks_and_fades_over() {
@@ -6115,14 +6130,14 @@ void a_short_note_borrows_the_pill_and_gives_it_back() {
     }
 }
 
-void a_short_note_comes_out_of_the_line_and_goes_back() {
+void a_short_note_takes_the_pill_and_gives_it_back() {
     Sim s;
     notice(s, NoteKind::Headphones, 5);
     s.wait(1);
     CHECK(pillIs(s.f, NoteKind::Headphones));
     NEAR(s.f.w, 193, .05);
     s.wait(6);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 }
 
 void no_circle_stands_beside_a_short_note() {
@@ -6224,12 +6239,12 @@ void a_click_on_a_short_note_only_sends_it_away() {
         CHECK(u.f.front == Front::Music && u.f.sign == Sign::Timer);  // the note gone, the timer still on its circle
     }
 
-    Sim l;  // with nothing else on: back into the line
+    Sim l;  // with nothing else on: back to the time
     notice(l, NoteKind::Headphones, 5);
     l.wait(1);
     CHECK(l.click(0, 29).empty());
     l.wait(2);
-    CHECK(l.f.look == Look::Strip);
+    CHECK(l.f.look == Look::Slim && l.f.front == Front::None);
 }
 
 void full_screen_tucked_away_or_paused_shows_no_short_note() {
@@ -6293,7 +6308,7 @@ void at_a_timers_end_one_sound_and_a_spark_every_5_seconds_until_it_is_clicked_a
     CHECK(s.click(0, 29).empty());
     s.point(0, 300);
     s.wait(2);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
     s.to(25.01);
     CHECK(s.f.spark >= .9f);
 }
@@ -6385,7 +6400,7 @@ void resting_on_the_timers_pill_opens_its_card_and_its_buttons_work() {
     CHECK(!s.f.timerPaused && s.f.timerLeft == left - 10);
     button(s, true);   // the X: the card goes, and the mouse is below where the pill was
     s.wait(2);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 
     Sim e;   // an ended one: again, and the X
     timer(e, 10);
@@ -6472,7 +6487,7 @@ void a_meeting_has_8_seconds_and_a_spark_10_minutes_before_and_as_it_starts() {
     Sim s;
     meet(s, 1000);
     s.to(399.9);
-    CHECK(s.f.look == Look::Strip && s.f.spark >= .9f);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None && s.f.spark >= .9f);
     s.to(400.001);
     NEAR(s.f.spark, .001, .001);
     s.wait(1);
@@ -6481,7 +6496,7 @@ void a_meeting_has_8_seconds_and_a_spark_10_minutes_before_and_as_it_starts() {
     s.to(405.001);
     CHECK(s.f.spark >= .9f);   // once, not every 5 s
     s.to(410);
-    CHECK(s.f.look == Look::Strip);   // nothing else on: the line
+    CHECK(pillIs(s.f, NoteKind::Meeting));   // nothing else on: it keeps the pill
     s.point(0, 2);
     s.wait(1);
     CHECK(pillIs(s.f, NoteKind::Meeting));   // where the mouse brings the pill out
@@ -6492,7 +6507,7 @@ void a_meeting_has_8_seconds_and_a_spark_10_minutes_before_and_as_it_starts() {
     s.wait(1);
     CHECK(pillIs(s.f, NoteKind::Meeting) && s.f.meetingIn == 0);
     s.to(1010);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(pillIs(s.f, NoteKind::Meeting));
     s.to(1299);
     s.point(0, 2);
     s.wait(.5);
@@ -6515,7 +6530,7 @@ void a_meeting_told_late_shows_at_once_and_one_long_past_never() {
     late.to(1400);
     meet(late, 1000);
     late.wait(1);
-    CHECK(late.f.look == Look::Strip && late.f.spark >= .9f);
+    CHECK(late.f.look == Look::Slim && late.f.front == Front::None && late.f.spark >= .9f);
 }
 
 void a_meetings_card_opens_it_or_sends_it_away_for_good() {
@@ -6531,10 +6546,10 @@ void a_meetings_card_opens_it_or_sends_it_away_for_good() {
         const auto did = button(s, !open);
         CHECK(open ? did.size() == 1 && one(did, Action::OpenMeeting, "m") : did.empty());
         s.wait(2);
-        CHECK(s.f.look == Look::Strip);
+        CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
         meet(s, 500);   // told again: it stays away, also when it starts
         s.to(501);
-        CHECK(s.f.look == Look::Strip && s.f.spark >= .9f);
+        CHECK(s.f.look == Look::Slim && s.f.front == Front::None && s.f.spark >= .9f);
         meet(s, 900, "n");   // the next one is another
         s.wait(1);
         CHECK(pillIs(s.f, NoteKind::Meeting));
@@ -6625,7 +6640,9 @@ void a_new_screenshot_has_its_pill_for_8_of_its_60_seconds_and_no_spark() {
     CHECK(pillIs(s.f, NoteKind::Shot));
     NEAR(s.f.w, 193, .05);
     s.to(10);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
+    s.logic.fullScreen(true, s.t);
+    s.wait(1);
     s.point(0, 2);
     s.wait(1);
     CHECK(pillIs(s.f, NoteKind::Shot));
@@ -6650,7 +6667,7 @@ void the_mouse_on_a_screenshot_holds_it_and_a_newer_one_starts_again() {
     CHECK(pillIs(s.f, NoteKind::Shot) && s.logic.actions().empty());
     s.point(0, 300);
     s.wait(1);
-    CHECK(s.f.look == Look::Strip && one(s.logic.actions(), Action::ShotGone));
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None && one(s.logic.actions(), Action::ShotGone));
 
     Sim n;
     shot(n, 1);
@@ -6682,7 +6699,7 @@ void a_click_on_a_screenshot_opens_it_and_a_drag_takes_it_along() {
     p.wait(2);
     CHECK(one(p.click(0, 29), Action::OpenShot));
     p.wait(2);
-    CHECK(p.f.look == Look::Strip);
+    CHECK(p.f.look == Look::Slim && p.f.front == Front::None);
 
     for (const bool circle : {true, false}) {
         Sim d;
@@ -6703,7 +6720,7 @@ void a_click_on_a_screenshot_opens_it_and_a_drag_takes_it_along() {
         shot(d, 1, false);   // dropped: it waits no longer
         d.point(0, 300);
         d.wait(2);
-        CHECK(circle ? d.f.sign == Sign::None && d.f.split == 0 : d.f.look == Look::Strip);
+        CHECK(circle ? d.f.sign == Sign::None && d.f.split == 0 : d.f.look == Look::Slim && d.f.front == Front::None);
     }
 }
 
@@ -6822,8 +6839,8 @@ void the_dot_is_on_the_line_and_on_cards_and_never_on_a_paused_island() {
     Sim s;
     device(s, true);
     s.wait(1);
-    CHECK(s.f.look == Look::Strip && s.f.dot == 1);
-    NEAR(s.f.w, 120, .01);
+    CHECK(s.f.look == Look::Slim && s.f.dot == 1);
+    NEAR(s.f.w, 205, .05);
     s.logic.fullScreen(true, s.t);
     s.wait(1);
     CHECK(s.f.look == Look::Strip && s.f.dot == 1);
@@ -6924,9 +6941,9 @@ void a_meeting_told_with_a_corrected_start_is_the_same_meeting() {
     away.wait(2);
     meet(away, 501.2);
     away.wait(1);
-    CHECK(away.f.look == Look::Strip && away.f.spark >= .9f);
+    CHECK(away.f.look == Look::Slim && away.f.front == Front::None && away.f.spark >= .9f);
     away.to(501.3);   // nor at its start
-    CHECK(away.f.look == Look::Strip && away.f.spark >= .9f);
+    CHECK(away.f.look == Look::Slim && away.f.front == Front::None && away.f.spark >= .9f);
 
     Sim there = playing();   // there: its minutes, its second spark and its end move along, and no new spark
     const double start = there.t + 500;
@@ -6947,7 +6964,7 @@ void a_meeting_told_with_a_corrected_start_is_the_same_meeting() {
     meet(soon, 1000);
     meet(soon, 1001.2);
     soon.to(401.1);
-    CHECK(soon.f.look == Look::Strip && soon.f.spark >= .9f);
+    CHECK(soon.f.look == Look::Slim && soon.f.front == Front::None && soon.f.spark >= .9f);
     SPARKS_AT(soon, 401.2);
 }
 
@@ -7157,26 +7174,26 @@ void a_paused_song_stays_the_circle_beside_a_timer_or_a_meeting() {
     CHECK(pillOf(t.f, Front::Music));   // for as long as a song just paused
     t.wait(10);
     CHECK(besideCover(t.f, NoteKind::Timer));
-    timer(t, 0);   // without a note it is as ever: the line
+    timer(t, 0);   // without a note it is as ever: the time, the cover beside it
     t.wait(2);
-    CHECK(t.f.look == Look::Strip);
+    CHECK(t.f.look == Look::Slim && t.f.front == Front::None && t.f.split > .99f);
 
     Sim old = chosen();   // a song chosen by its circle long ago does not take the pill from a new timer
     old.tell({});
     old.wait(2);
-    CHECK(old.f.look == Look::Strip);
+    CHECK(old.f.look == Look::Slim && old.f.front == Front::None);
     timer(old, 1500);
     old.wait(2);
     CHECK(besideCover(old.f, NoteKind::Timer));
 
-    Sim m = playing();   // a meeting's 8 s; after them it is not in the pill, and nothing changes for the song
+    Sim m = playing();   // a meeting's 8 s; after them it keeps the pill, the cover beside it
     m.pause();
     m.to(100);
     meet(m, m.t + 500);
     m.wait(2);
     CHECK(besideCover(m.f, NoteKind::Meeting));
     m.wait(10);
-    CHECK(m.f.look == Look::Strip);
+    CHECK(besideCover(m.f, NoteKind::Meeting));
 }
 
 // a note has the pill and `sign` is on the circle beside it
@@ -7222,9 +7239,9 @@ void with_nothing_else_on_a_second_thing_is_the_circle_beside_the_note() {
     CHECK(withSign(m.f, NoteKind::Meeting, Sign::Timer));
     m.point(0, 300);
     m.wait(1);
-    timer(m, 0);   // and with the other gone it is as if it had not been brought: nothing else on, the line
+    timer(m, 0);   // and with the other gone it is as if it had not been brought: nothing else on, the meeting keeps the pill
     m.wait(2);
-    CHECK(m.f.look == Look::Strip);
+    CHECK(pillIs(m.f, NoteKind::Meeting));
 
     Sim w;   // a WhatsApp message: its own pill first, as ever, then the circle
     timer(w, 1500);
@@ -7997,7 +8014,7 @@ void with_nothing_to_show_only_the_line_changes_monitor() {
     CHECK(untilMove(s));
     moved(s);
     s.wait(2);
-    CHECK(s.f.look == Look::Strip && s.f.h == 4);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
 }
 
 void on_the_way_nothing_opens_it_and_nothing_stops_it() {
@@ -8081,9 +8098,9 @@ void a_pointer_heard_on_the_way_is_not_on_the_island_after_the_move() {
 void a_pointer_above_the_top_edge_is_outside_in_every_look() {
     struct State { const char* name; float x, y; void (*make)(Sim&); };
     const State states[] = {
-        {"the line", 0, 2, [](Sim&) {}},
+        {"the line", 0, 2, [](Sim& s) { s.logic.fullScreen(true, 0); }},
         {"the slim pill", -70, 29, [](Sim& s) { s.play(); }},
-        {"a pill out of the line", 0, 5, [](Sim&) {}},
+        {"a pill out of the line", 0, 5, [](Sim& s) { s.logic.fullScreen(true, 0); }},
         {"the open player", -70, 29, [](Sim& s) { s.play(), s.openOn(); }},
         {"Claude's card", 0, 29, [](Sim& s) { s.tell({session("a", Working, 0)}), s.wait(2), s.click(0, 29); }},
         {"the menu", -70, 29, [](Sim& s) { openMenu(s); }},
@@ -8282,6 +8299,7 @@ void near_it_nothing_but_the_wheel_is_different() {
     s.wait(2);
     CHECK(s.f.look == Look::Slim);
     Sim line;
+    line.logic.fullScreen(true, 0);
     line.point(100, 5);   // beside the line's 160: still nothing comes out
     CHECK(line.wait(2).look == Look::Strip);
 }
@@ -8634,7 +8652,7 @@ void after_a_click_the_card_goes_at_once_and_the_island_is_what_it_was() {
     CHECK(line.f.front != Front::Note);
     rings(line, 7);   // the other side has not heard yet: it is told again
     line.wait(2);
-    CHECK(line.f.look == Look::Strip);
+    CHECK(line.f.look == Look::Slim && line.f.front == Front::None);
     line.wait(10);
     CHECK(line.f.spark >= .9f && std::isinf(line.logic.nextWake(line.t)));   // no spark, and nothing wakes
 
@@ -9095,7 +9113,7 @@ void call_ended_stands_on_the_pill_for_2_seconds() {
     Sim nothing = talking();
     tellCall(nothing, CallStage::Ended, nothing.t - 5, nothing.t);
     nothing.wait(3);
-    CHECK(nothing.f.look == Look::Strip && std::isinf(nothing.logic.nextWake(nothing.t)));
+    CHECK(nothing.f.look == Look::Slim && nothing.f.front == Front::None && std::isinf(nothing.logic.nextWake(nothing.t)));
 }
 
 void in_full_screen_or_tucked_a_running_call_is_the_line_with_a_green_end() {
@@ -9418,10 +9436,10 @@ bool wave(const Frame& f) { return f.look == Look::Slim && f.front == Front::Voi
 bool onCircle(const Frame& f) { return f.look == Look::Slim && f.sign == Sign::Voice && f.split > .99f && f.circleSign > .99f; }
 
 void with_nothing_on_or_only_the_line_the_wave_has_the_pill() {
-    struct Place { const char* name; std::function<void(Sim&)> before; };
+    struct Place { const char* name; std::function<void(Sim&)> before; Look rest = Look::Strip; };
     const Place places[] = {
-        {"nothing on", [](Sim&) {}},
-        {"a song paused for long", [](Sim& s) { s.play(), s.wait(1), s.pause(), s.wait(40); }},
+        {"nothing on", [](Sim&) {}, Look::Slim},
+        {"a song paused for long", [](Sim& s) { s.play(), s.wait(1), s.pause(), s.wait(40); }, Look::Slim},
         {"a song in full screen", [](Sim& s) { s.play(), s.logic.fullScreen(true, s.t); }},
         {"Claude in full screen", [](Sim& s) { s.tell({session("a", Working, 0)}), s.logic.fullScreen(true, s.t); }},
         {"a song tucked away", [](Sim& s) { s.play(), s.wait(2), s.point(-70, 29), s.wheel(), s.gone(); }},
@@ -9431,14 +9449,14 @@ void with_nothing_on_or_only_the_line_the_wave_has_the_pill() {
         s.to(1);
         place.before(s);
         s.wait(2);
-        check(s.f.look == Look::Strip, place.name, __LINE__);
+        check(s.f.look == place.rest, place.name, __LINE__);
         dictate(s, Dictating::Listening);
         s.wait(1);
         check(wave(s.f) && std::abs(s.f.h - 36.7f) < .01f, place.name, __LINE__);
         check(s.f.sign == Sign::None && s.f.shared.opacity == 0, place.name, __LINE__);
         dictate(s, Dictating::No);
         s.wait(1);
-        check(s.f.look == Look::Strip && s.f.slimVoice.opacity == 0, place.name, __LINE__);
+        check(s.f.look == place.rest && s.f.slimVoice.opacity == 0, place.name, __LINE__);
     }
     Sim p;  // paused from the menu there is none
     p.logic.pauseIsland(true, p.t);
@@ -9560,7 +9578,7 @@ void as_dictation_begins_a_card_and_the_menu_close_to_the_pill_and_a_calls_card_
     CHECK(w.f.look == Look::Slim && onCircle(w.f));
 }
 
-void the_wave_that_goes_leaves_the_line_under_the_mouse_and_the_circle_waits_for_it() {
+void the_wave_that_goes_leaves_the_pill_under_the_mouse_and_the_circle_waits_for_it() {
     Sim s;
     dictate(s, Dictating::Listening);
     s.wait(1);
@@ -9572,7 +9590,7 @@ void the_wave_that_goes_leaves_the_line_under_the_mouse_and_the_circle_waits_for
     CHECK(s.click(0, 29).empty());  // nothing came up under the mouse to be clicked
     s.gone();
     s.wait(2);
-    CHECK(s.f.look == Look::Strip);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None);
     Sim c;  // on the circle: it stays until the mouse has left, as every circle does
     c.play();
     c.wait(2);
@@ -10029,9 +10047,10 @@ Sim today(const std::function<void(Sim&)>& before = [](Sim&) {}) {
     s.wait(2);
     return s;
 }
-// its four round buttons on the screen: their middles 64, 157.33, 250.67 and 344 from the card's left edge, which is 204
-// left of the middle; 123 from its top without a meeting's row and 36 lower with one
-const float TodayX[4] = {-140, -46.67f, 46.67f, 140};
+// its round buttons on the screen: the three at 86, 204 and 322 from the card's left edge, which is 204 left of the middle,
+// Timer's four at 64, 157.33, 250.67 and 344; 123 from its top without a meeting's row and 36 lower with one
+const float TodayX[3] = {-118, 0, 118};
+const float PickX[4] = {-140, -46.67f, 46.67f, 140};
 constexpr float TodayY = 11.3f + 123, TodayRowY = TodayY + 36;
 bool isToday(const Frame& f) { return f.look == Look::Large && f.front == Front::None; }
 
@@ -10054,11 +10073,11 @@ void a_click_on_the_empty_pill_opens_today() {
     CHECK(isToday(s.f));
     s.point(0, 300);  // and it closes as any card does
     s.wait(2);
-    CHECK(s.f.look == Look::Strip && s.f.today.opacity == 0);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None && s.f.today.opacity == 0);
 }
 
 void each_button_of_today_asks_for_its_thing_and_closes_it() {
-    const std::pair<int, Action::Kind> buttons[] = {{0, Action::OpenSpotify}, {2, Action::OpenClaude}, {3, Action::Ask}};
+    const std::pair<int, Action::Kind> buttons[] = {{0, Action::OpenSpotify}, {2, Action::OpenClaude}};
     for (const auto& [i, kind] : buttons) {
         Sim s = today();
         s.point(TodayX[i], TodayY);
@@ -10066,7 +10085,7 @@ void each_button_of_today_asks_for_its_thing_and_closes_it() {
         CHECK(s.f.lit != Control::None);
         CHECK(one(s.click(TodayX[i], TodayY), kind));
         s.wait(2);
-        CHECK(s.f.look == Look::Strip && s.f.today.opacity == 0);  // closed, and the pointer is below the pill
+        CHECK(s.f.look == Look::Slim && s.f.front == Front::None && s.f.today.opacity == 0);  // closed, and the pointer is below the pill
     }
 }
 
@@ -10078,14 +10097,14 @@ void todays_timer_has_the_four_minutes_as_a_second_step() {
         s.wait(1);
         CHECK(isToday(s.f) && s.f.picking);
         NEAR(s.f.h, 190, .01);
-        CHECK(s.click(TodayX[i], TodayY).empty());  // no app, the logic's own timer
+        CHECK(s.click(PickX[i], TodayY).empty());  // no app, the logic's own timer
         s.wait(2);
         CHECK(s.f.look == Look::Slim && s.f.front == Front::Note && s.f.note == NoteKind::Timer);
         NEAR(s.f.timerLeft, 60 * minutes[i] - 2, 1.5);
     }
     Sim s = today();  // leaving the card forgets the choice
     s.click(TodayX[1], TodayY);
-    s.click(TodayX[1], TodayY);  // a double click's second half starts no timer
+    s.click(PickX[1], TodayY);  // a double click's second half starts no timer
     s.wait(1);
     CHECK(isToday(s.f) && s.f.picking);
     s.point(0, 300);
@@ -10131,17 +10150,6 @@ void what_comes_while_today_is_open_waits_until_it_has_closed() {
     CHECK(m.f.front == Front::Menu);
 }
 
-void the_weathers_corner_opens_open_meteo() {
-    Sim s = today([](Sim& s) {
-        Metrics m;
-        m.corner = 110;
-        s.logic.metrics(m);
-    });
-    CHECK(one(s.click(381 - 204 - 20, 11.3f + 50), Action::OpenWeather));
-    Sim none = today();
-    CHECK(none.click(381 - 204 - 20, 11.3f + 50).empty());
-}
-
 void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
     Sim s;
     Metrics m;
@@ -10173,6 +10181,99 @@ void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
     Sim t = today([](Sim& s) { s.logic.meeting("a", s.t + 1800, s.t + 3600, s.t, s.t + 900); });  // that one is tomorrow's
     CHECK(!t.f.later && !t.f.soon);
     NEAR(t.f.h, 190, .01);
+}
+
+// ---------------------------------------------------------------- with nothing on the pill stays
+
+bool isTime(const Frame& f) { return f.look == Look::Slim && f.front == Front::None; }
+
+void with_nothing_on_the_pill_is_there_with_no_mouse() {
+    Sim s;
+    s.to(2);
+    CHECK(isTime(s.f) && s.f.slimNone.opacity > .99f);
+    NEAR(s.f.w, 193, .01);
+    s.point(0, 29);
+    s.wait(1);
+    s.gone();
+    s.wait(2);
+    CHECK(isTime(s.f));
+}
+
+void the_wheel_up_hides_the_pill_and_down_brings_it_back() {
+    Sim s;
+    s.point(0, 29);
+    s.wait(1);
+    s.wheel(120);
+    s.wait(2);
+    CHECK(s.f.look == Look::Strip);
+    s.wheel(-120);   // where it was hidden
+    s.wait(2);
+    CHECK(isTime(s.f));
+    s.point(0, 300);
+    s.wait(2);
+    CHECK(isTime(s.f));
+}
+
+void a_paused_song_gives_way_to_the_time_and_is_the_circle_beside_it() {
+    Sim s = playing();
+    s.pause();
+    s.to(s.t + 35);
+    CHECK(isTime(s.f) && s.f.split > .99f && s.f.circleCover == 1 && s.f.circleSign == 0);
+    s.point(-22, 29);   // the mouse on the pill does not change it into the song
+    s.wait(1);
+    CHECK(isTime(s.f) && s.f.split > .99f);
+    CHECK(s.click(circleX(s.f), 29).empty());
+    s.wait(2);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::Music && s.f.split < .01f);
+    s.point(0, 300);
+    s.wait(40);
+    CHECK(isTime(s.f) && s.f.split > .99f);
+
+    Sim q;   // under the mouse no circle comes
+    q.point(0, 29);
+    q.wait(1);
+    q.pause();
+    q.wait(1);
+    CHECK(isTime(q.f) && q.f.split < .01f);
+    q.point(0, 300);
+    q.wait(2);
+    CHECK(isTime(q.f) && q.f.split > .99f);
+}
+
+void what_waits_is_the_circle_beside_the_time() {
+    Sim s;
+    s.to(1);
+    chat(s, 1);
+    s.wait(3);
+    CHECK(s.f.front == Front::Chat);   // its own pill in the first seconds, as ever
+    s.wait(8);
+    CHECK(isTime(s.f) && s.f.sign == Sign::Chat && s.f.split > .99f && s.f.circleSign == 1);
+    CHECK(opens(s.click(circleX(s.f), 29)));
+    s.wait(2);
+    CHECK(isTime(s.f) && s.f.split < .01f);
+
+    Sim p;
+    p.to(1);
+    shot(p, 1);
+    p.wait(12);   // its pill has been, its minute is not over
+    CHECK(isTime(p.f) && p.f.sign == Sign::Shot && p.f.split > .99f);
+    CHECK(one(p.click(circleX(p.f), 29), Action::OpenShot));
+    p.wait(2);
+    CHECK(isTime(p.f) && p.f.split < .01f);
+}
+
+// the minute is the app's to wake for: the logic has no wake of its own
+void the_pill_of_the_time_wakes_for_nothing_of_the_logics() {
+    Sim s;
+    s.to(3);
+    CHECK(isTime(s.f) && s.logic.nextWake(s.t) == INFINITY);
+    chat(s, 1);
+    s.wait(20);
+    CHECK(isTime(s.f) && s.logic.nextWake(s.t) == INFINITY);   // with WhatsApp's circle
+    Sim p = playing();
+    p.pause();
+    p.wait(40);
+    CHECK(isTime(p.f) && p.logic.nextWake(p.t) == INFINITY);   // and with a paused song's
 }
 
 int main() {
@@ -10218,13 +10319,13 @@ int main() {
     RUN(a_short_note_borrows_the_pill_from_a_running_timer);
     RUN(the_island_sleeps_until_next_wake_with_a_timer_running_and_hidden);
     RUN(a_short_note_borrows_the_pill_and_gives_it_back);
-    RUN(a_short_note_comes_out_of_the_line_and_goes_back);
+    RUN(a_short_note_takes_the_pill_and_gives_it_back);
     RUN(no_circle_stands_beside_a_short_note);
     RUN(a_short_note_waits_for_the_mouse_to_leave_the_pill_and_lapses);
     RUN(a_short_note_waits_for_a_card_a_menu_a_held_button_and_a_question);
     RUN(a_click_on_a_short_note_only_sends_it_away);
     RUN(full_screen_tucked_away_or_paused_shows_no_short_note);
-    RUN(nothing_on_is_the_strip);
+    RUN(nothing_on_is_the_pill);
     RUN(pointer_in_the_top_zone_shows_the_empty_pill);
     RUN(playing_is_the_slim_pill);
     RUN(lyric_pill_is_as_wide_as_the_longest_line);
@@ -10530,7 +10631,7 @@ int main() {
     RUN(beside_what_is_in_the_pill_the_circle_is_the_wave);
     RUN(the_wave_in_the_pill_keeps_it_and_what_starts_meanwhile_waits);
     RUN(as_dictation_begins_a_card_and_the_menu_close_to_the_pill_and_a_calls_card_stays);
-    RUN(the_wave_that_goes_leaves_the_line_under_the_mouse_and_the_circle_waits_for_it);
+    RUN(the_wave_that_goes_leaves_the_pill_under_the_mouse_and_the_circle_waits_for_it);
     RUN(the_bars_are_the_voice_from_the_middle_outwards);
     RUN(writing_the_bars_sink_and_a_ripple_runs_outwards_once_a_second);
     RUN(with_animations_off_the_bars_follow_the_voice_and_the_ripple_stands_still);
@@ -10565,8 +10666,12 @@ int main() {
     RUN(each_button_of_today_asks_for_its_thing_and_closes_it);
     RUN(todays_timer_has_the_four_minutes_as_a_second_step);
     RUN(what_comes_while_today_is_open_waits_until_it_has_closed);
-    RUN(the_weathers_corner_opens_open_meteo);
     RUN(a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card);
+    RUN(with_nothing_on_the_pill_is_there_with_no_mouse);
+    RUN(the_wheel_up_hides_the_pill_and_down_brings_it_back);
+    RUN(a_paused_song_gives_way_to_the_time_and_is_the_circle_beside_it);
+    RUN(what_waits_is_the_circle_beside_the_time);
+    RUN(the_pill_of_the_time_wakes_for_nothing_of_the_logics);
 
     std::printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

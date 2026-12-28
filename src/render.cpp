@@ -136,13 +136,12 @@ const char* const kCalendar = "<g fill='none' stroke='#fff' stroke-width='2' str
     "<rect x='3' y='5' width='18' height='16' rx='3'/><path d='M3 10.5h18M8 3v4M16 3v4'/></g>";
 const char* const kHeadphones = "<path d='M4 16v-4a8 8 0 0 1 16 0v4' fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round'/>"
     "<rect x='2.5' y='13.5' width='4.5' height='7.5' rx='2'/><rect x='17' y='13.5' width='4.5' height='7.5' rx='2'/>";
-// The signs of the empty island's card, in a 24 x 24 box: Spotify's, a stopwatch and the spark that stands for "Ask".
+// The signs of the empty island's card, in a 24 x 24 box: Spotify's and a stopwatch.
 const char* const kSpotifyMark = "<circle cx='12' cy='12' r='11' fill='#1ed760'/><g fill='none' stroke='#000' stroke-linecap='round'>"
     "<path d='M6 9.1c4-1.2 8.7-.8 12.2 1.2' stroke-width='2'/><path d='M6.6 12.6c3.4-1 7.2-.6 10.2 1.1' stroke-width='1.7'/>"
     "<path d='M7.2 15.9c2.9-.8 5.9-.5 8.4.9' stroke-width='1.4'/></g>";
 const char* const kStopwatch = "<g fill='none' stroke='#ff9f0a' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='13.5' r='7.5'/>"
     "<path d='M12 9.5v4l2.5 1.5M9.5 2.5h5'/></g>";
-const char* const kAskStar = "<path d='M12 2.5c.9 5.2 3.3 7.9 9 9.5-5.7 1.6-8.1 4.3-9 9.5-.9-5.2-3.3-7.9-9-9.5 5.7-1.6 8.1-4.3 9-9.5z' fill='#fff'/>";
 // The weather's, in the same box: by WMO's code, and by night with a moon for the sun.
 std::string skySign(const Sky& sky) {
     const std::string orb = sky.day
@@ -1604,21 +1603,23 @@ struct Renderer::Impl {
                 else p->v.Opacity(i == faceUp ? 1.f : 0.f);
             }
     }
-    // Time, date and weather; the next meeting's row, where there is one today; four round buttons and what they are.
+    // Time, date and weather; the next meeting's row, where there is one today; three round buttons and what they are, or
+    // Timer's four.
     void todayCard(const Frame& f, const Content& k) {
         if (f.look != Look::Large) return;   // on its way out it keeps what it says
-        const float right = meteoBox(0).x;   // where the weather, the meeting's start and the card's words end
+        const float right = 381;   // where the weather and the meeting's start end
         if (const std::wstring key = k.time + L"|" + k.date + L"|" + skyKey(k); key != headKey) {
             headKey = key;
             put(todayHead, 0, 0, kLW, 90, [&](ID2D1DeviceContext* dc) {
-                figures(dc, k.time, huge, 27, row_(dc, 21 + huge.baseline, -.15f), 0xffffff);
+                const float line = row_(dc, 21 + huge.baseline, -.15f);
+                figures(dc, k.time, huge, 27, line, 0xffffff);
                 html(dc, k.date, ask, 27, 78.3f, 0x808080);
                 if (!k.sky) return;
                 const std::wstring n = degreesOf(*k.sky);
-                const float at = right - textWidth(n, degrees);
-                svg(dc, at - 9 - 40, 24, 40, 40, "24 24", skySign(*k.sky));   // level with the degrees, clear of the words under them
-                html(dc, n, degrees, at, 28 + degrees.baseline, 0xffffff);
-                html(dc, L"Open-Meteo", time, right - textWidth(L"Open-Meteo", time), 74.5f, 0x8e8e93);
+                // the sign and the degrees have their middle on the middle of the time's figures
+                const float at = right - textWidth(n, degrees), mid = line - .364f * huge.size;
+                svg(dc, at - 9 - 40, mid - 20, 40, 40, "24 24", skySign(*k.sky));
+                html(dc, n, degrees, at, mid + .364f * degrees.size, 0xffffff);
             });
         }
         todayNext.v.IsVisible(f.later);
@@ -1637,15 +1638,17 @@ struct Renderer::Impl {
         if (key == discKey) return;
         discKey = key;
         const float cy = todayY(f.later);
+        const int discs = f.picking ? 4 : 3;
+        today[3].node.IsVisible(f.picking);
         put(todayWords, 0, cy + 28, kLW, 22, [&](ID2D1DeviceContext* dc) {
-            const wchar_t* const labels[] = { L"Spotify", L"Timer", L"Claude", L"Ask" };
-            for (int i = 0; i < 4; i++) {
+            const wchar_t* const labels[] = { L"Spotify", L"Timer", L"Claude" };
+            for (int i = 0; i < discs; i++) {
                 const wchar_t* const word = f.picking ? L"min" : labels[i];
-                html(dc, word, time, todayX(i) - textWidth(word, time) / 2, cy + 41.2f, 0x8e8e93);
+                html(dc, word, time, todayX(i, f.picking) - textWidth(word, time) / 2, cy + 41.2f, 0x8e8e93);
             }
         });
-        for (int i = 0; i < 4; i++) {
-            const float cx = todayX(i);
+        for (int i = 0; i < discs; i++) {
+            const float cx = todayX(i, f.picking);
             fixed(today[i], { cx - 24, cy - 24, 48, 48 }, [&](ID2D1DeviceContext* dc) {
                 dc->FillEllipse({ { cx, cy }, 24, 24 }, solid(dc, 0x1c1c1e).get());
                 if (f.picking) {   // the timer's minutes, in the same places
@@ -1653,7 +1656,7 @@ struct Renderer::Impl {
                     html(dc, n[i], title, cx - textWidth(n[i], title) / 2, cy + .364f * title.size, 0xffffff);
                     return;
                 }
-                const char* const shapes[] = { kSpotifyMark, kStopwatch, burst(), kAskStar };
+                const char* const shapes[] = { kSpotifyMark, kStopwatch, burst() };
                 const float side = i == 0 ? 24.f : i == 2 ? 20.f : 22.f;
                 svg(dc, cx - side / 2, cy - side / 2, side, side, i == 2 ? "20 20" : "24 24", shapes[i]);
             });
@@ -2792,7 +2795,6 @@ Metrics Renderer::measure(const Content& c) {
         // the empty island's before it: 12, the start and 14
         m.soonSlim = std::clamp(named + 12 + std::round(d->figures(nullptr, c.meetingAt, d->name, 0, 0, 0)) + 14, 193.f, kMeetingPillMost);
     }
-    if (c.sky) m.corner = std::ceil(d->textWidth(d->degreesOf(*c.sky), d->degrees)) + 49;   // the sign, 9 and the degrees
     return m;
 }
 

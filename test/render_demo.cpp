@@ -4351,7 +4351,7 @@ static int assistantSheet(const wchar_t* path) {
 
 // render_demo --today <png>: the empty island's pill and card as the logic and the renderer make them, on a window never
 // shown. At 80 and 110 %: nothing touches or is cut, and a long meeting's name keeps off its time. The picture, at 200 %:
-// the pill with the weather, without and before a meeting; the card with a meeting, without, and the timer's second step.
+// the pill alone, with WhatsApp's circle and with a paused song's cover, and the card with a meeting.
 static int todaySheet(const wchar_t* path) {
     const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
         0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
@@ -4366,16 +4366,19 @@ static int todaySheet(const wchar_t* path) {
         bool night = false;
         int degrees = 24;
         const wchar_t *time = L"14:32", *day = L"Mon 28 Dec", *date = L"Monday, 28 December";
+        int waits = 0;                        // what is on the circle beside the pill: 1 WhatsApp's, 2 a paused song's cover
     };
     const wchar_t* const Short = L"Design review";
     const wchar_t* const Long = L"Quarterly planning with the whole of the harbour team and their guests";
     const Case cases[] = {
         { "the pill with the weather", 2, nullptr, 0, false, false, true },
-        { "the pill without", -1, nullptr, 0, false, false, true },
-        { "the pill before a meeting", 2, Short, .5 * Hours, false, false, true },
+        { "the pill with WhatsApp's circle", 2, nullptr, 0, false, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 1 },
+        { "the pill with a paused song", 2, nullptr, 0, false, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 2 },
         { "the card with a meeting", 2, Short, 3 * Hours, true, false, true },
-        { "the card without", -1, nullptr, 0, true, false, true },
-        { "the timer's second step", 2, Short, 3 * Hours, true, true, true },
+        { "the pill without", -1 },
+        { "the pill before a meeting", 2, Short, .5 * Hours },
+        { "the card without", -1, nullptr, 0, true },
+        { "the timer's second step", 2, Short, 3 * Hours, true, true },
         { "a long name on the pill", 2, Long, .5 * Hours },
         { "a long name on the card", 2, Long, 3 * Hours, true },
         { "a 12-hour pill, long day", -1, nullptr, 0, false, false, false, false, 24, L"12:59 PM", L"Wed 30 Sep" },
@@ -4398,10 +4401,14 @@ static int todaySheet(const wchar_t* path) {
             const Metrics sizes = renderer.measure(n.content);
             n.logic.metrics(sizes);
             if (of.meeting) n.logic.meeting("m", of.in, of.in + 1800, n.t);
-            n.logic.pointer(0, 5, n.t), n.wait(1);   // the pill comes
-            n.logic.pointer(0, 29, n.t), n.wait(.5);
+            if (of.waits == 1) n.logic.chat(1, true, n.t), n.wait(8);   // its own pill has been
+            if (of.waits == 2) {
+                n.content.cover = renderer.cover(art(kSongs[0]).data(), 192, 192);
+                n.logic.music(Music::Paused, false, n.t);
+            }
+            n.wait(1.5);   // the pill is there with no mouse
             if (of.card) callPress(n, 0, 29), n.wait(1.5);
-            if (of.picked) callPress(n, n.f.left + todayX(1), n.f.top + todayY(n.f.later)), n.wait(.5);
+            if (of.picked) callPress(n, n.f.left + todayX(1, false), n.f.top + todayY(n.f.later)), n.wait(.5);
             if (of.card) n.logic.pointer(n.f.left + 200, n.f.top + 90, n.t), n.wait(1);   // on the card, on nothing
             pump(300);
             const int high = (int)std::ceil((of.card ? 250 : 60) * k);
@@ -4433,6 +4440,9 @@ static int todaySheet(const wchar_t* path) {
                     gap = std::max(gap, run);
                 }
                 say(gap >= 10, "its two ends come too near each other");
+                // the circle's middle: 44.2 past the middle of the pill's round end
+                const float cx = w - 18.35f + 44.2f;
+                say(of.waits ? n.f.split > .99f && lit(cx - 12, 6, cx + 12, 30) : n.f.split < .01f && !lit(w + 8, 0, w + 60, h), "its circle");
             } else {
                 const bool row = of.meeting != nullptr;
                 const float top = todayY(row) - 24;   // the discs'
@@ -4441,17 +4451,33 @@ static int todaySheet(const wchar_t* path) {
                 say(!lit(0, 0, 20, h) && !lit(388, 0, 408, h) && !lit(0, 0, 408, 14) && !lit(0, h - 10, 408, h), "something at its edge");
                 say(lit(27, 25, 180, 58) && lit(27, 63, 200, 84), "no time or date");
                 say(!lit(0, 86, 408, 97) && (!row || !lit(0, 121, 408, 133)) && !lit(0, top + 49.5f, 408, top + 53), "rows that touch");
-                for (int i = 0; i < 4; i++) {
-                    say(lit(todayX(i) - 12, top + 12, todayX(i) + 12, top + 36) && lit(todayX(i) - 24, top + 54, todayX(i) + 24, top + 70), "a button is missing");
-                    if (i < 3) say(!lit(todayX(i) + 28, top, todayX(i + 1) - 28, top + 72), "buttons that touch");
+                const int buttons = of.picked ? 4 : 3;
+                for (int i = 0; i < buttons; i++) {
+                    const float cx = todayX(i, of.picked);
+                    say(lit(cx - 12, top + 12, cx + 12, top + 36) && lit(cx - 24, top + 54, cx + 24, top + 70), "a button is missing");
+                    if (i < buttons - 1) say(!lit(cx + 28, top, todayX(i + 1, of.picked) - 28, top + 72), "buttons that touch");
                 }
+                say(!lit(20, top, todayX(0, of.picked) - 28, top + 72) && !lit(todayX(buttons - 1, of.picked) + 28, top, 388, top + 72),
+                    "something beside the buttons");
                 say(!lit(225, 14, 262, 85), "the time or date comes too near the weather");
                 if (of.code < 0) say(!lit(262, 14, 408, 85), "something in the corner with no weather");
                 else {
-                    const float at = 381 - (sizes.corner - 49);   // where the degrees begin, to a DIP
-                    say(lit(at - 49, 30, at - 9, 62) && lit(at, 30, 381, 58) && lit(312, 66, 381, 78), "the weather is missing a part");
-                    say(!lit(at - 7, 28, at - 1, 62), "the sign touches the degrees");
-                    say(!lit(at - 49, 63, 381, 64.7f), "the sign comes down to Open-Meteo");   // dark all the way across
+                    say(lit(262, 17, 340, 60) && lit(355, 22, 381, 56), "the weather is missing a part");
+                    float dark = 0, between = 0;   // the widest dark stretch where the sign ends and the degrees begin
+                    for (float x = 290; x < 370; x += 1 / k) {
+                        dark = lit(x, 14, x + 1 / k, 62) ? 0 : dark + 1 / k;
+                        between = std::max(between, dark);
+                    }
+                    say(between >= 6, "the sign touches the degrees");
+                    say(!lit(262, 62, 408, 85), "something under the weather");
+                    // the middle of what is bright between two x, above the date
+                    const auto midway = [&](float x0, float x1) {
+                        float from = 0, to = 0;
+                        for (float y = 14; y < 62; y += 1 / k)
+                            if (lit(x0, y, x1, y + 1 / k)) from = from ? from : y, to = y;
+                        return (from + to) / 2;
+                    };
+                    say(std::fabs(midway(27, 200) - midway(355, 381)) <= 1.5f, "the degrees are not level with the time");
                 }
                 if (row) say(lit(27, 99, 45, 119) && lit(54, 99, 200, 119) && lit(343, 99, 381, 119) && !lit(331, 97, 340, 121), "the meeting's row");
             }

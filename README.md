@@ -73,10 +73,10 @@ Its way of working follows [BUA Dive](https://github.com/AliSharjeell/BUADive), 
 ### When nothing is running
 
 <div align="center">
-<img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather, the next meeting, and round buttons for Spotify, a timer, Claude and the assistant">
+<img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather, the next meeting, and round buttons for Spotify, a timer and Claude">
 </div>
 
-Move the mouse to the thin line: there is **the time and the weather**, and in the hour before a meeting its name. A click opens the rest of your day, with Spotify, a timer, Claude and the assistant one click away. The weather is off until you switch it on in the right-click menu.
+The pill shows **the time and the weather**, and in the hour before a meeting its name. A click opens the rest of your day, with Spotify, a timer and Claude one click away. The weather is off until you switch it on in the right-click menu.
 
 ### The rest of your day
 
@@ -153,7 +153,7 @@ Right-click the island, **API keys**. **Get** opens the page where a key is made
 | | |
 |---|---:|
 | Program | one file, 1.6 MB |
-| Memory, nothing going on | 4.5 MB |
+| Memory, scrolled away into the line | 4.5 MB |
 | Memory, a song plays, with the wave | 5.7 MB |
 | Memory, a song plays, with lyrics | 9.4 MB |
 | Memory, while you open and use it | about 13 MB |
@@ -194,7 +194,7 @@ The same care is in the parts nobody notices:
 <img src="docs/readme/line.png" width="720" alt="Only a thin line at the top edge, with the spark glowing on it">
 </div>
 
-Nothing going on, or a full-screen window? Then only a line of about 4 pixels is left at the top edge. Even there the spark finds you when Claude needs an answer, and a WhatsApp call that rings still opens its card.
+Scroll up on it, or go full screen, and only a line of about 4 pixels is left at the top edge. Even there the spark finds you when Claude needs an answer, and a WhatsApp call that rings still opens its card.
 
 | You | The island |
 |---|---|

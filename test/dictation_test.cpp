@@ -1051,42 +1051,6 @@ void theAssistantsKey() {
           "the dictation's key cannot be its key too: it goes on waiting");
 }
 
-// The empty island's "Ask": hands-free for the assistant, as a double tap of its key leaves it, with no key chosen too.
-void askedWithNoKey() {
-    Rig r(Keys{});
-    const std::string heard = "what is on today";
-    r.server.heard = { 200, said(heard) };
-    const auto listens = [&] {
-        return until([&] { const auto n = r.d->now(); return n.state == Dictating::Listening && n.forAssistant; }, 1) && until([] { return hooks == 1; }, 1);
-    };
-    const auto gone = [&] { return r.is(Dictating::No) && until([] { return hooks == 0; }, 1); };
-    pause(.05);
-    const bool quiet = hooks == 0;
-    r.d->handsFree();
-    check(quiet && listens(), "no key chosen: asked by the card it listens for the assistant, and the hook is there meanwhile");
-    say(.6), pause(.33);
-    r.d->finish();
-    check(until([&] { return r.questions() == 1; }) && r.asked[0] == std::wstring(winrt::to_hstring(heard)) && gone() && pastes() == 0,
-          "  a click on the wave ends it: asked, as heard, and the hook goes");
-
-    r.d->handsFree();
-    listens(), say(.3);
-    const bool down = event(VK_ESCAPE, true), up = event(VK_ESCAPE, false);
-    check(down && up && gone() && (pause(.1), r.questions() == 1), "  Esc ends it, asks nothing and goes no further");
-
-    r.d->useAsk({ VK_F8 });
-    r.d->handsFree();
-    listens(), say(.6), pause(.33);
-    event(VK_F8, true), event(VK_F8, false);
-    check(until([&] { return r.questions() == 2; }) && r.is(Dictating::No), "  and its key ends it as ever");
-
-    r.d->useAsk({});
-    r.d->allow(false);
-    r.d->handsFree();
-    pause(.05);
-    check(r.d->now().state == Dictating::No && hooks == 0, "  not while the island is paused");
-}
-
 // Real Windows takes the Initialize; Start and all after it are the test's own.
 void theRealMicrophone() {
     Rig r;
@@ -1404,7 +1368,6 @@ int wmain(int argc, wchar_t** argv) {
         removeLeavesNoKeyAtAll();
         ending();
         theAssistantsKey();
-        askedWithNoKey();
         theRealMicrophone();
         check(strayHosts == 0, "nothing was asked of another host");
         return failures;

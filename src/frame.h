@@ -25,8 +25,8 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     Ok, Ok0, Ok1, Ok2, Ok3,       // a finished conversation's, cleared with no window asked for: the top one's, the rows'
     Pin, Pin0, Pin1, Pin2, Pin3,  // the pins, in the same order
     HelpStop, HelpOk,     // the assistant's: of its card that asks, and also on its pill: OK where it asks, Stop where it looks or works
-    // of the empty island's card: its round buttons (Spotify is the fourth, above) and the weather's corner
-    TimerPick, ClaudeApp, Ask, Meteo,
+    // of the empty island's card: its round buttons (Spotify is the third, above)
+    TimerPick, ClaudeApp,
     // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its eight rows, and
     // from Demo on the made-up player's choices
     Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Weather, Key, AskKey, ApiKeys, CheckUpdates, Quit, Demo, DemoEnd = Demo + 10,   // Key: the dictation's, AskKey: the assistant's
@@ -145,17 +145,16 @@ inline float helpHeight(int lines, bool grey, bool asks) {
 inline MenuBox helpBox(Control c, int lines) { return { c == Control::HelpOk ? 208.f : 23.5f, helpButtons(lines), 176.5f, 44 }; }
 
 // The card of the empty island, "Today": the next meeting's row is there only where one is still to come today, and without
-// it the card and its four round buttons are 36 lower. The buttons' middles, evenly from 64 to 344.
+// it the card and its round buttons are 36 lower. Three buttons, their middles at 86, 204 and 322; Timer's four, once it is
+// picked, evenly from 64 to 344.
 inline float todayHeight(bool later) { return later ? 226.f : 190.f; }
-inline float todayX(int i) { return 64 + 280 / 3.f * i; }
+inline float todayX(int i, bool picking) { return picking ? 64 + 280 / 3.f * i : 86 + 118.f * i; }
 inline float todayY(bool later) { return later ? 159.f : 123.f; }
-// What its i-th button is: Spotify, Timer, Claude and Ask, or once Timer is picked the four minutes in their places
+// What its i-th button is: Spotify, Timer and Claude, no fourth; or once Timer is picked the four minutes
 inline Control todayButton(int i, bool picking) {
-    const Control first[] = { Control::Spotify, Control::TimerPick, Control::ClaudeApp, Control::Ask };
+    const Control first[] = { Control::Spotify, Control::TimerPick, Control::ClaudeApp, Control::None };
     return picking ? static_cast<Control>(static_cast<int>(Control::Timer5) + i) : first[i];
 }
-// The weather's corner of that card, `wide` as it was measured: it ends at 381. A click on it opens Open-Meteo's page.
-inline MenuBox meteoBox(float wide) { return { 381 - wide, 24, wide, 56 }; }
 
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
 constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
@@ -295,9 +294,9 @@ struct Content {
 // What the renderer measured, fed back to the logic whenever Content changes.
 // claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
 // helpLines: of the assistant's sentence on its card, 1 to 3; helpSlim: how wide its one-line pill is.
-// soonSlim: how wide the empty island's pill is where it says the next meeting; corner: the weather's on its card, 0: none
+// soonSlim: how wide the empty island's pill is where it says the next meeting
 struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
-                 int helpLines = 1; float helpSlim = 193, meetingSlim = 193, soonSlim = 193, corner = 0; };
+                 int helpLines = 1; float helpSlim = 193, meetingSlim = 193, soonSlim = 193; };
 
 // Everything that moves, for one frame.
 struct Frame {
