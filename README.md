@@ -4,9 +4,13 @@
 
 **Your music, your Claude Code sessions and an assistant that can use your PC,<br>in one living black pill at the top of the screen.**
 
-<a href="docs/readme/film.mp4"><img src="docs/readme/film.webp" width="900" alt="The film: the island plays a song, opens into the player, tells when Claude Code needs you and when it is done, and who wrote on WhatsApp"></a>
+</div>
 
-**[▶ Watch it with sound](docs/readme/film.mp4)** <sub>(23 seconds, in Portuguese)</sub>
+https://github.com/user-attachments/assets/9ea69a6b-6d5c-4aab-9d12-bd05304abe70
+
+<div align="center">
+
+<sub>23 seconds, in Portuguese, with sound</sub>
 
 `Windows 11` · `C++20` · `one 1.6 MB file` · `about 6 MB of memory with a song` · `no framework`
 
