@@ -268,7 +268,7 @@ struct Rig {
 void versions() {
     static_assert(std::string_view(ISLAND_VERSION) == "0.1.0");
     const UpdateSetup real;
-    check(real.latest == L"https://api.github.com/repos/luigilopesz/carmona-dynamic-island/releases/latest" &&
+    check(real.latest == L"https://github.com/luigilopesz/carmona-dynamic-island/releases/latest/download/latest.json" &&
               real.downloads == L"https://github.com/luigilopesz/carmona-dynamic-island/releases/download/" && real.version == L"0.1.0" &&
               real.self.empty(),
           "as they stand: GitHub over HTTPS, this version, this program");
@@ -286,11 +286,10 @@ void versions() {
     r.publish("v0.1.0");
     r.run();
     const auto asked = r.server.asked();
-    check(asked.size() == 1 && asked[0].starts_with("GET /latest ") && has(asked[0], "\r\nUser-Agent: DynamicIslandForWindows/1.0\r\n") &&
-              has(asked[0], "\r\nAccept: application/vnd.github+json\r\n"),
-          "one question, with our name and GitHub's kind of answer, and nothing else when up to date");
-    // the request line, our two headers, Host and Connection, and the empty line's two ends
-    check(asked.size() == 1 && std::count(asked[0].begin(), asked[0].end(), '\n') == 6 && has(asked[0], "\r\nHost: 127.0.0.1:") &&
+    check(asked.size() == 1 && asked[0].starts_with("GET /latest ") && has(asked[0], "\r\nUser-Agent: DynamicIslandForWindows/1.0\r\n"),
+          "one question, with our name, and nothing else when up to date");
+    // the request line, our header, Host and Connection, and the empty line's two ends
+    check(asked.size() == 1 && std::count(asked[0].begin(), asked[0].end(), '\n') == 5 && has(asked[0], "\r\nHost: 127.0.0.1:") &&
               has(asked[0], "\r\nConnection: Keep-Alive\r\n"),
           "  and with nothing more: no cookie, nothing about the PC");
 }
@@ -298,13 +297,18 @@ void versions() {
 void notReached() {
     struct Case { const char* what; Answer answer; Updating state; };
     for (const Case& c : { Case{ "404, none published: up to date", { "", 404 }, Updating::UpToDate }, { "500: not reached", { "", 500 }, Updating::Offline },
-                           { "403: not reached", { "", 403 }, Updating::Offline },
-                           { "the question is not sent elsewhere", { "", 302, "Location: /elsewhere\r\n" }, Updating::Offline } }) {
+                           { "403: not reached", { "", 403 }, Updating::Offline } }) {
         Rig r;
         r.server.set("/latest", c.answer);
-        r.server.set("/elsewhere", { release("v0.2.0") });
         check(r.run().state == c.state && r.server.asked().size() == 1 && r.untouched(), c.what);
     }
+    Rig sent;
+    sent.publish("v0.2.0");
+    sent.server.set("/latest", { "", 302, "Location: /elsewhere\r\n" });
+    sent.server.set("/elsewhere", { release("v0.2.0") });
+    const Update::Now now = sent.run();
+    check(now.state == Updating::Ready && now.version == L"0.2.0" && sent.server.asked().size() == 3,
+          "the question follows where it is sent, and that answer counts");
     Rig r;
     UpdateSetup nobody = r.setup();
     {

@@ -9,7 +9,7 @@
 
 // What a test replaces. As they stand, these are the real ones.
 struct UpdateSetup {
-    std::wstring latest = L"https://api.github.com/repos/luigilopesz/carmona-dynamic-island/releases/latest";
+    std::wstring latest = L"https://github.com/luigilopesz/carmona-dynamic-island/releases/latest/download/latest.json";
     std::wstring downloads = L"https://github.com/luigilopesz/carmona-dynamic-island/releases/download/";   // + <tag>/island.exe
     std::wstring version = L"" ISLAND_VERSION;
     std::filesystem::path self;   // empty: this program's own file

@@ -45,8 +45,8 @@ void CALLBACK answered(HINTERNET, DWORD_PTR context, DWORD what, void*, DWORD le
 }
 
 // One GET, the whole of it within `within` seconds, given up once `quit` is set. status 0: no whole answer. A body longer
-// than `most` is none at all. follow: redirects, which Windows by its own rule never takes from https to http.
-Reply get(const std::wstring& url, const wchar_t* headers, bool follow, size_t most, double within, HANDLE quit) {
+// than `most` is none at all. Redirects are followed, which Windows by its own rule never does from https to http.
+Reply get(const std::wstring& url, size_t most, double within, HANDLE quit) {
     Reply out;
     URL_COMPONENTS u{ sizeof u };
     u.dwHostNameLength = u.dwUrlPathLength = static_cast<DWORD>(-1);
@@ -55,8 +55,6 @@ Reply get(const std::wstring& url, const wchar_t* headers, bool follow, size_t m
                                           WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
     if (!session) return out;
     WinHttpSetStatusCallback(session, answered, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0);
-    DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-    if (!follow) WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never);
     const HINTERNET connect = WinHttpConnect(session, std::wstring(u.lpszHostName, u.dwHostNameLength).c_str(), u.nPort, 0);
     const HINTERNET request = connect ? WinHttpOpenRequest(connect, L"GET", u.lpszUrlPath, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                                            u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
@@ -74,7 +72,7 @@ Reply get(const std::wstring& url, const wchar_t* headers, bool follow, size_t m
             return WaitForMultipleObjects(2, waits, FALSE, static_cast<DWORD>(deadline - std::min(at, deadline))) == WAIT_OBJECT_0 + 1 && !x->failed;
         };
         DWORD status = 0, size = sizeof status;
-        if (WinHttpSendRequest(request, headers, static_cast<DWORD>(-1), nullptr, 0, 0, 0) && done() && WinHttpReceiveResponse(request, nullptr) &&
+        if (WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, nullptr, 0, 0, 0) && done() && WinHttpReceiveResponse(request, nullptr) &&
             done() &&
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size,
                                 WINHTTP_NO_HEADER_INDEX))
@@ -189,8 +187,8 @@ Updating askAdministrator(const std::filesystem::path& self, HWND window, HANDLE
 // The question, the file and its place. `getting` is told the version that is on its way. mayAsk: for an administrator,
 // which the one that was started as one never does.
 Updating bring(const UpdateSetup& setup, HANDLE quit, bool mayAsk, const std::function<void(const std::wstring&)>& getting) try {
-    const Reply reply = get(setup.latest, L"Accept: application/vnd.github+json\r\n", false, MostAnswer, 10, quit);
-    if (reply.status == 404) return Updating::UpToDate;   // none published yet
+    const Reply reply = get(setup.latest, MostAnswer, 10, quit);
+    if (reply.status == 404) return Updating::UpToDate;   // none published yet, or without its latest.json
     if (reply.status != 200) return Updating::Offline;
     const auto release = parsed(reply.body);
     const std::wstring tag = exact(member(release, L"tag_name"));
@@ -211,7 +209,7 @@ Updating bring(const UpdateSetup& setup, HANDLE quit, bool mayAsk, const std::fu
     if (!(size >= 1 && size <= MostProgram) || !isDigest(digest)) return Updating::Failed;
     getting(tag.substr(1));
     // the address is put together here, never taken from the answer
-    const Reply file = get(setup.downloads + tag + L"/island.exe", WINHTTP_NO_ADDITIONAL_HEADERS, true, static_cast<size_t>(size), 120, quit);
+    const Reply file = get(setup.downloads + tag + L"/island.exe", static_cast<size_t>(size), 120, quit);
     if (file.status != 200) return Updating::Offline;
     // until all of this holds, nothing of it is on the disk
     if (file.body.size() != size || !file.body.starts_with("MZ") || _wcsicmp(digestOf(file.body).c_str(), digest.c_str())) return Updating::Failed;
