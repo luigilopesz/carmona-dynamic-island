@@ -45,42 +45,73 @@ void drop(const wchar_t* name) {
     if (keyStore) CredDeleteW((keyStore + std::wstring(name)).c_str(), CRED_TYPE_GENERIC, 0);
 }
 
-KeyLine tryKey(const wchar_t* name, bool claude, const Key& key, const std::wstring& api, HANDLE quit) {
+namespace {
+// The one question, and nothing is stored.
+KeyLine ask(bool claude, const Key& key, const std::wstring& api, HANDLE quit) {
     // the list of models: asking for it costs nothing. anthropic-version as assistant.cpp sends it
     const Reply r = claude ? post(api, L"/v1/models?limit=1", { L"x-api-key: ", key.text, L"\r\nanthropic-version: 2026-10-21" }, {}, 10, quit)
                            : post(api, L"/openai/v1/models", { L"Authorization: Bearer ", key.text }, {}, 10, quit);
     if (WaitForSingleObject(quit, 0) == WAIT_OBJECT_0) return KeyLine::None;
     if (r.status == 401 || r.status == 403) return KeyLine::Refused;
     if (claude && r.status == 400) return KeyLine::Workspace;
-    keep(name, key);
     return r.status == 200 ? KeyLine::Works : KeyLine::Saved;
 }
-
-namespace {
-constexpr const wchar_t* kNames[2] = { L"GROQ_API_KEY", L"ISLAND_CLAUDE_KEY" };   // as dictation and assistant read them
-constexpr const wchar_t* kApis[2] = { L"https://api.groq.com", L"https://api.anthropic.com" };
-constexpr const wchar_t* kClientId = L"spotify-client-id.txt";   // as library does
 }  // namespace
 
-Keys::Keys(std::filesystem::path folder, std::function<void()> changed) : folder_(std::move(folder)), changed_(std::move(changed)) {}
+KeyLine tryKey(const wchar_t* name, bool claude, const Key& key, const std::wstring& api, HANDLE quit) {
+    const KeyLine got = ask(claude, key, api, quit);
+    if (got == KeyLine::Works || got == KeyLine::Saved) keep(name, key);
+    return got;
+}
+
+Keys::Keys(std::filesystem::path folder, std::function<void()> changed, KeysSetup setup)
+    : folder_(std::move(folder)), changed_(std::move(changed)), setup_(std::move(setup)) {}
 
 Keys::~Keys() {
-    SetEvent(quit_);
-    for (std::thread& t : tries_)
-        if (t.joinable()) t.join();
-    CloseHandle(quit_);
+    for (int i = 0; i < 2; ++i) halt(i), CloseHandle(stop_[i]);
+}
+
+void Keys::halt(int i) {
+    SetEvent(stop_[i]);
+    if (tries_[i].joinable()) tries_[i].join();   // it gives up at once
+    ResetEvent(stop_[i]);
+    trying_[i] = false;
+    came_[i] = KeyLine::None;
+}
+
+// pasted: a new key, kept unless it is turned down. Else it is the one that is there, and nothing is stored.
+void Keys::begin(int i, const Key& key, bool pasted) {
+    halt(i);
+    trying_[i] = true;
+    tries_[i] = std::thread([this, i, key, pasted] {
+        const KeyLine got = pasted ? tryKey(setup_.names[i], i == 1, key, setup_.apis[i], stop_[i])
+                                   : ask(i == 1, key, setup_.apis[i], stop_[i]);
+        // only of a key that is in use: a refused one that was pasted leaves the one before as it was
+        if (got == KeyLine::Works || got == KeyLine::Saved) works_[i] = got == KeyLine::Works;
+        trying_[i] = false;
+        came_[i] = got;
+        changed_();
+    });
 }
 
 KeyLine Keys::line(int i) const {
-    if (i == 2) return GetFileAttributesW((folder_ / kClientId).c_str()) != INVALID_FILE_ATTRIBUTES ? KeyLine::Saved : KeyLine::None;
     if (trying_[i]) return KeyLine::Checking;
     Key key;
-    if (key.kept(kNames[i])) return works_[i] ? KeyLine::Works : KeyLine::Saved;
-    return key.read(kNames[i]) == Key::Is::Missing ? KeyLine::None : KeyLine::Windows;
+    if (key.read(setup_.names[i]) == Key::Is::Missing) return KeyLine::None;
+    return works_[i] ? KeyLine::Works : KeyLine::Saved;
+}
+
+void Keys::look() {
+    for (int i = 0; i < 2; ++i) {
+        Key key;
+        const Key::Is is = key.read(setup_.names[i]);
+        if (trying_[i] || works_[i] || is == Key::Is::Missing) continue;
+        if (is == Key::Is::Fine) begin(i, key, false);
+        else came_[i] = KeyLine::Refused, changed_();   // it cannot even be sent
+    }
 }
 
 KeyLine Keys::paste(int i, HWND owner) {
-    if (i < 2 && trying_[i]) return KeyLine::Checking;
     Key key;
     // the clipboard as it is at this click: never written, and copied nowhere but into `key`
     if (OpenClipboard(owner)) {
@@ -93,16 +124,7 @@ KeyLine Keys::paste(int i, HWND owner) {
     }
     if (!key.text[0]) return KeyLine::Copy;
     if (i < 2) {
-        if (tries_[i].joinable()) tries_[i].join();   // the one before has said what it had to
-        trying_[i] = true;
-        tries_[i] = std::thread([this, i, key] {
-            const KeyLine got = tryKey(kNames[i], i == 1, key, kApis[i], quit_);
-            // only of a key that was kept: a refused one leaves the one before as it was
-            if (got == KeyLine::Works || got == KeyLine::Saved) works_[i] = got == KeyLine::Works;
-            trying_[i] = false;
-            came_[i] = got;
-            changed_();
-        });
+        begin(i, key, true);
         return KeyLine::Checking;
     }
     std::error_code ignored;
@@ -110,14 +132,16 @@ KeyLine Keys::paste(int i, HWND owner) {
     char bytes[512];   // asKey() takes hexadecimal only here
     size_t n = 0;
     for (; key.text[n]; ++n) bytes[n] = static_cast<char>(key.text[n]);
-    spill(folder_ / kClientId, { bytes, n });
+    const bool kept = spill(folder_ / L"spotify-client-id.txt", { bytes, n });   // as library reads it
     SecureZeroMemory(bytes, sizeof bytes);
-    return line(i);
+    return kept ? KeyLine::Saved : KeyLine::None;
 }
 
 KeyLine Keys::remove(int i) {
-    if (i < 2) drop(kNames[i]), works_[i] = false;
-    else DeleteFileW((folder_ / kClientId).c_str()), DeleteFileW((folder_ / L"spotify-login.bin").c_str());
+    halt(i);
+    Key none;
+    wcscpy_s(none.text, kNoKey);
+    keep(setup_.names[i], none), works_[i] = false;
     return line(i);
 }
 

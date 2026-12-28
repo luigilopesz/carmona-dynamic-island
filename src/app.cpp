@@ -149,10 +149,6 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
         }
         updater->start();
     };
-    anew = [this, news] {   // the "+" begins again, so that a new Client ID works at once
-        std::thread([old = std::move(library)] {}).detach();   // the old one ends beside the drawing
-        library = std::make_unique<Library>(folder, news);
-    };
     texts = std::make_unique<Lyrics>(folder / L"lyrics", news);
     whatsapp = std::make_unique<WhatsApp>(news);
     calls = std::make_unique<Calls>(news);
@@ -270,8 +266,12 @@ void App::act(const Action& a, double now) {
         case Action::Menu: pick(a.item, now); break;
         case Action::GetKey: if (openPage) openPage(kGetPages[a.request]); break;
         case Action::CheckUpdate: if (checkUpdate) checkUpdate(); break;
-        case Action::Connect:   // the calendar's: the browser comes. Made up (--demo): connected at once
-            if (meetings) meetings->connect();
+        case Action::Connect:   // the browser comes. Made up (--demo): connected at once
+            if (a.request == kSpotifyKey) {
+                if (apiKeys) library->connect();
+                logic.apiKey(kSpotifyKey, apiKeys ? library->line() : KeyLine::Works, now);
+                logic.shutMenu(now);   // after a Paste it is still open
+            } else if (meetings) meetings->connect();
             else logic.apiKey(kCalendarKey, KeyLine::Works, now), logic.notice(NoteKind::Connected, 5, now);
             break;
         case Action::PasteKey: case Action::RemoveKey: {
@@ -282,13 +282,22 @@ void App::act(const Action& a, double now) {
                 logic.apiKey(i, KeyLine::None, now);
                 break;
             }
-            // made up (--demo): whatever is pasted is good
-            const KeyLine is = apiKeys ? (paste ? apiKeys->paste(i, window.input()) : apiKeys->remove(i))
-                             : !paste ? KeyLine::None : i < 2 ? KeyLine::Works : KeyLine::Saved;
+            KeyLine is;
+            if (!apiKeys)   // made up (--demo): whatever is pasted is good
+                is = i == kSpotifyKey ? KeyLine::Saved : paste ? KeyLine::Works : KeyLine::None;
+            else if (paste) is = apiKeys->paste(i, window.input());
+            else if (i == kSpotifyKey) library->disconnect(), is = library->line();   // signed out, and the ID stays
+            else is = apiKeys->remove(i);
             logic.apiKey(i, is, now);
-            if (anew && i == 2 && is != KeyLine::Copy) anew();
+            // a Client ID has been pasted: the sign-in begins at once
+            if (paste && i == kSpotifyKey && is == KeyLine::Saved) act({ .kind = Action::Connect, .request = kSpotifyKey }, now);
             break;
         }
+        case Action::TryKeys:   // the API keys page has opened: the keys that are there are tried
+            if (!apiKeys) break;
+            apiKeys->look();
+            for (int i = 0; i < kSpotifyKey; ++i) logic.apiKey(i, apiKeys->line(i), now);
+            break;
         case Action::Ring: if (ring) ring(); break;
         case Action::OpenShot: if (openShot) openShot(); break;
         case Action::DragShot: if (dragShot) dragShot(); break;   // afterwards all is read again, as after any click
@@ -352,12 +361,14 @@ void App::tell(double now) {
         if (texts && track.music != Music::None) texts->song(track.song, track.title, track.artist, track.album, track.dur);
     }
     refill(now);   // first: a new song's widest line, before the logic sizes anything for it
-    if (apiKeys)   // the try of a pasted key has ended
-        for (int i = 0; i < 2; ++i)
+    if (apiKeys) {
+        for (int i = 0; i < kSpotifyKey; ++i)   // the try of a key has ended
             if (const KeyLine came = apiKeys->came(i); came != KeyLine::None) {
                 logic.apiKey(i, apiKeys->line(i), now);
                 if (came >= KeyLine::Copy) logic.apiKey(i, came, now);
             }
+        logic.apiKey(kSpotifyKey, library->line(), now);
+    }
     if (updater) {   // where looking for a newer island stands; once one is in place, this one quits as with Quit
         const Update::Now found = updater->now();
         content.menu.found = found.version;
@@ -594,7 +605,7 @@ void App::rightClick(int x, int y) {
     const POINTFLOAT at = window.local({ x, y });
     const double now = seconds();
     if (apiKeys)   // as they lie now, for the API keys page
-        for (int i = 0; i < kCalendarKey; ++i) logic.apiKey(i, apiKeys->line(i), now);
+        for (int i = 0; i < kSpotifyKey; ++i) logic.apiKey(i, apiKeys->line(i), now);
     if (meetings) logic.apiKey(kCalendarKey, meetings->line(), now);
     logic.rightClick(at.x, at.y, content.menu.demo, now);
     pointing = dirty = true;

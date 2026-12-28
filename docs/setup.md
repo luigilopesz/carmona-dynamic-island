@@ -105,25 +105,28 @@ The island shows who wrote. The message itself it neither shows nor reads.
 The dictation, the assistant and the "+" use services that want to know who is asking. Each one gives you a key, and all of them go in the same way, with no typing and no hidden files:
 
 <div align="center">
-<img src="readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, and Calendar has its Connect button">
+<img src="readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is connected, and Calendar has its Connect button">
 </div>
 
 1. **Right-click the island, API keys.**
 2. **Get** opens the page where you make the key. Copy it there.
 3. Right-click the island, **API keys** again, and press **Paste**.
 
-A Groq or Claude key is tried at once, which costs nothing: **Works** means just that.
+A Groq or Claude key is tried at once, and again when you open this page after a start, which costs nothing: **Works** means just that.
 
 | It says | It means |
 |---|---|
-| Works | tried just now, and accepted |
-| Saved | it is there; it was not tried since the island started, or there was no connection |
-| Set in Windows | it comes from an environment variable (`GROQ_API_KEY`, `ISLAND_CLAUDE_KEY`), which works as well |
+| Works | tried since the island started, and accepted |
+| Saved | it is there, but the service did not answer: is there a connection? |
 | Copy the key first | what you copied last is not such a key |
 | Not accepted | the service does not know it: copy it again, or make a new one |
 | Needs one workspace | [see the assistant](#6-the-assistant), step 3 |
 
-**Remove**, clicked twice, takes one out again.
+**Remove**, clicked twice, takes a key out again, and signs you out at Spotify and Google.
+
+A key can also come from an environment variable of Windows (`GROQ_API_KEY`, `ISLAND_CLAUDE_KEY`). It shows here like any other. **Remove** then tells the island not to use it and leaves the variable alone.
+
+**Spotify** is there for the "+" alone. The song, its cover, the wave, the lyrics and the buttons need no key and no sign-in: [how the "+" works](#7-the--that-saves-a-song).
 
 **Where they are:** the Groq and the Claude key lie in Windows' own Credential Manager, encrypted for your account. The Client ID of Spotify is a file in `%USERPROFILE%\.dynamic-island`; so are your sign-ins at Spotify and Google, encrypted for your Windows account. The island never shows a key, writes it into no log, and sends it to nobody but the service it belongs to. Treat them like passwords anyway.
 
@@ -182,10 +185,9 @@ Spotify lets a program save songs only if it is registered, so you register one 
    ```
 4. If it asks which API: **Web API**. Tick the terms and **Save**.
 5. Copy the **Client ID**. Not the client secret: the island never needs it.
-6. Right-click the island, **API keys**, **Spotify**, **Paste**.
-7. Open the player on the island and click the **"+"**. Your browser asks once whether your app may see and change your library.
+6. Right-click the island, **API keys**, and press **Paste** at Spotify. Your browser opens and asks once whether your app may see and change your library: **Agree**. The row then says **Connected**, and the "+" is in the player.
 
-About every six months Spotify asks again: click the "+" and approve.
+About every six months Spotify asks again: the row says "Connect again". Press **Connect** and agree. **Remove** signs you out and keeps the Client ID; to be rid of the "+" altogether, delete `%USERPROFILE%\.dynamic-island\spotify-client-id.txt` and start the island again.
 
 ---
 
@@ -240,6 +242,7 @@ If you build it yourself: quit the island, `git pull`, then `.\build.cmd`.
 | "Groq limit reached", "Claude limit reached" | Too much in a short time. Wait a little |
 | "No API credit left" | [The assistant needs credit](#6-the-assistant) at the Claude Console |
 | "Microphone is blocked" | Windows' **Settings**, **Privacy & security**, **Microphone**: let desktop apps use it |
+| Spotify says "Not connected" | The sign-in was cancelled, or Spotify does not accept it. Press **Connect**. If it stays that way, look at your app in the [Spotify dashboard](https://developer.spotify.com/dashboard): is the redirect address exactly as in [step 3](#7-the--that-saves-a-song), and do you have Premium? A new Client ID goes in with **Paste** |
 | Calendar says "Connect again" | Google has ended the sign-in, for example because you took the island off your account's list. Press **Connect** |
 | The assistant says "This one is yours to click" | It thinks the button pays, signs in, installs or permits something. Click it yourself |
 | The island is in the way | Scroll up on it, or hold <kbd>Ctrl</kbd> to click through it |

@@ -128,10 +128,10 @@ Only curious? Start it as `island.exe --demo`: it plays made-up songs and Claude
 ### Your keys: pasted, not typed
 
 <div align="center">
-<img src="docs/readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is saved, and Calendar has its Connect button">
+<img src="docs/readme/keys.png" width="440" alt="The API keys page of the island's menu: Groq and Claude work, Spotify is connected, and Calendar has its Connect button">
 </div>
 
-Right-click the island, **API keys**. **Get** opens the page where a key is made, **Paste** takes it from the clipboard, and the island tries it at once and says whether it works. No hidden files, no environment variables. The Groq and the Claude key lie encrypted in Windows' own Credential Manager, and the island never shows them again. Google Calendar needs no key: **Connect** opens Google's own sign-in.
+Right-click the island, **API keys**. **Get** opens the page where a key is made, **Paste** takes it from the clipboard, and the island tries it at once and says whether it works. No hidden files, no environment variables. The Groq and the Claude key lie encrypted in Windows' own Credential Manager, and the island never shows them again. Google Calendar needs no key: **Connect** opens Google's own sign-in. Spotify is on that page for one thing only, the "+" that saves a song; everything else about your music comes from Windows.
 
 ## Is it for you?
 
@@ -233,7 +233,7 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 | Title, artist, album and length of a song | [LRCLIB](https://lrclib.net), to find its lyrics | each new song |
 | What you say | [Groq](https://groq.com), which writes it down | only while you dictate or ask |
 | Your question, **a picture of the whole screen**, and the names of the buttons and text fields in the window in front with what stands in them, never a password | Anthropic, which keeps them for 30 days | with a question to the assistant, and again after each round of its steps, up to 20 times |
-| A key you paste | the service it belongs to | once to try it, then with each request |
+| A key of yours | the service it belongs to | to try it, when you paste it or open the **API keys** page, then with each request |
 | "Is this song saved?", "save it" | Spotify | with the "+" set up |
 | "Is there a newer version?" | GitHub | only when you click **Check for updates** |
 | "What are my next meetings?" | Google | every 5 minutes, with your calendar connected |

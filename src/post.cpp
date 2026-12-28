@@ -65,7 +65,7 @@ Key::Is Key::read(const wchar_t* name) {
         const DWORD n = GetEnvironmentVariableW(name, text, 512);
         if (!n || n >= 512) text[0] = 0;
     }
-    if (!text[0]) return Is::Missing;
+    if (!text[0] || !wcscmp(text, kNoKey)) return text[0] = 0, Is::Missing;
     for (const wchar_t* c = text; *c; ++c)
         if (*c <= L' ' || *c > L'~') return Is::Unfit;
     return Is::Fine;

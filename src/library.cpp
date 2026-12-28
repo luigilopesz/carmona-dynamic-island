@@ -1,5 +1,6 @@
 #include "library.h"
 #include "files.h"
+#include "frame.h"   // KeyLine
 #include "login.h"
 #include <objbase.h>
 #include <shellapi.h>
@@ -181,15 +182,19 @@ struct Library::Impl {
     const LibrarySetup setup;
 
     std::atomic<Saved> state{ Saved::Off };
-    std::atomic<bool> fresh{ false };      // `state` was changed and `changed` has not been told
+    std::atomic<KeyLine> line{ KeyLine::None };   // the API keys page's row
+    std::atomic<bool> fresh{ false };      // `state` or `line` was changed and `changed` has not been told
     const HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr), wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
-    std::mutex mutex;                      // over what follows; never held during a request, a file or `changed`
+    std::mutex mutex;                      // over what follows; never held during a request or `changed`
     std::string client, refresh;
+    unsigned account = 0;                  // one more with every sign-out: what was asked before it brings nothing
+    // of the last sign-in, for the row: Saved (none, or it worked), Browser (under way), Failed or Ended
+    KeyLine last = KeyLine::Saved, before = KeyLine::Saved;   // before: what it was when the browser was opened
     Playing playing;
     std::vector<Kept> kept;                // the newest last; a few, so that a click reaches the song it was shown for
     bool newSong = false, wantLogin = false;
-    bool blocked = false;                  // Spotify said 403: nothing more until the program is started again
+    bool blocked = false;                  // Spotify said 403: nothing more until Connect, or the next start
     double quiet = 0;                      // after a 429: no request before this
 
     // the worker's alone
@@ -236,10 +241,34 @@ struct Library::Impl {
             return publish();
         }
     }
+    // under `mutex`: what the API keys page says
+    KeyLine row() const {
+        if (client.empty()) return KeyLine::None;
+        if (blocked) return KeyLine::Failed;
+        return last == KeyLine::Browser || refresh.empty() ? last : KeyLine::Works;
+    }
     // under `mutex`
     void publish() {
         const Saved s = derive();
+        const KeyLine l = row();
         if (state.exchange(s) != s) fresh = true;
+        if (line.exchange(l) != l) fresh = true;
+    }
+    // under `mutex`: the browser is about to open
+    void opening() {
+        if (last != KeyLine::Browser) before = blocked ? KeyLine::Failed : last, last = KeyLine::Browser;
+    }
+    // under `mutex`: the sign-in is gone, its file too, and whatever is still to come of it
+    void signOut() {
+        refresh.clear();
+        kept.clear();
+        ++account;
+        ++playing.serial;
+        DeleteFileW((folder / L"spotify-login.bin").c_str());
+    }
+    bool signedOut() {
+        const std::lock_guard lock(mutex);
+        return refresh.empty();
     }
     void announce() {
         if (fresh.exchange(false) && changed) changed();
@@ -270,6 +299,7 @@ struct Library::Impl {
         const auto stored = unseal(file);
         if (stored && stored->empty()) DeleteFileW(file.c_str());
         const std::lock_guard lock(mutex);
+        if (!client.empty()) return;   // connect() came first
         client = id;
         refresh = stored.value_or("");
         publish();
@@ -277,7 +307,12 @@ struct Library::Impl {
 
     // Does what is due and returns when to be called again if nothing happens.
     double step() {
-        way.serve("Spotify", "Click the + to try again.", [this](const std::string& form) { return traded(form); });
+        const bool listened = way.listening();
+        const auto back = way.serve("Spotify", "Right-click the island to try again.", [this](const std::string& form) { return traded(form); });
+        if (listened && !way.listening()) {   // over: it worked, it failed, or it had no end in its time
+            const std::lock_guard lock(mutex);
+            if (last == KeyLine::Browser) last = !back ? before : *back ? KeyLine::Saved : KeyLine::Failed;
+        }
         bool read, open;
         {
             const std::lock_guard lock(mutex);
@@ -493,6 +528,7 @@ struct Library::Impl {
         const std::lock_guard lock(mutex);
         refresh.clear();
         kept.clear();
+        last = KeyLine::Ended;
         publish();
     }
 
@@ -504,6 +540,7 @@ struct Library::Impl {
                 if (got != Got::Fine) return got;
             }
             out = http(method, setup.api, path, L"Authorization: Bearer " + wide(access), {});
+            if (signedOut()) return Got::No;   // meanwhile: the answer is nobody's
             if (out.status != 401) break;
             access.clear();
             if (once) return lose(), Got::No;
@@ -515,11 +552,12 @@ struct Library::Impl {
 
     Got renew() {
         std::string id, lasting;
+        unsigned mine;
         {
             const std::lock_guard lock(mutex);
-            id = client, lasting = refresh;
+            id = client, lasting = refresh, mine = account;
         }
-        const Got got = token("grant_type=refresh_token&refresh_token=" + encoded(lasting) + "&client_id=" + id, false);
+        const Got got = token("grant_type=refresh_token&refresh_token=" + encoded(lasting) + "&client_id=" + id, false, mine);
         if (got == Got::Grant) {   // expired or revoked: never to be tried again
             DeleteFileW((folder / L"spotify-login.bin").c_str());
             lose();
@@ -528,10 +566,15 @@ struct Library::Impl {
         return got == Got::Fine || got == Got::Again || got == Got::Later ? got : Got::No;
     }
 
-    // Both uses of the token address. What it brings is stored before anything else is asked.
-    Got token(const std::string& form, bool login) {
+    // Both uses of the token address. What it brings is stored before anything else is asked. mine: the account it is
+    // asked for; after a sign-out the answer counts for nothing, whatever it says.
+    Got token(const std::string& form, bool login, unsigned mine) {
         if (barred()) return Got::No;
         const Reply r = http(L"POST", setup.accounts, L"/api/token", L"Content-Type: application/x-www-form-urlencoded", form);
+        {
+            const std::lock_guard lock(mutex);
+            if (mine != account) return Got::No;
+        }
         if (!r.status || r.status >= 500) return Got::Again;
         if (const auto no = refused(r)) return *no;
         const auto body = parsed(r.body);
@@ -545,8 +588,9 @@ struct Library::Impl {
         const double length = life && life.ValueType() == json::JsonValueType::Number ? life.GetNumber() : 3600;
         accessUntil = steadyNow() + std::clamp(length - 30, 0.0, 86400.0);
         if (!lasting.empty()) {
-            seal(folder / L"spotify-login.bin", lasting);
             const std::lock_guard lock(mutex);
+            if (mine != account) return Got::No;   // Remove, just now: its file stays gone
+            seal(folder / L"spotify-login.bin", lasting);
             refresh = lasting;
             publish();
         }
@@ -560,11 +604,16 @@ struct Library::Impl {
         {
             const std::lock_guard lock(mutex);
             id = client;
+            opening();
         }
         const std::string url = way.page(narrow(setup.accounts) + "/authorize?client_id=" + id +
                                                "&scope=user-read-currently-playing%20user-library-read%20user-library-modify",
                                            setup.port, setup.login);
-        if (url.empty()) return;
+        if (url.empty()) {
+            const std::lock_guard lock(mutex);
+            last = KeyLine::Failed;
+            return;
+        }
         if (setup.open) setup.open(wide(url));
         else browse(wide(url));
     }
@@ -573,11 +622,12 @@ struct Library::Impl {
     bool traded(const std::string& form) {
         access.clear();
         std::string id;
+        unsigned mine;
         {
             const std::lock_guard lock(mutex);
-            id = client;
+            id = client, mine = account;
         }
-        const bool in = token(form + "&client_id=" + id, true) == Got::Fine;
+        const bool in = token(form + "&client_id=" + id, true, mine) == Got::Fine;
         if (in) {   // the song that is playing has not been asked about
             const std::lock_guard lock(mutex);
             playing.track.clear(), playing.asks = 0, playing.again = playing.gaveUp = false;
@@ -613,3 +663,27 @@ void Library::click(unsigned id) {
 }
 
 Saved Library::now() const { return d->state; }
+void Library::connect() {
+    const std::string id = clientId(d->folder / L"spotify-client-id.txt");   // as it lies there now: just pasted
+    {
+        const std::lock_guard lock(d->mutex);
+        if (!id.empty()) d->opening(), d->wantLogin = true;
+        d->client = id;
+        d->blocked = false;   // another ID, or an account that is let in by now
+        d->signOut();
+        d->publish();
+    }
+    SetEvent(d->wake);
+}
+
+void Library::disconnect() {
+    {
+        const std::lock_guard lock(d->mutex);
+        d->signOut();
+        d->last = KeyLine::Saved;
+        d->publish();
+    }
+    SetEvent(d->wake);
+}
+
+KeyLine Library::line() const { return d->line; }

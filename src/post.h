@@ -14,6 +14,8 @@
 // Where Windows' Credential Manager holds what is pasted on the menu's page (keys.h): each under this and its name. Null
 // until the real program says so: a test and --demo never look there.
 inline const wchar_t* keyStore = nullptr;
+// What Remove on that page leaves there, and no key can be: the island is to use none, not Windows' either.
+inline constexpr const wchar_t* kNoKey = L"-";
 
 // The owner's key, wiped when it goes.
 struct Key {
@@ -21,9 +23,9 @@ struct Key {
     wchar_t text[512]{};
     ~Key() { SecureZeroMemory(text, sizeof text); }
     // Read anew each time, so that a new one works at once: the Credential Manager's, else what is set for the user, else
-    // this program's environment.
+    // this program's environment. Missing also where the Credential Manager says none is to be used (kNoKey).
     Is read(const wchar_t* name);
-    bool kept(const wchar_t* name);   // the Credential Manager has one, and it is read
+    bool kept(const wchar_t* name);   // the Credential Manager has an entry, and it is read
 };
 
 struct Reply {

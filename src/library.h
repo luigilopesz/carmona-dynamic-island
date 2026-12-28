@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+enum class KeyLine;   // frame.h: what an entry of the API keys page says
 enum class Saved { Off, Login, Unknown, No, Yes };
 //  Off      no client id: the island shows no "+"
 //  Login    a click opens Spotify's login page in the browser
@@ -33,6 +34,10 @@ public:
     void song(unsigned id, std::wstring title, std::wstring artist);   // as Windows reports it; empty title: none. Returns at once
     void click(unsigned id);                             // the song the button was shown for. Returns at once
     Saved now() const;                                   // from any thread, never waits
+    // The API keys page. `changed` is told of a new line() too.
+    void connect();                                      // the owner's click: the ID read anew, Spotify's sign-in in the browser
+    void disconnect();                                   // Remove: signed out, the ID stays
+    KeyLine line() const;                                // None: no ID; Saved: not signed in; Works: signed in; Browser, Failed, Ended
 
 private:
     struct Impl;

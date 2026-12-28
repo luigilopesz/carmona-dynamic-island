@@ -7,15 +7,15 @@
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
     Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
-    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
 // HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)
 // Finish: a click on the dictation's wave. ChooseKey, StopChoosing: the menu's "Dictation key". HelpOk: the owner's click
 // on the assistant's OK. HelpStop: it is over, by its Stop, by a click on what it shows or because an answer's reading
 // time is. ChooseAskKey, StopChoosingAsk: the menu's "Assistant key".
-// GetKey, PasteKey, RemoveKey: a button of the API keys page; request: which of its four. Connect: the calendar's button
-// there while it is not connected.
+// GetKey, PasteKey, RemoveKey, Connect: a button of the API keys page; request: which of its four. TryKeys: that page
+// has opened.
 // Move: another monitor was chosen (a Menu action, earlier) and the island is only its line now: put it there, then
 // call moved().
 
@@ -91,11 +91,13 @@ public:
     // The monitors, told when they change: how many the menu offers and which one the island is on, as in MenuText.
     void screens(int count, int at, double now);
     void moved(double now);                                   // after Move: it comes out of the line
-    // What lies at the i-th entry of the menu's API keys page (None, Saved, Works, Windows), or that it is being tried
+    // What lies at the i-th entry of the menu's API keys page (None, Saved, Works; of a sign-in Browser, Failed, Ended), or
+    // that it is being tried
     // (Checking), for the calendar's entry also Browser, Failed and Ended, or what became of a Paste there (Copy, Refused,
     // Workspace), which stands until the next click on that entry or until the menu closes, "Copy the key first" for 4 s
     // at most.
     void apiKey(int i, KeyLine l, double now);
+    void shutMenu(double now);                                // a sign-in has opened the browser: the menu goes
     // Where looking for a newer island stands, as the engine says it: the menu's update row. A click on that row asks for
     // it (Action::CheckUpdate) and says "Checking" at once; how it ends stands until the menu closes or the next click.
     // With the demo choices on the menu nothing is asked: up to date after a second.

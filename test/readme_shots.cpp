@@ -340,7 +340,7 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         shoot("menu", i, 0, &f);
     }
     now += 100;
-    {   // the menu's API keys page: two keys that work, the Client ID saved, no calendar yet
+    {   // the menu's API keys page: two keys that work, Spotify connected, no calendar yet
         Island i(renderer, kHarbour, now);
         i.play(now, now + 1);
         i.logic.rightClick(0, 29, false, now + 1);
@@ -349,7 +349,7 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         i.logic.pointer(0, y, now + 2);
         i.logic.press(0, y, now + 2);
         i.logic.release(0, y, now + 2);
-        const KeyLine has[kKeys] = { KeyLine::Works, KeyLine::Works, KeyLine::Saved, KeyLine::None };
+        const KeyLine has[kKeys] = { KeyLine::Works, KeyLine::Works, KeyLine::Works, KeyLine::None };
         for (int n = 0; n < kKeys; ++n) i.logic.apiKey(n, has[n], now + 2);
         const Frame f = i.play(now + 2, now + 3.6);
         shoot("keys", i, 0, &f);

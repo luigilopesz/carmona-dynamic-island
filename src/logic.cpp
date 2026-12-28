@@ -493,7 +493,15 @@ void Logic::apiKey(int i, KeyLine l, double now) {
     advance(now);
     if (l >= KeyLine::Copy) said_[i] = l, saidUntil_[i] = l == KeyLine::Copy ? now + 4 : Never;
     else keys_.line[i] = l;
+    if (l == KeyLine::Checking) said_[i] = KeyLine::None, saidUntil_[i] = Never;   // of the try before this one
     dirty_ = true;
+}
+
+void Logic::shutMenu(double now) {
+    advance(now);
+    if (menu_) closeMenu();
+    hover(now);
+    aim();
 }
 
 void Logic::update(Updating u, double now) {
@@ -506,6 +514,7 @@ void Logic::update(Updating u, double now) {
 
 KeysPage Logic::page() const {
     KeysPage p = keys_;
+    p.id = p.line[kSpotifyKey] != KeyLine::None;   // before what a Paste said is laid over it
     for (int i = 0; i < kKeys; ++i)
         if (said_[i] != KeyLine::None) p.line[i] = said_[i];
     return p;
@@ -788,7 +797,7 @@ Control Logic::controlAt(double x, double y) const {
     if (t.front == Front::Menu && layer(Mn).opacity > Seen && keys_.open) {
         const KeysPage p = page();
         for (int i = static_cast<int>(Control::Back); i <= static_cast<int>(Control::Do3); ++i) {
-            const MenuBox b = keysBox(static_cast<Control>(i), p.line);
+            const MenuBox b = keysBox(static_cast<Control>(i), p);
             if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return static_cast<Control>(i);
         }
     } else if (t.front == Front::Menu && layer(Mn).opacity > Seen) {
@@ -1061,7 +1070,7 @@ void Logic::act(Control c) {
             else on = true, ask(talk ? Action::ChooseKey : Action::ChooseAskKey);
             break;
         }
-        case Control::ApiKeys: keys_.open = true; break;   // the card stays, with its other page
+        case Control::ApiKeys: keys_.open = true, ask(Action::TryKeys); break;   // the card stays, with its other page
         case Control::CheckUpdates:   // the card stays, and the row says what becomes of it
             if (row_ == Updating::Checking || row_ == Updating::Getting || row_ == Updating::Ready) break;   // under way
             engine_ = row_ = Updating::Checking;
@@ -1069,25 +1078,26 @@ void Logic::act(Control c) {
             else ask(Action::CheckUpdate);
             break;
         case Control::Back: keys_.open = false; break;
-        case Control::Get0: case Control::Get1: case Control::Get2: case Control::Get3:
-            ask(Action::GetKey);
-            actions_.back().request = static_cast<unsigned>(c) - static_cast<unsigned>(Control::Get0);
-            closeMenu();   // the browser comes
+        case Control::Get0: case Control::Get1: case Control::Get2: case Control::Get3: {
+            const int i = static_cast<int>(c) - static_cast<int>(Control::Get0);
+            const bool paste = i == kSpotifyKey && page().id;   // Spotify's Paste, beside Connect
+            ask(paste ? Action::PasteKey : Action::GetKey);
+            actions_.back().request = static_cast<unsigned>(i);
+            if (!paste) closeMenu();   // the browser comes
             break;
+        }
         case Control::Do0: case Control::Do1: case Control::Do2: case Control::Do3: {
             const int i = static_cast<int>(c) - static_cast<int>(Control::Do0);
-            if (i == kCalendarKey && !hasRemove(page().line[i])) {   // Connect: the browser comes
-                ask(Action::Connect);
-                closeMenu();
-                break;
-            }
-            if (!hasRemove(page().line[i])) ask(Action::PasteKey);
+            const KeysPage p = page();
+            const bool connect = !hasRemove(i, p.line[i]) && connects(i, p);
+            if (!hasRemove(i, p.line[i])) ask(connect ? Action::Connect : Action::PasteKey);
             else if (keys_.sure != i) {   // the first click only asks "Sure?", for 3 s
                 keys_.sure = i, sureUntil_ = t_ + 3;
                 break;
             } else if (t_ < sureUntil_ - 2.5) break;   // a double click's second half: it counts from .5 s on
             else ask(Action::RemoveKey), keys_.sure = -1, sureUntil_ = Never;
             actions_.back().request = static_cast<unsigned>(i);
+            if (connect) closeMenu();   // the browser comes
             break;
         }
         case Control::None: break;

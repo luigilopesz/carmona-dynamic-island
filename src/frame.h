@@ -31,9 +31,9 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     Back, Get0, Get1, Get2, Get3, Do0, Do1, Do2, Do3 };
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
 // The API keys page: what an entry's line says. Copy, Refused and Workspace are what became
-// of a Paste and stand for a while; the others are what lies there. Browser, Failed and Ended are the calendar's: its
-// sign-in is open in the browser, did not work, or Google ended it.
-enum class KeyLine { None, Checking, Works, Saved, Windows, Browser, Failed, Ended, Copy, Refused, Workspace };
+// of a Paste and stand for a while; the others are what lies there. Browser, Failed and Ended are of the two that
+// connect, Spotify and the calendar: the sign-in is open in the browser, did not work, or was ended at their end.
+enum class KeyLine { None, Checking, Works, Saved, Browser, Failed, Ended, Copy, Refused, Workspace };
 enum class Repeat { Off, All, One };   // in the order a click on loop goes through them
 inline Repeat after(Repeat r) { return static_cast<Repeat>((static_cast<int>(r) + 1) % 3); }
 
@@ -99,26 +99,33 @@ inline MenuBox menuBox(Control c, bool monitors = false) {
 
 // The menu's API keys page, on the same card in the place of its rows: the way back, 40
 // high, then Groq, Claude, Spotify and the calendar, 54 each, with the menu's margins above and below.
-constexpr int kKeys = 4, kCalendarKey = 3;   // the calendar's entry, whose button is Connect or Remove
+// The two that sign in: Spotify, whose Client ID is pasted first, and the calendar.
+constexpr int kKeys = 4, kSpotifyKey = 2, kCalendarKey = 3;
 constexpr float kKeysHeight = 16 + 40 + 54 * kKeys + 16;
-// line: what each entry says; sure: whose Remove asks "Sure?", -1: none
+// line: what each entry says; sure: whose Remove asks "Sure?", -1: none; id: Spotify's Client ID is there, whatever its
+// line says for the moment
 struct KeysPage {
     bool open = false;
     KeyLine line[kKeys]{};
     int sure = -1;
+    bool id = false;
 };
-// Get is there while nothing is that works; at the right Remove where something is kept, else Paste (the calendar's:
-// Connect), and none while tried
+// Get is there while nothing is that works; at the right Remove where something is kept (Spotify's Saved is its ID alone:
+// nothing to remove), else Connect (the calendar's, and Spotify's once it has its ID) or Paste, and none while tried
 inline bool hasGet(KeyLine l) { return l == KeyLine::None || l >= KeyLine::Copy; }
-inline bool hasRemove(KeyLine l) { return l == KeyLine::Works || l == KeyLine::Saved; }
+inline bool hasRemove(int i, KeyLine l) { return l == KeyLine::Works || (l == KeyLine::Saved && i != kSpotifyKey); }
+inline bool connects(int i, const KeysPage& p) { return i == kCalendarKey || (i == kSpotifyKey && p.id); }
 // Where the page's buttons are on the card, as menuBox is for the menu's choices; w 0: it is not there
-inline MenuBox keysBox(Control c, const KeyLine (&line)[kKeys]) {
+inline MenuBox keysBox(Control c, const KeysPage& p) {
     if (c == Control::Back) return { 0, 16, kMenuWidth, 40 };
     const bool get = c < Control::Do0;
     const int i = static_cast<int>(c) - static_cast<int>(get ? Control::Get0 : Control::Do0);
     const float y = 56 + 54.f * i + 13;
-    if (get) return { 168, y, i != kCalendarKey && hasGet(line[i]) ? 48.f : 0.f, 28 };   // the calendar's has Connect alone
-    const float w = line[i] == KeyLine::Checking ? 0.f : i == kCalendarKey || hasRemove(line[i]) ? 72.f : 58.f;
+    const KeyLine l = p.line[i];
+    if (get && i == kSpotifyKey && p.id)   // its Paste, beside Connect: in Get's place
+        return { 144, y, l == KeyLine::Works || l == KeyLine::Checking ? 0.f : 58.f, 28 };
+    if (get) return { 168, y, i != kCalendarKey && hasGet(l) ? 48.f : 0.f, 28 };   // the calendar's has Connect alone
+    const float w = l == KeyLine::Checking ? 0.f : hasRemove(i, l) || connects(i, p) ? 72.f : 58.f;
     return { 280 - w, y, w, 28 };   // it ends where the switch ends
 }
 

@@ -25,6 +25,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #pragma comment(lib, "advapi32.lib")
@@ -1160,6 +1161,120 @@ void aKeyIsTriedBeforeItIsKept() {
     CloseHandle(quit);
 }
 
+// ====================================================================== the page's two keys, on their own
+// Every name, key and service here is made up, and the second program alone runs these: its clipboard is its own.
+
+constexpr const wchar_t* kWindows = L"gsk_made_up_windows";   // a key set in Windows
+const std::wstring kPasted = L"gsk_" + std::wstring(20, L'p');
+
+KeysSetup madeUp(const Server& server) {
+    KeysSetup s;
+    s.names[0] = Stored::Name, s.names[1] = L"ISLAND_TEST_NONE";
+    s.apis[0] = s.apis[1] = L"http://127.0.0.1:" + std::to_wstring(server.port);
+    return s;
+}
+// what the try of the first entry's key ends with
+KeyLine comes(::Keys& keys) {
+    KeyLine got = KeyLine::None;
+    until([&] { return (got = keys.came(0)) != KeyLine::None; });
+    return got;
+}
+bool inTheStore() {
+    Key k;
+    return k.kept(Stored::Name);
+}
+bool stillSet() {   // the owner's variable, as they set it
+    wchar_t v[64]{};
+    return GetEnvironmentVariableW(Stored::Name, v, 64) && !wcscmp(v, kWindows);
+}
+
+void aKeyThatIsThereIsTriedWhenThePageOpens() {
+    const Stored stored;
+    SetEnvironmentVariableW(Stored::Name, kWindows);
+    Server server;
+    {
+        ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));
+        check(keys.line(0) == KeyLine::Saved && keys.line(1) == KeyLine::None && server.count() == 0,
+              "a key from Windows has a key's row, and nothing is asked before the page opens");
+        keys.look();
+        check(keys.line(0) == KeyLine::Checking && comes(keys) == KeyLine::Works && keys.line(0) == KeyLine::Works,
+              "the page opens: it is tried, and accepted it works");
+        check(server.count() == 1 && has(server.at(0).head, "GET /openai/v1/models HTTP/1.1\r\n") &&
+                  has(server.at(0).head, "\r\nAuthorization: Bearer gsk_made_up_windows\r\n") && !inTheStore(),
+              "  by the question a pasted key is tried with, and nothing is stored");
+        keys.look();
+        pause(.1);
+        check(server.count() == 1, "  and it is not tried again");
+    }
+    for (const auto& [status, said, what] : { std::tuple{ 401, KeyLine::Refused, "refused" }, std::tuple{ 500, KeyLine::Saved, "unanswered" } }) {
+        server.clear();
+        server.known = { status };
+        ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));
+        keys.look();
+        check(comes(keys) == said && keys.line(0) == KeyLine::Saved && !inTheStore() && stillSet(),
+              std::string(what) + ": said, and the key stays where it is");
+        keys.look();
+        check(comes(keys) == said && server.count() == 2, "  and it is tried again the next time");
+    }
+    SetEnvironmentVariableW(Stored::Name, L"gsk_made up");
+    server.clear();
+    ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));
+    keys.look();
+    check(comes(keys) == KeyLine::Refused && server.count() == 0, "one that cannot go into a header: not accepted, and nothing is sent");
+}
+
+void aPasteOrRemoveWhileItIsTried() {
+    const Stored stored;
+    SetEnvironmentVariableW(Stored::Name, kWindows);
+    Server server;
+    server.known = { 200, "", "", 5 };
+    ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));
+    keys.look();
+    until([&] { return server.count() == 1; });
+    double from = seconds();
+    check(keys.remove(0) == KeyLine::None && seconds() - from < .5, "removed while it is tried: gone at once");
+    pause(.1);
+    check(keys.came(0) == KeyLine::None && keys.line(0) == KeyLine::None, "  and nothing comes of the try");
+
+    drop(Stored::Name);   // the mark goes: Windows' key is there again
+    keys.look();
+    until([&] { return server.count() == 2; });
+    server.known = { 200 };   // for the pasted one; the try under way has its slow answer
+    putClipboard({ { CF_UNICODETEXT, utf16(kPasted) } });
+    from = seconds();
+    keys.paste(0, nullptr);
+    check(comes(keys) == KeyLine::Works && reads(Stored::Name) == kPasted && seconds() - from < 2,
+          "pasted while it is tried: the pasted one is tried, and is the one that works");
+
+    server.clear();
+    server.known = { 200, "", "", 5 };
+    keys.paste(0, nullptr);
+    until([&] { return server.count() == 1; });
+    check(keys.remove(0) == KeyLine::None && !(pause(.1), keys.came(0) != KeyLine::None) && reads(Stored::Name).empty(),
+          "removed while a pasted one is tried: it is not kept after all");
+}
+
+void removeLeavesNoKeyAtAll() {
+    const Stored stored;
+    SetEnvironmentVariableW(Stored::Name, kWindows);
+    Server server;
+    {
+        ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));
+        Key none;
+        check(keys.remove(0) == KeyLine::None && none.read(Stored::Name) == Key::Is::Missing && stillSet(),
+              "remove of a key from Windows: the island has none, and the variable stays");
+    }
+    ::Keys keys(L"build\\dictation\\keys", [] {}, madeUp(server));   // as after a new start
+    keys.look();
+    pause(.1);
+    check(keys.line(0) == KeyLine::None && reads(Stored::Name).empty() && server.count() == 0, "  also after a new start, and nothing is tried");
+    putClipboard({ { CF_UNICODETEXT, utf16(kPasted) } });
+    keys.paste(0, nullptr);
+    check(comes(keys) == KeyLine::Works && reads(Stored::Name) == kPasted, "  a paste brings the island a key again");
+    check(keys.remove(0) == KeyLine::None && reads(Stored::Name).empty() && stillSet(),
+          "of one in the store with another in Windows: none is there afterwards, not the other");
+}
+
 // ====================================================================== the two programs
 
 void bounded() {   // this run and everything it starts: 500 MB, and nothing outlives it
@@ -1248,6 +1363,9 @@ int wmain(int argc, wchar_t** argv) {
         keysThroughTheHook();
         choosingThroughTheHook();
         theClipboard();
+        aKeyThatIsThereIsTriedWhenThePageOpens();
+        aPasteOrRemoveWhileItIsTried();
+        removeLeavesNoKeyAtAll();
         ending();
         theAssistantsKey();
         theRealMicrophone();

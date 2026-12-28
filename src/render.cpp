@@ -1870,6 +1870,7 @@ struct Renderer::Impl {
         std::wstring keys = m.key + L"\n" + m.askKey + (p.open ? L"\n" + std::to_wstring(p.sure) : L"");
         keys += L"\n" + std::to_wstring(static_cast<int>(update)) + m.found;
         if (p.open) for (const KeyLine l : p.line) keys += static_cast<wchar_t>(L'0' + static_cast<int>(l));
+        if (p.open) keys += p.id ? L'i' : L'-';
         if (key == menuDrawn && keys == menuKey) return;
         menuDrawn = key, menuKey = keys;
         constexpr float x0 = (kLW - kMenuWidth) / 2;
@@ -1890,14 +1891,16 @@ struct Renderer::Impl {
                 html(dc, L"API keys", lyric, x0 + 38, middle(lyric, 16, 40), 0xffffff);
             });
             const wchar_t* const names[kKeys] = { L"Groq", L"Claude", L"Spotify", L"Calendar" };
-            const wchar_t* const unset[kKeys] = { L"For your voice", L"For the assistant", L"For the \x201C+\x201D", L"For meetings" };
+            const wchar_t* const unset[kKeys] = { L"For your voice", L"For the assistant", L"Only for the \x201C+\x201D", L"For meetings" };
             const wchar_t* const copy[kKeys] = { L"Copy the key first", L"Copy the key first", L"Copy the ID first", L"" };   // the calendar: no Paste
             for (int i = 0; i < kKeys; i++) {
                 const float y = 56 + 54.f * i;
                 const KeyLine l = p.line[i];
                 // in the order of KeyLine
-                const wchar_t* const under[] = { unset[i], L"Checking\x2026", i == kCalendarKey ? L"Connected" : L"Works", L"Saved", L"Set in Windows",
-                    L"Finish in the browser", L"Not connected", L"Connect again", copy[i], L"Not accepted", L"Needs one workspace" };
+                // (Spotify's Saved is its Client ID alone, and beside its two buttons there is room for less)
+                const wchar_t* const under[] = { unset[i], L"Checking\x2026", i < kSpotifyKey ? L"Works" : L"Connected",
+                    i == kSpotifyKey ? unset[i] : L"Saved", i == kSpotifyKey ? L"In the browser" : L"Finish in the browser",
+                    L"Not connected", L"Connect again", copy[i], L"Not accepted", L"Needs one workspace" };
                 put(keyWord[i].pic[0], x0, y, 168, 54, [&](ID2D1DeviceContext* dc) {
                     html(dc, names[i], lyric, x0 + 23.5f, middle(lyric, y + 8, 20), 0xffffff);
                     float x = x0 + 23.5f;
@@ -1906,11 +1909,12 @@ struct Renderer::Impl {
                          l == KeyLine::Copy ? 0xffffff : l == KeyLine::Failed || l == KeyLine::Ended || l >= KeyLine::Refused ? 0xff9f0a : 0x808080);
                 });
                 for (Button* b : { &keyGet[i], &keyDo[i] }) {
-                    const MenuBox r = keysBox(b->is, p.line);
+                    const MenuBox r = keysBox(b->is, p);
                     b->node.IsVisible(r.w > 0);
                     if (r.w <= 0) continue;
-                    const wchar_t* const word = b == &keyGet[i] ? L"Get" : hasRemove(l) ? (p.sure == i ? L"Sure?" : L"Remove")
-                                                : i == kCalendarKey ? L"Connect" : L"Paste";
+                    const wchar_t* const word = b == &keyGet[i] ? (i == kSpotifyKey && p.id ? L"Paste" : L"Get")
+                                                : hasRemove(i, l) ? (p.sure == i ? L"Sure?" : L"Remove")
+                                                : connects(i, p) ? L"Connect" : L"Paste";
                     put(b->pic[0], x0 + r.x, r.y, r.w, r.h, [&](ID2D1DeviceContext* dc) {
                         dc->FillRoundedRectangle({ { x0 + r.x, r.y, x0 + r.x + r.w, r.y + r.h }, r.h / 2, r.h / 2 }, solid(dc, 0x3a3a3c).get());
                         html(dc, word, lyric, x0 + r.x + (r.w - textWidth(word, lyric)) / 2, middle(lyric, r.y, r.h), 0xffffff);

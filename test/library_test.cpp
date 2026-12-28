@@ -6,6 +6,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <ws2tcpip.h>
+#include "../src/frame.h"   // KeyLine
 #include <bcrypt.h>
 #include <dpapi.h>
 #include <iphlpapi.h>
@@ -569,16 +570,29 @@ Asked read(const std::string& url) {
     if (a.redirect.starts_with("http://127.0.0.1:")) a.port = static_cast<unsigned short>(atoi(a.redirect.c_str() + 17));
     return a;
 }
-// a click in state Login, and the page it opens: Spotify notes what it asked for
-Asked clickLogin(Rig& r, unsigned id = 0) {
-    const size_t before = r.pages();
-    r.lib->click(id);
+// the page opened after the first `before`: Spotify notes what it asked for
+Asked opened(Rig& r, size_t before) {
     if (!until([&] { return r.pages() > before; })) return {};
     const Asked a = read(r.page(before));
     const std::lock_guard lock(r.spotify.mutex);
     r.spotify.challenge = a.challenge;
     r.spotify.redirect = a.redirect;
     return a;
+}
+// a click in state Login, or on the API keys page's Connect, and the page it opens
+Asked clickLogin(Rig& r, unsigned id = 0) {
+    const size_t before = r.pages();
+    r.lib->click(id);
+    return opened(r, before);
+}
+Asked connect(Rig& r) {
+    const size_t before = r.pages();
+    r.lib->connect();
+    return opened(r, before);
+}
+// what the page's row comes to say
+bool shows(Rig& r, KeyLine l) {
+    return until([&] { return r.lib->line() == l; });
 }
 // what the reply says: its body, and of a page the words it shows, in their order
 std::string body(const std::string& reply) {
@@ -598,7 +612,7 @@ std::string body(const std::string& reply) {
 }
 std::string callback(const Asked& a) { return get("/callback?code=" + std::string(kCode) + "&state=" + a.state); }
 const char* const kDone = "Spotify is connected You can close this tab.";
-const char* const kNot = "Not connected Click the + to try again.";
+const char* const kNot = "Not connected Right-click the island to try again.";
 bool listening(unsigned short port) { return visit(port, get("/"), .3) != "no connection"; }
 
 // the addresses this program listens on for that port
@@ -1350,6 +1364,120 @@ void lost_logins() {
     }
 }
 
+// ---------------------------------------------------------------- Connect and Remove, on the API keys page
+
+std::string denied(const Asked& a) { return get("/callback?error=access_denied&state=" + a.state); }
+
+void connect_from_the_page() {
+    Rig r("connect", false, "");
+    r.start();
+    check(r.rests(.1) && r.lib->line() == KeyLine::None && r.lib->now() == Saved::Off, "no client id: the row has none");
+    writeFile(r.folder / L"spotify-client-id.txt", kClient);   // pasted after the start
+    unsigned told = r.changes;
+    const Asked a = connect(r);
+    check(a.client == kClient && r.lib->line() == KeyLine::Browser && until([&] { return r.changes > told; }),
+          "connect: the page is opened with the ID that came after the start, and the row says so");
+    // another ID is pasted while the browser is open
+    const std::string other(32, 'f');
+    writeFile(r.folder / L"spotify-client-id.txt", other);
+    const Asked b = connect(r);
+    check(b.client == other && b.port == a.port && b.state == a.state && listeners(a.port).size() == 1,
+          "connect again meanwhile: the page with the new ID, on the listener that is there");
+    writeFile(r.folder / L"spotify-client-id.txt", kClient);
+    const Asked c = connect(r);
+    told = r.changes;
+    check(body(visit(c.port, callback(c))) == kDone && shows(r, KeyLine::Works) && fs::exists(r.login()) &&
+              until([&] { return r.changes > told; }),
+          "back with a code: connected, the file is there, and that is told");
+
+    Rig s("connect-plus");
+    s.start().becomes(Saved::Login);
+    const Asked d = clickLogin(s);
+    check(shows(s, KeyLine::Browser) && body(visit(d.port, callback(d))) == kDone && shows(s, KeyLine::Works),
+          "the + signs in as it did, and the row shows it the same way");
+}
+
+void a_sign_in_that_does_not_end_well() {
+    {
+        Rig r("connect-cancel");
+        r.start();
+        check(shows(r, KeyLine::Saved), "an ID and no sign-in: the row has the ID");
+        const Asked a = connect(r);
+        check(body(visit(a.port, denied(a))) == kNot && shows(r, KeyLine::Failed) && r.lib->now() == Saved::Login,
+              "cancelled at Spotify: the browser and the row say not connected");
+    }
+    {
+        Rig r("connect-late");
+        r.setup.login = .3;
+        r.start().becomes(Saved::Login);
+        const Asked a = connect(r);
+        check(r.lib->line() == KeyLine::Browser && shows(r, KeyLine::Saved) && !listening(a.port), "no end in its time: what the row said before");
+        const Asked b = connect(r);
+        visit(b.port, denied(b));
+        shows(r, KeyLine::Failed);
+        connect(r);
+        check(r.lib->line() == KeyLine::Browser && shows(r, KeyLine::Failed), "  also where that was: not connected");
+    }
+}
+
+void another_id_after_a_refused_one() {
+    Rig r("connect-refused", true, std::string(32, 'f'));   // an ID Spotify does not know
+    r.start().song(1, kLanterns);
+    check(until([&] { return r.server.count("token") == 1; }) && shows(r, KeyLine::Failed) && r.becomes(Saved::Unknown),
+          "invalid_client: the row says not connected");
+    writeFile(r.folder / L"spotify-client-id.txt", kClient);
+    const Asked a = connect(r);
+    check(a.client == kClient && body(visit(a.port, callback(a))) == kDone && shows(r, KeyLine::Works) && r.becomes(Saved::No),
+          "another ID and connect: it works without a new start");
+}
+
+void disconnect_from_the_page() {
+    {
+        Rig r("disconnect", true);
+        settled(r, 1, kLanterns);
+        check(shows(r, KeyLine::Works), "     (connected)");
+        r.lib->disconnect();
+        check(r.lib->line() == KeyLine::Saved && r.lib->now() == Saved::Login && !fs::exists(r.login()) &&
+                  fs::exists(r.folder / L"spotify-client-id.txt"),
+              "remove: signed out at once, the file gone, the ID there");
+        r.song(2, kSalt);
+        check(r.rests(.3) && r.server.count() == 0, "and nothing is asked any more");
+    }
+    // while a renewal is being answered: with a new refresh token, or with the news that the old one has ended
+    for (const bool ended : { false, true }) {
+        Rig r("disconnect-late", true);
+        r.spotify.rotate = true;
+        if (ended) r.spotify.refresh = "RT-invented-other";
+        r.spotify.slow["token"] = .2;
+        r.start().song(1, kLanterns);
+        check(until([&] { return r.server.count("token") == 1; }), "     (renewing)");
+        r.lib->disconnect();
+        check(r.rests(.3) && r.asked(1, 0, 0) && !fs::exists(r.login()) && r.lib->line() == KeyLine::Saved && r.lib->now() == Saved::Login,
+              std::string("remove while a renewal is answered") + (ended ? " with invalid_grant" : "") + ": the sign-in does not come back");
+    }
+    // a refusal that comes late says nothing against the ID
+    Rig r("disconnect-request", true);
+    Answer late = k403;
+    late.wait = .2;
+    r.spotify.next["playing"] = { late };
+    r.start().song(1, kLanterns);
+    check(until([&] { return r.server.count("playing") == 1; }), "     (asking)");
+    r.lib->disconnect();
+    check(r.rests(.3) && r.asked(1, 1, 0) && r.lib->line() == KeyLine::Saved && r.lib->now() == Saved::Login,
+          "remove while a song is asked about: the late answer is nobody's");
+}
+
+void a_sign_in_that_spotify_ended() {
+    Rig r("connect-ended", true);
+    r.spotify.refresh = "RT-invented-other";
+    r.start().song(1, kLanterns);
+    check(shows(r, KeyLine::Ended) && r.becomes(Saved::Login), "invalid_grant: connect again");
+    Rig s("connect-401", true);
+    s.spotify.always["playing"] = k401;
+    s.start().song(1, kLanterns);
+    check(shows(s, KeyLine::Ended), "401 again after a renewal: the same");
+}
+
 // ---------------------------------------------------------------- skipping and late answers
 
 void skipping() {
@@ -1602,6 +1730,11 @@ int main() {
         { "untrusted", untrusted },
         { "rotation", rotation },
         { "lost_logins", lost_logins },
+        { "connect_from_the_page", connect_from_the_page },
+        { "a_sign_in_that_does_not_end_well", a_sign_in_that_does_not_end_well },
+        { "another_id_after_a_refused_one", another_id_after_a_refused_one },
+        { "disconnect_from_the_page", disconnect_from_the_page },
+        { "a_sign_in_that_spotify_ended", a_sign_in_that_spotify_ended },
         { "skipping", skipping },
         { "late_answers", late_answers },
         { "ending", ending },

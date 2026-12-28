@@ -7514,7 +7514,7 @@ void say(Sim& s, int i, KeyLine l) { s.logic.apiKey(i, l, s.t), s.f = s.logic.st
 void the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again() {
     Sim s;
     openMenu(s);
-    CHECK(s.click(0, RowKeys).empty());  // nothing is asked for, and the menu stays
+    CHECK(asks(s.click(0, RowKeys), Action::TryKeys, 0));  // the keys that are there are tried, and the menu stays
     s.wait(1);
     CHECK(s.f.front == Front::Menu && s.f.keys.open);
     NEAR(s.f.w, 300, .01);
@@ -7563,12 +7563,9 @@ void paste_comes_out_once_for_each_click() {
     s.wait(1);
     toPage(s);
     CHECK(s.f.keys.line[1] == KeyLine::None);
-    // while it is tried there is no button, and from Windows there is Paste alone
+    // while it is tried there is no button
     say(s, 2, KeyLine::Checking);
     CHECK(s.click(RightX, entryY(2)).empty() && s.click(GetX, entryY(2)).empty());
-    say(s, 1, KeyLine::Windows);
-    CHECK(s.click(GetX, entryY(1)).empty());
-    CHECK(asks(s.click(RightX, entryY(1)), Action::PasteKey, 1));
     // Get: its page is asked for, and the menu closes
     CHECK(asks(s.click(GetX, entryY(0)), Action::GetKey, 0));
     s.wait(1);
@@ -7605,7 +7602,7 @@ void the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_dra
         for (const float y : {RowKeys - 19, RowKeys + 19}) {
             Sim s;
             open(s);
-            CHECK(s.click(-148, y + down).empty());
+            CHECK(asks(s.click(-148, y + down), Action::TryKeys, 0));
             s.wait(1);
             CHECK(s.f.keys.open);
         }
@@ -7640,7 +7637,7 @@ void the_calendars_entry_has_connect_or_remove_in_every_state() {
         CHECK(s.click(GetX, entryY(3)).empty());
         CHECK(s.click(57, entryY(3)).empty() && s.click(131, entryY(3)).empty());
         CHECK(s.click(RightX, entryY(3) - 16).empty() && s.click(RightX, entryY(3) + 16).empty());
-        CHECK(asks(s.click(59, entryY(3) - 13), Action::Connect, 0));
+        CHECK(asks(s.click(59, entryY(3) - 13), Action::Connect, 3));
         s.wait(1);
         CHECK(s.f.front != Front::Menu);   // the menu closes, as at Get
     }
@@ -7653,6 +7650,78 @@ void the_calendars_entry_has_connect_or_remove_in_every_state() {
     CHECK(asks(s.click(129, entryY(3) + 13), Action::RemoveKey, 3));
     s.wait(1);
     CHECK(s.f.front == Front::Menu && s.f.keys.open);
+}
+
+// Spotify's entry. Without its Client ID it has Get and Paste where every key's are. With it Paste, 58 wide from 144 to
+// 202 on the card, beside Connect, which is the calendar's: and so they stay while "Copy the ID first" is shown (said over
+// the line, so it is said again before each click). Signed in there is Remove alone.
+void spotifys_row_has_the_buttons_of_its_state() {
+    const auto page = [](Sim& s, KeyLine l, bool copy) {
+        openMenu(s);
+        toPage(s);
+        say(s, 2, l);
+        if (copy) say(s, 2, KeyLine::Copy);
+    };
+    for (const bool copy : {false, true}) {   // no ID
+        Sim s;
+        page(s, KeyLine::None, copy);
+        CHECK(s.click(-4, entryY(2)).empty());
+        if (copy) say(s, 2, KeyLine::Copy);
+        CHECK(asks(s.click(RightX, entryY(2)), Action::PasteKey, 2));
+        if (copy) say(s, 2, KeyLine::Copy);
+        CHECK(asks(s.click(GetX, entryY(2)), Action::GetKey, 2));
+        s.wait(1);
+        CHECK(s.f.front != Front::Menu);
+    }
+    // the ID and no sign-in, the browser open, cancelled or failed, ended by Spotify: Paste and Connect
+    for (const KeyLine l : {KeyLine::Saved, KeyLine::Browser, KeyLine::Failed, KeyLine::Ended}) {
+        for (const bool copy : {false, true}) {
+            Sim s;
+            page(s, l, copy);
+            for (const float x : {-8.f, 54.f, 57.f, 131.f}) {   // beside them and between them
+                CHECK(s.click(x, entryY(2)).empty());
+                if (copy) say(s, 2, KeyLine::Copy);
+            }
+            for (const float x : {-4.f, 23.f, 50.f}) {
+                CHECK(asks(s.click(x, entryY(2)), Action::PasteKey, 2));
+                if (copy) say(s, 2, KeyLine::Copy);
+            }
+            s.wait(1);
+            CHECK(s.f.front == Front::Menu && s.f.keys.open);   // Paste leaves the menu: the clipboard may hold no ID
+            CHECK(asks(s.click(129, entryY(2)), Action::Connect, 2));
+            s.wait(1);
+            CHECK(s.f.front != Front::Menu);   // the browser comes
+        }
+    }
+    Sim s;   // signed in: Remove, which asks "Sure?", and no Paste beside it
+    page(s, KeyLine::Works, false);
+    CHECK(s.click(-4, entryY(2)).empty() && s.click(23, entryY(2)).empty() && s.f.keys.sure == -1);
+    CHECK(s.click(59, entryY(2)).empty() && s.f.keys.sure == 2);
+    s.wait(.5);
+    CHECK(asks(s.click(129, entryY(2)), Action::RemoveKey, 2));
+    s.wait(1);
+    CHECK(s.f.front == Front::Menu && s.f.keys.open);
+    // a pasted ID starts the sign-in at once: the menu goes then, as at Connect
+    s.logic.shutMenu(s.t);
+    s.wait(1);
+    CHECK(s.f.front != Front::Menu);
+}
+
+void opening_the_api_keys_page_asks_for_the_try_once() {
+    Sim s;
+    openMenu(s);
+    s.wait(1);
+    CHECK(s.logic.actions().empty());   // not the menu
+    CHECK(asks(s.click(0, RowKeys), Action::TryKeys, 0));
+    s.wait(3);
+    CHECK(s.logic.actions().empty());
+    // a try that begins puts away what was said of the last one
+    say(s, 1, KeyLine::Refused);
+    say(s, 1, KeyLine::Checking);
+    CHECK(s.f.keys.line[1] == KeyLine::Checking);
+    CHECK(s.click(0, PageBack).empty());
+    s.wait(2);
+    CHECK(asks(s.click(0, RowKeys), Action::TryKeys, 0));   // once for each opening
 }
 
 // ---------------------------------------------------------------- the menu's update row
@@ -10303,6 +10372,8 @@ int main() {
     RUN(a_double_click_on_the_pills_ok_does_not_stop);
     RUN(the_menus_assistant_key_row_chooses_its_own_key);
     RUN(the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again);
+    RUN(spotifys_row_has_the_buttons_of_its_state);
+    RUN(opening_the_api_keys_page_asks_for_the_try_once);
     RUN(paste_comes_out_once_for_each_click);
     RUN(remove_needs_a_second_click_that_is_no_double_click);
     RUN(the_menus_new_row_and_quit_and_the_pages_buttons_are_hit_where_they_are_drawn);
