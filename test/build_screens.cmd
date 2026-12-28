@@ -9,5 +9,5 @@ call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul || exit /b 1
 if not exist build\screens mkdir build\screens
 rc /nologo /fo build\screens\island.res src\island.rc || exit /b 1
 set /p LINK=<src\link.txt
-cl @src\cl.rsp /Isrc /Fobuild\screens\ /Febuild\screens_test.exe src\app.cpp src\asks.cpp src\assistant.cpp src\calls.cpp src\claude.cpp src\demo.cpp src\dictation.cpp src\hands.cpp src\keys.cpp src\library.cpp src\login.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\post.cpp src\render.cpp src\ring.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\update.cpp src\whatsapp.cpp src\window.cpp test\screens_test.cpp /link build\screens\island.res || exit /b 1
+cl @src\cl.rsp /Isrc /Fobuild\screens\ /Febuild\screens_test.exe src\app.cpp src\asks.cpp src\assistant.cpp src\calls.cpp src\claude.cpp src\demo.cpp src\dictation.cpp src\hands.cpp src\keys.cpp src\library.cpp src\login.cpp src\logic.cpp src\lyrics.cpp src\meetings.cpp src\pointer.cpp src\post.cpp src\render.cpp src\ring.cpp src\shake.cpp src\shape.cpp src\shots.cpp src\signals.cpp src\sound.cpp src\spotify.cpp src\update.cpp src\weather.cpp src\whatsapp.cpp src\window.cpp test\screens_test.cpp /link build\screens\island.res || exit /b 1
 build\screens_test.exe

@@ -4,7 +4,6 @@
 #include <mmsystem.h>
 #include <winrt/base.h>
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <string>
 
@@ -74,42 +73,6 @@ HANDLE claimIsland(unsigned wait) {
     }
 }
 
-Prefs readPrefs(const std::filesystem::path& folder) {
-    Prefs p;
-    if (folder.empty()) return p;
-    const std::string all = slurp(folder / L"settings.txt", 4096).value_or("");
-    std::string_view rest = all;
-    const auto line = [&rest] {   // the next line, without its end
-        const size_t end = rest.find('\n');
-        std::string_view one = rest.substr(0, end);
-        rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
-        if (one.ends_with('\r')) one.remove_suffix(1);
-        return one;
-    };
-    const std::string_view size = line(), look = line(), monitor = line();
-    // one to three virtual keys with a space between; anything else: none
-    const auto read = [](std::string_view keys) {
-        std::vector<int> out;
-        while (!keys.empty()) {
-            int key = 0;
-            const auto [end, error] = std::from_chars(keys.data(), keys.data() + keys.size(), key);
-            keys.remove_prefix(end - keys.data());
-            if (error != std::errc() || key < 1 || key > 254 || out.size() == 3 || (!keys.empty() && keys.front() != ' ')) return std::vector<int>();
-            out.push_back(key);
-            if (!keys.empty()) keys.remove_prefix(1);
-        }
-        return out;
-    };
-    p.keys = read(line());
-    p.askKeys = read(line());
-    for (const int percent : { 80, 90, 110 })
-        if (size == std::to_string(percent)) p.size = percent;
-    p.lyrics = look == "lyrics";
-    // Windows' names are shorter than 128; what is longer is rubbish. A name no monitor has is the main one's.
-    if (monitor.size() < 128) p.monitor = winrt::to_hstring(monitor);
-    return p;
-}
-
 // The window reports reduced motion, full screen and the dark line while it is made, so those only set a flag here.
 App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     : folder(settingsFolder), kept(readPrefs(folder)), window(events(), kept.size / 100.f, kept.monitor),
@@ -117,6 +80,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     monitor = kept.monitor;
     timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     content.menu.size = kept.size;   // the monitors are in already, from the window
+    content.menu.weather = kept.weather;
     content.menu.demo = !player;     // the demo choices, where everything is made up
     logic.size(kept.size / 100.0, seconds());
     logic.mode(lyrics = kept.lyrics);
@@ -160,6 +124,19 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     });
     allowPointer = [this](bool on) { pointer->allow(on); };
     openWhatsApp = [this] { whatsapp->open(); };
+    openClaude = [] {
+        std::thread([] {   // the disk may take its time
+            std::wstring entry = appEntry(L"Claude_", L"Claude");
+            // not installed that way: its address, if Windows knows a program for it, else its page
+            if (entry.empty())
+                entry = RegGetValueW(HKEY_CLASSES_ROOT, L"claude", L"URL Protocol", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS
+                            ? L"claude:" : L"https://claude.ai/";
+            shellOpen(std::move(entry));
+        }).detach();
+    };
+    weather = std::make_unique<Weather>(seconds, news, windowsPlace, usMeasures());
+    weather->use(kept.weather);
+    askPlace = askForPlace;
     signals = std::make_unique<Signals>(news);
     screenshots = std::make_unique<Shots>(news);
     meetings = std::make_unique<Meetings>(seconds, news, folder);
@@ -204,7 +181,7 @@ Events App::events() {
         logic.screens(count, at, seconds());
         dirty = true;
     };
-    e.resumed = [this] { if (signals) signals->resumed(); if (meetings) meetings->resumed(); };
+    e.resumed = [this] { if (signals) signals->resumed(); if (meetings) meetings->resumed(); if (weather) weather->resumed(); dirty = true; };
     return e;
 }
 
@@ -257,6 +234,9 @@ void App::act(const Action& a, double now) {
         case Action::OpenSpotify: if (spotify) openSpotify(); else demo.play(Music::Playing, now); break;
         case Action::OpenSession: if (claude) openSession(a.session); else demo.open(a.session, now); break;
         case Action::OpenWhatsApp: if (openWhatsApp) openWhatsApp(); break;   // made up: there is no WhatsApp to open
+        case Action::OpenClaude: if (openClaude) openClaude(); break;
+        case Action::Ask: if (dictation) dictation->handsFree(); break;   // made up: nothing listens
+        case Action::OpenWeather: if (openPage) openPage(L"https://open-meteo.com/"); break;
         case Action::ModeChanged: lyrics = !lyrics, remember(); break;
         case Action::Shuffle: if (spotify) spotify->shuffle(a.shuffle); else extras.shuffle = a.shuffle; break;
         case Action::Loop: if (spotify) spotify->loop(a.loop); else extras.loop = a.loop; break;
@@ -336,6 +316,7 @@ void App::choose(Command command) {
             if (restCalls) restCalls(islandPaused);
             if (allowPointer) allowPointer(!deskFull && !islandPaused);
             if (dictation) dictation->allow(!islandPaused);
+            if (weather) weather->pause(islandPaused);
             if (assistant && islandPaused) assistant->stop();
             break;
         case Command::Quit: PostQuitMessage(0); break;
@@ -430,16 +411,21 @@ void App::tell(double now) {
             const long long wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
             // to the nearest minute: the island's clock and the day's agree to a second only
             const auto at = [&](double t) { return timeOfDay((wall + static_cast<long long>((t - now) * 1000) + 30000) / 60000 * 60000); };
-            content.meetingTime = at(n.start) + L" - " + at(n.end);
-            if (n.title != content.meeting) {   // the pill is measured for the name before the logic sizes anything for it
+            const std::wstring start = at(n.start);
+            content.meetingTime = start + L" - " + at(n.end);
+            if (n.title != content.meeting || start != content.meetingAt) {   // the pills are measured before the logic sizes anything for them
                 content.meeting = n.title;
+                content.meetingAt = start;
                 ++content.version;
                 metrics = renderer.measure(content);
                 metrics.widestLine = widest;
                 logic.metrics(metrics);
             }
         }
-        logic.meeting(n.id, n.start, n.end, now);
+        SYSTEMTIME day;
+        GetLocalTime(&day);
+        // ponytail: a day of 23 or 25 hours is taken for one of 24
+        logic.meeting(n.id, n.start, n.end, now, now + 86400 - (day.wHour * 3600 + day.wMinute * 60 + day.wSecond));
     }
     // after the sources: whether there is something in the pill decides where the wave goes
     const Dictation::News said = dictation ? dictation->now() : demo.dictation;
@@ -556,6 +542,27 @@ bool App::fillMadeUp(double now) {
     return true;
 }
 
+// The time, the date and the weather of the empty island, as they are now. True if something changed, and then the logic
+// has the new sizes too.
+bool App::refillEmpty() {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t day[32]{}, date[48]{};   // always English
+    GetDateFormatEx(L"en-US", 0, &t, L"ddd d MMM", day, static_cast<int>(std::size(day)), nullptr);
+    GetDateFormatEx(L"en-US", 0, &t, L"dddd, d MMMM", date, static_cast<int>(std::size(date)), nullptr);
+    const std::wstring time =
+        timeOfDay(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    const std::optional<Sky> sky = weather ? weather->now() : std::nullopt;
+    if (time == content.time && day == content.day && sky == content.sky) return false;
+    if (day != content.day) changed = dirty = true;   // midnight has moved: the logic hears of the meeting anew
+    content.time = time, content.day = day, content.date = date, content.sky = sky;
+    ++content.version;
+    metrics = renderer.measure(content);
+    metrics.widestLine = widest;
+    logic.metrics(metrics);
+    return true;
+}
+
 void App::frame(double now) {
     dirty = false;
     if (settings) {
@@ -580,6 +587,8 @@ void App::frame(double now) {
     Frame f = logic.step(now);
     // shown() and the lyric line change by themselves: new text and its sizes first, so no frame has one without the other
     if (refill(now)) f = logic.step(now);
+    const bool empty = f.front == Front::None && f.look != Look::Strip;   // its pill or its card is there
+    if (empty && refillEmpty()) f = logic.step(now);
     // it listens only while music plays and the wave can be seen: music in front, not the line, not the lyric pill
     if (sound) sound->listen(f.music == Music::Playing && f.front == Front::Music && f.look != Look::Strip && !(f.look == Look::Slim && f.lyrics));
     window.update(f);
@@ -601,6 +610,11 @@ void App::frame(double now) {
             due = std::min(due, now + (*lines)[line + 1].at - logic.posAt(now));
     }
     drawAt = std::min(logic.nextWake(now), due);
+    if (empty) {   // as the minute turns; while the pill is not there nothing wakes for the time
+        SYSTEMTIME t;
+        GetSystemTime(&t);
+        drawAt = std::min(drawAt, now + 60.01 - t.wSecond - t.wMilliseconds / 1000.0);
+    }
     renderer.moving(drawAt <= now);
     if (drawn) drawn(f);
 }
@@ -633,9 +647,19 @@ void App::pick(Control item, double now) {
     } else if (item == Control::Startup) {
         startWithWindows(!content.menu.startup);
         content.menu.startup = startsWithWindows();
+    } else if (item == Control::Weather) {
+        // on: Windows is asked first whether the place may be had, and its answer comes as kPlace
+        if (content.menu.weather || !askPlace) useWeather(!content.menu.weather);
+        else askPlace([to = window.input()](bool allowed) { PostMessageW(to, kPlace, allowed, 0); });
     } else if (item == Control::Pause) choose(Command::Pause);
     else if (item == Control::Quit) choose(Command::Quit);
     else if (item >= Control::Demo) choose(static_cast<Command>(static_cast<int>(Command::SongLyrics) + static_cast<int>(item) - static_cast<int>(Control::Demo)));
+}
+
+void App::useWeather(bool on) {
+    content.menu.weather = on;
+    if (weather) weather->use(on);
+    remember();
 }
 
 // Beside the drawing, as a disk can stall. A newer write waits for the one before, and the program's end for the last.
@@ -647,15 +671,11 @@ void App::remember() {
         for (const int key : from) out += (out.empty() ? "" : " ") + std::to_string(key);
         return out;
     };
-    writer = std::jthread([to = folder, size = content.menu.size, words = lyrics, screen = winrt::to_string(monitor), keys = written(talkKeys),
-                           asks = written(askKeys)] {
+    writer = std::jthread([to = folder, text = prefsText(content.menu.size, lyrics, winrt::to_string(monitor), written(talkKeys), written(askKeys),
+                                                         content.menu.weather)] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
-        // never chosen: two lines, as before; a talk key is the fourth, after the monitor's, which may be empty, and the
-        // assistant's the fifth, after the talk key's, which may be empty too
-        spill(to / L"settings.txt", std::to_string(size) + (words ? "\r\nlyrics\r\n" : "\r\nwave\r\n") +
-              (screen.empty() && keys.empty() && asks.empty() ? "" : screen + "\r\n") + (keys.empty() && asks.empty() ? "" : keys + "\r\n") +
-              (asks.empty() ? "" : asks + "\r\n"));
+        spill(to / L"settings.txt", text);
     });
 }
 
@@ -665,6 +685,11 @@ bool App::pump() {
         if (m.message == WM_QUIT) return false;
         if (m.message == kChosen && m.hwnd == window.input()) choose(static_cast<Command>(m.wParam));
         else if (m.message == kNews && m.hwnd == window.input()) changed = dirty = true;   // dirty: turn() must not sleep on it
+        else if (m.message == kPlace && m.hwnd == window.input()) {   // not allowed: Weather stays off, and Windows' page comes
+            if (m.wParam) useWeather(true);
+            else if (openPage) openPage(L"ms-settings:privacy-location");
+            changed = dirty = true;
+        }
         else if (m.message == kWheel && m.hwnd == window.input()) {
             const POINTFLOAT at = window.local({ static_cast<short>(LOWORD(m.lParam)), static_cast<short>(HIWORD(m.lParam)) });
             wheel(at.x, at.y, static_cast<short>(LOWORD(m.wParam)), HIWORD(m.wParam) != 0);

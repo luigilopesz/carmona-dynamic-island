@@ -21,7 +21,7 @@ WARM = (255, 128, 92)
 ROUND = 28  # the picture's corners, px
 STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu", "keys",
           "whatsapp", "timer", "meeting", "headphones", "limits", "dictation", "dictation-song")
-HIGH = {"menu": 980, "keys": 700}  # the tall cards; else 600
+HIGH = {"menu": 1060, "keys": 700}  # the tall cards; else 600
 SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones", "dictation", "dictation-song")  # only a pill, or little of it: a lower picture
 
 INK, SOFT = (255, 255, 255), (214, 210, 240)  # text: white, and a quieter one
@@ -168,6 +168,13 @@ def assistant():
     lay(960, 520, stage, "assistant").save(HERE / "assistant.png", optimize=True)
 
 
+def today():
+    """The pill of an island with nothing on, and under it the card a click on it opens."""
+    stage = shot("still", "today-pill.png")
+    stage.alpha_composite(shot("still", "today-card.png").crop((0, 0, stage.width, stage.height - 110)), (0, 110))
+    lay(960, 660, stage, "today").save(HERE / "today.png", optimize=True)
+
+
 def inter(size, weight):
     font = ImageFont.truetype(FONT, size)
     font.set_variation_by_axes([min(size, 32), weight])  # optical size, weight
@@ -190,6 +197,7 @@ def main():
         high = 240 if name in SLIM else HIGH.get(name, 600)
         lay(960, high, shot("still", f"{name}.png"), name).save(HERE / f"{name}.png", optimize=True)
     assistant()
+    today()
     hero()
     split()
     social()

@@ -15,6 +15,17 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
 
+// An installed packaged app as the shell opens it: the app `id` of the package whose folder under Packages, which carries
+// the whole family name, begins with `family`. Empty: not installed. Reads the disk: not on the window's thread.
+inline std::wstring appEntry(std::wstring_view family, const wchar_t* id) {
+    wchar_t local[MAX_PATH]{};
+    GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(std::filesystem::path(local) / L"Packages", ec), end; !ec && it != end; it.increment(ec))
+        if (const std::wstring name = it->path().filename(); name.starts_with(family)) return L"shell:AppsFolder\\" + name + L"!" + id;
+    return {};
+}
+
 // What a click does with a file or an address (the meeting's too). The shell can take long to answer, so on a thread
 // of its own.
 inline void shellOpen(std::wstring what) {

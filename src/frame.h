@@ -5,6 +5,7 @@
 #include "library.h"   // Saved: the state of the "+"
 #include "update.h"    // Updating: the menu's update row
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,9 +25,11 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     Ok, Ok0, Ok1, Ok2, Ok3,       // a finished conversation's, cleared with no window asked for: the top one's, the rows'
     Pin, Pin0, Pin1, Pin2, Pin3,  // the pins, in the same order
     HelpStop, HelpOk,     // the assistant's: of its card that asks, and also on its pill: OK where it asks, Stop where it looks or works
-    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its seven rows, and
+    // of the empty island's card: its round buttons (Spotify is the fourth, above) and the weather's corner
+    TimerPick, ClaudeApp, Ask, Meteo,
+    // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its eight rows, and
     // from Demo on the made-up player's choices
-    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Key, AskKey, ApiKeys, CheckUpdates, Quit, Demo, DemoEnd = Demo + 10,   // Key: the dictation's, AskKey: the assistant's
+    Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Weather, Key, AskKey, ApiKeys, CheckUpdates, Quit, Demo, DemoEnd = Demo + 10,   // Key: the dictation's, AskKey: the assistant's
     // and its API keys page's: the way back, then for each of the four entries Get and the button at its right
     Back, Get0, Get1, Get2, Get3, Do0, Do1, Do2, Do3 };
 constexpr int kChoices = static_cast<int>(Control::DemoEnd) - static_cast<int>(Control::Size80) + 1;   // the menu's
@@ -87,7 +90,7 @@ struct MenuBox { float x, y, w, h; };
 constexpr float kMenuWidth = 300;
 inline bool menuItem(Control c) { return c >= Control::Size80 && c <= Control::Do3; }
 // monitors: there is more than one, and so a row of their numbers under the timer's, with what follows it 40 lower
-inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 504.f : 392.f) + (monitors ? 40 : 0); }
+inline float menuHeight(bool demo, bool monitors = false) { return (demo ? 544.f : 432.f) + (monitors ? 40 : 0); }
 inline MenuBox menuBox(Control c, bool monitors = false) {
     // 46 each; the white field in one is 42 wide, so the last one's ends at 280, where the switch ends
     if (c <= Control::Size110) return { 98.f + 46 * (static_cast<int>(c) - static_cast<int>(Control::Size80)), 22, 46, 28 };
@@ -96,7 +99,7 @@ inline MenuBox menuBox(Control c, bool monitors = false) {
     const float down = monitors ? 40.f : 0;
     if (c <= Control::Quit) return { 0, 96 + down + 40 * (static_cast<int>(c) - static_cast<int>(Control::Pause)), kMenuWidth, 40 };
     const int i = static_cast<int>(c) - static_cast<int>(Control::Demo);   // three to a line, below the rows
-    return { 16 + 268 / 3.f * (i % 3), 376 + down + 28.f * (i / 3), 268 / 3.f, 28 };
+    return { 16 + 268 / 3.f * (i % 3), 416 + down + 28.f * (i / 3), 268 / 3.f, 28 };
 }
 
 // The menu's API keys page, on the same card in the place of its rows: the way back, 40
@@ -141,6 +144,19 @@ inline float helpHeight(int lines, bool grey, bool asks) {
 }
 inline MenuBox helpBox(Control c, int lines) { return { c == Control::HelpOk ? 208.f : 23.5f, helpButtons(lines), 176.5f, 44 }; }
 
+// The card of the empty island, "Today": the next meeting's row is there only where one is still to come today, and without
+// it the card and its four round buttons are 36 lower. The buttons' middles, evenly from 64 to 344.
+inline float todayHeight(bool later) { return later ? 226.f : 190.f; }
+inline float todayX(int i) { return 64 + 280 / 3.f * i; }
+inline float todayY(bool later) { return later ? 159.f : 123.f; }
+// What its i-th button is: Spotify, Timer, Claude and Ask, or once Timer is picked the four minutes in their places
+inline Control todayButton(int i, bool picking) {
+    const Control first[] = { Control::Spotify, Control::TimerPick, Control::ClaudeApp, Control::Ask };
+    return picking ? static_cast<Control>(static_cast<int>(Control::Timer5) + i) : first[i];
+}
+// The weather's corner of that card, `wide` as it was measured: it ends at 381. A click on it opens Open-Meteo's page.
+inline MenuBox meteoBox(float wide) { return { 381 - wide, 24, wide, 56 }; }
+
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
 constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 
@@ -149,12 +165,19 @@ constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
 // key: the dictation's talk key, as written; choosing: the next keys pressed become it
 struct MenuText { int size = 100; bool paused = false, startup = false, demo = false; int screens = 1, screen = 0; std::wstring key = L"Off"; bool choosing = false;
                   std::wstring askKey = L"Off"; bool choosingAsk = false;   // and the assistant's, the same way
-                  std::wstring found; };   // the newer island's version, for the update row
+                  std::wstring found;   // the newer island's version, for the update row
+                  bool weather = false; };
 
 struct Layer { float opacity = 0, blur = 0; };
 
 // The battery, for the charger's note and the low one's.
 struct Power { int percent = -1; bool plugged = false, saver = false; };   // percent below 0: not known
+// The weather where the PC is (weather.h), as the empty island shows it: whole degrees and WMO's code.
+struct Sky {
+    int degrees = 0, code = 0;
+    bool day = true;
+    bool operator==(const Sky&) const = default;
+};
 // Claude's limits, percent used; below 0: not known. until: when the 5 hours end, as the card says it.
 struct Limits { float hours = -1, week = -1; std::wstring until; bool operator==(const Limits&) const = default; };
 
@@ -263,13 +286,18 @@ struct Content {
     Call call;                                    // the one its card says; the last one's words stay while the card goes
     std::wstring who;                             // who wrote last on WhatsApp, or the group's name; empty: not known
     Help help;                                    // the assistant's words; the last ones stay while its card goes
+    // The empty island's pill and card, while one of them is on screen: the time as the region writes it, the day in
+    // English ("Mon 28 Dec", "Monday, 28 December"), the next meeting's start, and the weather where there is one
+    std::wstring time, day, date, meetingAt;
+    std::optional<Sky> sky;
 };
 
 // What the renderer measured, fed back to the logic whenever Content changes.
 // claudeLines: of the text on the Claude card, all of them, not cut; claudeLimit: the card ends in Claude's limits
 // helpLines: of the assistant's sentence on its card, 1 to 3; helpSlim: how wide its one-line pill is.
+// soonSlim: how wide the empty island's pill is where it says the next meeting; corner: the weather's on its card, 0: none
 struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
-                 int helpLines = 1; float helpSlim = 193, meetingSlim = 193; };
+                 int helpLines = 1; float helpSlim = 193, meetingSlim = 193, soonSlim = 193, corner = 0; };
 
 // Everything that moves, for one frame.
 struct Frame {
@@ -319,4 +347,8 @@ struct Frame {
     Layer slimHelp, largeHelp;
     KeysPage keys;                                // with Front::Menu: its API keys page, while that is open
     Updating update = Updating::Idle;             // with Front::Menu: what its update row says, see updateWords()
+    // The empty island (Front::None): its card. soon: the pill says the next meeting; later: one is still to come today, and
+    // the card has its row; picking: the card's four buttons are the timer's four
+    Layer today;
+    bool soon = false, later = false, picking = false;
 };

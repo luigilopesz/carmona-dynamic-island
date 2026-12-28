@@ -136,6 +136,34 @@ const char* const kCalendar = "<g fill='none' stroke='#fff' stroke-width='2' str
     "<rect x='3' y='5' width='18' height='16' rx='3'/><path d='M3 10.5h18M8 3v4M16 3v4'/></g>";
 const char* const kHeadphones = "<path d='M4 16v-4a8 8 0 0 1 16 0v4' fill='none' stroke='#fff' stroke-width='2' stroke-linecap='round'/>"
     "<rect x='2.5' y='13.5' width='4.5' height='7.5' rx='2'/><rect x='17' y='13.5' width='4.5' height='7.5' rx='2'/>";
+// The signs of the empty island's card, in a 24 x 24 box: Spotify's, a stopwatch and the spark that stands for "Ask".
+const char* const kSpotifyMark = "<circle cx='12' cy='12' r='11' fill='#1ed760'/><g fill='none' stroke='#000' stroke-linecap='round'>"
+    "<path d='M6 9.1c4-1.2 8.7-.8 12.2 1.2' stroke-width='2'/><path d='M6.6 12.6c3.4-1 7.2-.6 10.2 1.1' stroke-width='1.7'/>"
+    "<path d='M7.2 15.9c2.9-.8 5.9-.5 8.4.9' stroke-width='1.4'/></g>";
+const char* const kStopwatch = "<g fill='none' stroke='#ff9f0a' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='13.5' r='7.5'/>"
+    "<path d='M12 9.5v4l2.5 1.5M9.5 2.5h5'/></g>";
+const char* const kAskStar = "<path d='M12 2.5c.9 5.2 3.3 7.9 9 9.5-5.7 1.6-8.1 4.3-9 9.5-.9-5.2-3.3-7.9-9-9.5 5.7-1.6 8.1-4.3 9-9.5z' fill='#fff'/>";
+// The weather's, in the same box: by WMO's code, and by night with a moon for the sun.
+std::string skySign(const Sky& sky) {
+    const std::string orb = sky.day
+        ? "<circle cx='12' cy='12' r='4.6' fill='#ffd60a'/><g stroke='#ffd60a' stroke-width='2' stroke-linecap='round'>"
+          "<path d='M12 2v2.2M12 19.8V22M2 12h2.2M19.8 12H22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6'/></g>"
+        : "<path d='M19.5 14.6A8 8 0 0 1 9.4 4.5a8 8 0 1 0 10.1 10.1z' fill='#fff'/>";
+    const auto cloud = [](const char* more) {
+        return std::string("<path d='M7.2 18.5h9.6a4.2 4.2 0 0 0 .5-8.37A5.9 5.9 0 0 0 6 9.4a4.6 4.6 0 0 0 1.2 9.1z' fill='#fff' ") + more + "/>";
+    };
+    const std::string high = cloud("transform='translate(0 -3.6)'");   // with something under it
+    const int code = sky.code;
+    if (code <= 1) return orb;
+    if (code == 2) return "<g transform='translate(7.5 -1.5) scale(.68)'>" + orb + "</g>" + cloud("stroke='#000' stroke-width='1.4' transform='translate(-1 2.2) scale(.95)'");
+    if (code == 45 || code == 48) return high + "<path d='M5 18h14M7 21.5h10' fill='none' stroke='#9a9a9f' stroke-width='2' stroke-linecap='round'/>";
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82))
+        return high + "<path d='M8.5 18.2l-1 2.8M12.5 18.2l-1 2.8M16.5 18.2l-1 2.8' fill='none' stroke='#3ea6ff' stroke-width='2' stroke-linecap='round'/>";
+    if ((code >= 71 && code <= 77) || code == 85 || code == 86)
+        return high + "<circle cx='8' cy='18.6' r='1.4'/><circle cx='12' cy='20.8' r='1.4'/><circle cx='16' cy='18.6' r='1.4'/>";
+    if (code == 95 || code == 96 || code == 99) return high + "<path d='M13.2 13.8l-3.9 4.9h2.8l-1 3.5 4.1-5.1h-2.8l1.4-3.3z' fill='#ffd60a'/>";
+    return cloud("");
+}
 // The round buttons of a note's card, in a 48 x 48 box: a disc and what lies on it.
 std::string disc(const char* colour, const char* share, const std::string& on) {
     return std::string("<circle cx='24' cy='24' r='24' fill='") + colour + "' fill-opacity='" + share + "'/>" + on;
@@ -260,6 +288,7 @@ struct Button {
     ContainerVisual node{ nullptr };
     Img pic[2];
     float size = 1, dim = 1; // dim: stepped back as the mouse is on another, or dead
+    bool round = false;      // it grows as a button does also where it takes one of the menu's controls
     CompositionColorBrush ink{ nullptr };   // a tinted one: its pictures are painted white and shown in this
     uint32_t colour = 0xffffff;
 };
@@ -350,6 +379,7 @@ struct Renderer::Impl {
     com_ptr<IDWriteRenderingParams3> textParams;
     Style title, sub, lyric, name, small_, ask, time, bubble, strong;   // strong: a limit's number in the slim pill
     Style huge, ring11, ten, percent;   // the notes': the timer's digits, those in a ring, a ring's number, the battery's
+    Style degrees;                      // the card "Today": the weather's
     CompositionEffectFactory blur{ nullptr };
     std::vector<CompositionVisualSurface> sources;   // of every group's blur
 
@@ -373,6 +403,13 @@ struct Renderer::Impl {
     Button choice[kChoices], sizeWord, timerWord, screenWord;   // its choices, in the order of Control from Size80 on, and the words
     Button keysBack, keyWord[kKeys], keyGet[kKeys], keyDo[kKeys];   // its API keys page: the way back, each entry's words and buttons
     Group nt, nl;                        // a note's slim pill and its card
+    // the empty island: what its slim pill says, twice, so that one look can fade over into another, and its card "Today"
+    struct Face { Img left, right; int kind = -1; float endIn = 0, nameEndIn = 0; std::wstring key; } faces[2];
+    int faceUp = 0;
+    Group tc;
+    Img todayHead, todayNext, todayWords;   // time, date and weather; the meeting's row; what is under the discs
+    Button today[4];
+    std::wstring headKey, nextKey, discKey;
     // a dictation's wave, white bars mirrored about the middle one: in the pill, and five of them on the circle
     Group vw;
     struct Talk { ShapeVisual v{ nullptr }; std::vector<CompositionRoundedRectangleGeometry> bar; } talkPill, talkCircle;
@@ -422,7 +459,7 @@ struct Renderer::Impl {
     Img mark, project, status;           // Claude's slim pill
     Img tally;                            // and on it the two limits, a ring and a number each
     Img headWord, rowBlue[4], orbit[2];  // the other blue of a session at work: see Part. orbit: the circle's ring, on glyph's pictures
-    Button spotify, glyph, badge;        // "Open Spotify", and what sits on the circle
+    Button glyph, badge;                 // what sits on the circle
     std::vector<Button*> buttons;        // every one of the above, for the mouse
     // From the first time the mouse is on a button the pictures are painted grown as well. Not before: where a surface
     // lands in the atlas changes its rounding by a few levels, and without a mouse nothing may differ by one.
@@ -525,7 +562,7 @@ struct Renderer::Impl {
 
     // Nothing but the line: no pill, no card, no circle, no spark. None of it is on a surface.
     static bool lineAlone(const Frame& f) {
-        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.largeHelp, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice, &f.slimHelp })
+        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.largeHelp, &f.today, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice, &f.slimHelp })
             if (l->opacity > .01f) return false;
         return f.look == Look::Strip && f.h <= 14 && f.split <= .15f && f.spark >= .9f;
     }
@@ -725,6 +762,7 @@ struct Renderer::Impl {
         huge = style(34, 600, 28, 40);
         ring11 = style(11, 600, 14, 15);
         ten = style(10, 600, 14, 14);
+        degrees = style(28, 600, 28, 34);
         percent = style(14.53f, 600, 17, 20.3f);
         // the drawing's "100%" is 38.3 wide: the letters' own side bearings come on top of that
         percent = style(14.53f * 39.5f / textWidth(L"100%", percent), 600, 17, 20.3f);
@@ -844,10 +882,10 @@ struct Renderer::Impl {
         stage.Children().InsertAtTop(inside);
 
         lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside); sw = group(inside);
-        nt = group(inside); nl = group(inside); vw = group(inside); hs = group(inside); hl = group(inside);
+        nt = group(inside); nl = group(inside); vw = group(inside); hs = group(inside); hl = group(inside); tc = group(inside);
         art = group(inside); wave = group(inside); circle = group(inside);
         mg = group(inside);
-        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &hs, &hl, &art, &wave, &circle, &mg };
+        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &hs, &hl, &tc, &art, &wave, &circle, &mg };
         above = c.CreateContainerVisual();
         inside.Children().InsertAtTop(above);
         tag = img(above);
@@ -917,7 +955,9 @@ struct Renderer::Impl {
         tally = img(cl.content);
         pinMark = img(cl.content);
         button(pillOk, C::Ok, cl.content);
-        button(spotify, C::Spotify, sn.content);
+        for (Face& a : faces) a.left = img(sn.content), a.right = img(sn.content);
+        todayHead = img(tc.content), todayNext = img(tc.content), todayWords = img(tc.content);
+        for (int i = 0; i < 4; i++) button(today[i], todayButton(i, false), tc.content), today[i].round = true;
         button(glyph, C::Circle, circle.content);
         for (int g = 0; g < 2; g++) orbit[g] = img(glyph.pic[g].v);
         button(badge, C::Circle, circle.content);
@@ -973,7 +1013,7 @@ struct Renderer::Impl {
     void size() {
         phase = kRestTop * s - std::floor(kRestTop * s);
         half = (int)std::ceil(260 * s);
-        tall = (int)std::ceil(590 * s);   // the menu with the made-up choices and the monitors' row, and its shadow
+        tall = (int)std::ceil(630 * s);   // the menu with the made-up choices and the monitors' row, and its shadow
         const float2 whole{ 2.f * half, (float)tall };
         stage.Offset({ (float)-half, 0, 0 });
         stage.Size(whole);
@@ -1241,7 +1281,7 @@ struct Renderer::Impl {
         }
         if (n != onLines[3]) onLines[3] = n, fadeText(nextText, n, sub, 23.5f, 119, 18, 0x808080), clip(nextText, kLW - 48, false);
     }
-    // the player's buttons and "Open Spotify": no content changes them
+    // the player's buttons: no content changes them
     void buttonPictures() {
         const auto prevNext = skip();
         iconAt(big[0], 124, 157.4f, 34, 19.39f, "34 19.39", "<g transform='matrix(-1 0 0 1 34 0)'>" + prevNext + "</g>");
@@ -1252,14 +1292,6 @@ struct Renderer::Impl {
         icon(mini[1], 22.7f * .48f, 30.4f * .48f, "22.7 30.4", kPause);
         icon(mini[2], 28.24f * .48f, 31.34f * .48f, "26 28.86", kPlay);
         icon(mini[3], 34 * .48f, 19.39f * .48f, "34 19.39", prevNext);
-        const float open = textWidth(L"Open Spotify", name);
-        for (int g = 0; g < sizes(); g++) {
-            const float z = g ? kGrown : 1;
-            sprite(spotify.pic[g], (open + 4) * z, 22 * z, [&](ID2D1DeviceContext* dc) {
-                zoom(dc, z);
-                html(dc, L"Open Spotify", name, -open / 2, -10.15f + name.baseline, 0xffffff);
-            });
-        }
     }
     // shuffle, loop, the microphone, "+" and check: they change with the state, not with the song
     void signs(int shown) {
@@ -1306,6 +1338,15 @@ struct Renderer::Impl {
     // no minute changes the pill's width
     float afterName() { return 12 + std::round(textWidth(minutes(10), name)) + 14; }
 
+    // A meeting's calendar and name on a slim pill, whose right end takes `ends`. Faded only where the widest pill has no
+    // room for the name: one that fits has its fade behind it. On the time's row, as html() has it
+    void meetingName(ID2D1DeviceContext* dc, const std::wstring& meeting, float ends) {
+        svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar);
+        const std::wstring named = oneLine(meeting);
+        const float needs = textWidth(named, name), room = kMeetingPillMost - 38 - ends;
+        fading(dc, named, name, 38, row_(dc, 8.2f + name.baseline, -.15f), 38 + (needs > room ? room : needs + 16));
+    }
+
     // The slim pill: noteMark stays by the left end, noteEnd goes with the right one. Painted when what it says changes.
     void notePill(const Frame& f, const Content& k) {
         const bool call = f.note == NoteKind::Call;
@@ -1349,15 +1390,7 @@ struct Renderer::Impl {
                     arc(dc, 21.1f, 18.35f, 10.2f, 3, kOrange, f.timerEnded ? 0 : f.timerShare);
                     if (f.timerEnded) html(dc, L"Timer", name, 38, 8.2f + name.baseline, 0xffffff);
                     break;
-                case NoteKind::Meeting: {
-                    svg(dc, 11.1f, 8.35f, 20, 20, "24 24", kCalendar);
-                    // faded only where the widest pill has no room for it: one that fits has its fade behind it.
-                    // On the time's row, as html() has it
-                    const std::wstring words = oneLine(k.meeting);
-                    const float needs = textWidth(words, name), room = kMeetingPillMost - 38 - nameEndIn;
-                    fading(dc, words, name, 38, row_(dc, 8.2f + name.baseline, -.15f), 38 + (needs > room ? room : needs + 16));
-                    break;
-                }
+                case NoteKind::Meeting: meetingName(dc, k.meeting, nameEndIn); break;
                 case NoteKind::Shot: shotAt(dc, 9.4f, 6.65f, 23.4f, 5.7f); break;
                 case NoteKind::Call:
                     appLogo(dc, k.call.app, 10, 8.35f, 20);
@@ -1512,6 +1545,119 @@ struct Renderer::Impl {
         speckShape.CornerRadius({ 3 * pill * s, 3 * pill * s });
         speckInk.Color(rgba(f.dotGreen ? kGreen : kOrange));
         speck.Opacity(f.dot);
+    }
+
+    // ---------- the empty island: its slim pill and its card "Today" ----------
+    static std::wstring degreesOf(const Sky& sky) { return std::to_wstring(sky.degrees) + L"\u00B0"; }
+    static std::wstring skyKey(const Content& k) {
+        return k.sky ? degreesOf(*k.sky) + std::to_wstring(k.sky->code) + (k.sky->day ? L"d" : L"n") : std::wstring();
+    }
+    // A time with its figures and colon in cells and the rest of it at its own width ("2:32 PM"), so that it stands still
+    // as the minutes turn. dc null: only how wide it is.
+    float figures(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, uint32_t colour) {
+        float at = x;
+        for (const wchar_t ch : str) {
+            const std::wstring one(1, ch);
+            const bool figure = (ch >= L'0' && ch <= L'9') || ch == L':';
+            const float own = textWidth(one, st), w = figure ? cell(ch) * st.size / 11.62f : own;
+            if (dc) text(dc, one, st, at + (w - own) / 2, baseline, colour);
+            at += w;
+        }
+        return at - x;
+    }
+    // The left end stays by the left, the right one goes with the right: the time and the weather; with none the date and
+    // the time; before a meeting its calendar, name and start. Painted when what it says changes; while the pill is there
+    // (shown) a change of what it is about fades over.
+    void todayPill(const Frame& f, const Content& k, bool shown) {
+        const int kind = f.soon ? 2 : k.sky ? 1 : 0;
+        const bool other = kind != faces[faceUp].kind;
+        if (other) faceUp = 1 - faceUp, faces[faceUp].key.clear();
+        Face& a = faces[faceUp];
+        const std::wstring key = k.time + L"|" + (kind == 0 ? k.day : kind == 1 ? skyKey(k) : k.meeting + L"|" + k.meetingAt);
+        if (key != a.key) {
+            a.key = key, a.kind = kind;
+            const std::wstring end = kind == 1 ? degreesOf(*k.sky) : kind == 2 ? k.meetingAt : k.time;
+            const float lead = kind == 1 ? 22.f + 6 : 0;   // the weather's sign before the degrees
+            const float w = lead + (kind == 1 ? textWidth(end, name) : figures(nullptr, end, name, 0, 0, 0));
+            a.endIn = 14 + w / 2;
+            a.nameEndIn = 12 + std::round(w) + 14;
+            put(a.left, 0, 0, kMeetingPillMost, 36.7f, [&](ID2D1DeviceContext* dc) {
+                const float line = 8.2f + name.baseline;
+                if (kind == 2) meetingName(dc, k.meeting, a.nameEndIn);
+                else if (kind == 1) figures(dc, k.time, name, 14, row_(dc, line, -.15f), 0xffffff);
+                else html(dc, k.day, name, 14, line, 0x9a9a9f);
+            });
+            sprite(a.right, w + 2, 24, [&](ID2D1DeviceContext* dc) {
+                const float line = -10.15f + name.baseline;
+                if (kind != 1) {
+                    figures(dc, end, name, -w / 2, row_(dc, line, -.15f), kind == 2 ? 0x9a9a9f : 0xffffff);
+                    return;
+                }
+                svg(dc, -w / 2, -11, 22, 22, "24 24", skySign(*k.sky));
+                html(dc, end, name, -w / 2 + lead, line, 0xffffff);
+            });
+        }
+        if (!other) return;
+        for (int i = 0; i < 2; i++)
+            for (const Img* p : { &faces[i].left, &faces[i].right }) {
+                if (shown) fadeTo(p->v, i == faceUp ? 1.f : 0.f, 200);
+                else p->v.Opacity(i == faceUp ? 1.f : 0.f);
+            }
+    }
+    // Time, date and weather; the next meeting's row, where there is one today; four round buttons and what they are.
+    void todayCard(const Frame& f, const Content& k) {
+        if (f.look != Look::Large) return;   // on its way out it keeps what it says
+        const float right = meteoBox(0).x;   // where the weather, the meeting's start and the card's words end
+        if (const std::wstring key = k.time + L"|" + k.date + L"|" + skyKey(k); key != headKey) {
+            headKey = key;
+            put(todayHead, 0, 0, kLW, 90, [&](ID2D1DeviceContext* dc) {
+                figures(dc, k.time, huge, 27, row_(dc, 21 + huge.baseline, -.15f), 0xffffff);
+                html(dc, k.date, ask, 27, 78.3f, 0x808080);
+                if (!k.sky) return;
+                const std::wstring n = degreesOf(*k.sky);
+                const float at = right - textWidth(n, degrees);
+                svg(dc, at - 9 - 40, 24, 40, 40, "24 24", skySign(*k.sky));   // level with the degrees, clear of the words under them
+                html(dc, n, degrees, at, 28 + degrees.baseline, 0xffffff);
+                html(dc, L"Open-Meteo", time, right - textWidth(L"Open-Meteo", time), 74.5f, 0x8e8e93);
+            });
+        }
+        todayNext.v.IsVisible(f.later);
+        if (const std::wstring key = k.meeting + L"|" + k.meetingAt; f.later && key != nextKey) {
+            nextKey = key;
+            put(todayNext, 0, 96, kLW, 26, [&](ID2D1DeviceContext* dc) {
+                svg(dc, 27, 100, 18, 18, "24 24", kCalendar);
+                const std::wstring named = oneLine(k.meeting);
+                const float w = figures(nullptr, k.meetingAt, name, 0, 0, 0), line = row_(dc, 99 + name.baseline, -.15f);
+                const float end = right - w - 12, needs = textWidth(named, name);
+                fading(dc, named, name, 54, line, needs > end - 54 ? end : 54 + needs + 16);
+                figures(dc, k.meetingAt, name, right - w, line, 0x9a9a9f);
+            });
+        }
+        const std::wstring key = std::to_wstring(f.picking * 2 + f.later);
+        if (key == discKey) return;
+        discKey = key;
+        const float cy = todayY(f.later);
+        put(todayWords, 0, cy + 28, kLW, 22, [&](ID2D1DeviceContext* dc) {
+            const wchar_t* const labels[] = { L"Spotify", L"Timer", L"Claude", L"Ask" };
+            for (int i = 0; i < 4; i++) {
+                const wchar_t* const word = f.picking ? L"min" : labels[i];
+                html(dc, word, time, todayX(i) - textWidth(word, time) / 2, cy + 41.2f, 0x8e8e93);
+            }
+        });
+        for (int i = 0; i < 4; i++) {
+            const float cx = todayX(i);
+            fixed(today[i], { cx - 24, cy - 24, 48, 48 }, [&](ID2D1DeviceContext* dc) {
+                dc->FillEllipse({ { cx, cy }, 24, 24 }, solid(dc, 0x1c1c1e).get());
+                if (f.picking) {   // the timer's minutes, in the same places
+                    const wchar_t* const n[] = { L"5", L"10", L"25", L"60" };
+                    html(dc, n[i], title, cx - textWidth(n[i], title) / 2, cy + .364f * title.size, 0xffffff);
+                    return;
+                }
+                const char* const shapes[] = { kSpotifyMark, kStopwatch, burst(), kAskStar };
+                const float side = i == 0 ? 24.f : i == 2 ? 20.f : 22.f;
+                svg(dc, cx - side / 2, cy - side / 2, side, side, i == 2 ? "20 20" : "24 24", shapes[i]);
+            });
+        }
     }
 
     // ---------- the Claude card's words, part by part ----------
@@ -1878,7 +2024,7 @@ struct Renderer::Impl {
     // The right-click menu: 300 wide, in the middle of the large look's 408. Redrawn only when it says something else. Its
     // API keys page is on the same card, in the place of its rows.
     void drawMenu(const MenuText& m, const KeysPage& p, Updating update) {
-        const int key = (((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1) * 4 + m.choosing * 2 + m.choosingAsk;
+        const int key = ((((m.size * 8 + m.paused * 4 + m.startup * 2 + m.demo) * 8 + m.screens) * 8 + m.screen + 1) * 4 + m.choosing * 2 + m.choosingAsk) * 2 + m.weather;
         const bool several = m.screens > 1;   // and only then the row of the monitors
         std::wstring keys = m.key + L"\n" + m.askKey + (p.open ? L"\n" + std::to_wstring(p.sure) : L"");
         keys += L"\n" + std::to_wstring(static_cast<int>(update)) + m.found;
@@ -1889,7 +2035,7 @@ struct Renderer::Impl {
         constexpr float x0 = (kLW - kMenuWidth) / 2;
         const std::wstring looking = updateWords(update, m.found);
         const wchar_t* const labels[kChoices] = { L"80%", L"90%", L"100%", L"110%", L"5", L"10", L"25", L"60", L"1", L"2", L"3", L"4",
-            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Dictation key", L"Assistant key", L"API keys", looking.c_str(), L"Quit",
+            m.paused ? L"Resume the island" : L"Pause the island", L"Start with Windows", L"Weather", L"Dictation key", L"Assistant key", L"API keys", looking.c_str(), L"Quit",
             L"With lyrics", L"No lyrics", L"Long title", L"Playing", L"Paused", L"No music", L"Working", L"Needs you", L"Done", L"Two sessions", L"No Claude" };
         // the baseline that puts capitals in the middle of a box
         auto middle = [](const Style& st, float y, float high) { return y + high / 2 + .364f * st.size; };
@@ -1970,10 +2116,11 @@ struct Renderer::Impl {
                     const std::wstring at = choosing ? L"Press a key" : talk ? m.key : m.askKey;
                     html(dc, at, st, x + 280 - textWidth(at, st), middle(st, r.y, r.h), choosing ? 0xffffff : 0x808080);
                 }
-                if (b.is != Control::Startup) return;
+                if (b.is != Control::Startup && b.is != Control::Weather) return;
+                const bool on = b.is == Control::Startup ? m.startup : m.weather;
                 const float left = x + 240, top = r.y + 8;   // the switch ends where the last size's field ends
-                dc->FillRoundedRectangle({ { left, top, left + 40, top + 24 }, 12, 12 }, solid(dc, m.startup ? 0x30d158 : 0x3a3a3c).get());
-                dc->FillEllipse({ { left + (m.startup ? 28.f : 12.f), top + 12 }, 10, 10 }, solid(dc, 0xffffff).get());
+                dc->FillRoundedRectangle({ { left, top, left + 40, top + 24 }, 12, 12 }, solid(dc, on ? 0x30d158 : 0x3a3a3c).get());
+                dc->FillEllipse({ { left + (on ? 28.f : 12.f), top + 12 }, 10, 10 }, solid(dc, 0xffffff).get());
             });
         }
     }
@@ -2223,20 +2370,22 @@ struct Renderer::Impl {
         spark.v.Offset({ (float)(half + lit.left), (float)lit.top, 0 });
     }
 
+    // an opacity on its way, on the curve of the mockup's press
+    void fadeTo(Visual const& v, float to, int ms = 100) {
+        auto a = c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(1, to, c.CreateCubicBezierEasingFunction({ 0, 0 }, { .58f, 1 }));
+        a.Duration(std::chrono::milliseconds(ms));
+        v.StartAnimation(L"Opacity", a);
+    }
+
     // The button the mouse is on grows and the others step back; one held down shrinks. All in 100 ms, on the curve of the
     // mockup's press. A button added to the list in build() takes part without a rule of its own.
     void mouse(const Frame& f) {
         const auto curve = [&] { return c.CreateCubicBezierEasingFunction({ 0, 0 }, { .58f, 1 }); };
-        const auto fade = [&](Visual const& v, float to) {
-            auto a = c.CreateScalarKeyFrameAnimation();
-            a.InsertKeyFrame(1, to, curve());
-            a.Duration(std::chrono::milliseconds(100));
-            v.StartAnimation(L"Opacity", a);
-        };
         for (Button* b : buttons) {
             // a row is as wide as the card, and the time bar nearly so: they never grow
             const bool wide = b == &seek || (b->is >= Control::Row0 && b->is <= Control::Row3);
-            const bool item = menuItem(b->is);   // the menu's are text too: they never grow, and dim when held
+            const bool item = menuItem(b->is) && !b->round;   // the menu's are text too: they never grow, and dim when held
             const bool text = item || b->is == Control::None;   // the word "Size" has no control: "nothing lit" must not be it
             // these keep the press they had; the time bar's dot is held, not pressed, and does not shrink
             const bool own = wide || text || b == &knob || b->is == Control::Open || b->is == Control::Circle;
@@ -2271,12 +2420,12 @@ struct Renderer::Impl {
                 b->pic[1].v.IsVisible(drawn == kGrown);
                 b->size = size;
             }
-            if (dim != b->dim) fade(b->node, b->dim = dim);
+            if (dim != b->dim) fadeTo(b->node, b->dim = dim);
         }
         // the time bar's green and its label come and go as the others step back
         if (const bool on = f.hover >= 0; on != barLit) {
             barLit = on;
-            fade(over.v, on ? 1.f : 0.f), fade(tag.v, on ? 1.f : 0.f);
+            fadeTo(over.v, on ? 1.f : 0.f), fadeTo(tag.v, on ? 1.f : 0.f);
         }
         opacity(go, f.pressed == Control::Open ? .6f : 1);
     }
@@ -2315,6 +2464,8 @@ struct Renderer::Impl {
         if (dirty) {
             timesKey.clear();
             markKey.clear(), cardKey.clear(), signKey.clear(), saidKey.clear(), askedKey.clear();
+            headKey.clear(), nextKey.clear(), discKey.clear();
+            for (Face& a : faces) a.key.clear();
             menuDrawn = callDrawn = markDrawn = -1;
             haveShape = false;
             chatPictures();
@@ -2394,6 +2545,9 @@ struct Renderer::Impl {
         if (f.largeNote.opacity > .01f) noteLarge(f, k);
         if (f.largeHelp.opacity > .01f) helpLargeCard(f, k);   // first: it says how high the card is
         large(hl, f.largeHelp, helpCardH);
+        for (int i = 0; i < 4; i++) today[i].is = todayButton(i, f.picking);
+        large(tc, f.today, todayHeight(f.later));
+        if (f.today.opacity > .01f) todayCard(f, k);
 
         // slim
         // what is at a slim pill's right end keeps its distance from the left one while the dot takes its room
@@ -2438,10 +2592,16 @@ struct Renderer::Impl {
                 tally.v.Opacity(clamp01((left - 32) / 10));
             }
         }
+        const bool there = sn.on;
         show(sn, f.slimNone.opacity, f.slimNone.blur, f.w, 36.7f);
         if (f.slimNone.opacity > .01f) {
             sn.node.Offset({ X(f.left), y, 0 });
-            centre(spotify, pillW / 2, 8.2f + 10.15f);
+            todayPill(f, k, there);
+            for (Face& a : faces) {
+                centre(a.right, pillW - a.endIn, 18.35f);
+                // on a pill still growing a meeting's name ends before the time
+                if (a.kind == 2) a.left.v.Size({ std::min((float)a.left.w, std::round(std::max(38.f, pillW - a.nameEndIn) * s)), (float)a.left.h });
+            }
         }
         show(sw, f.slimChat.opacity, f.slimChat.blur, f.w, 36.7f);
         if (f.slimChat.opacity > .01f) {
@@ -2626,8 +2786,13 @@ Metrics Renderer::measure(const Content& c) {
         const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);
         m.chatSlim = std::clamp(10 + 20 + 8 + std::ceil(who) + 12 + std::round(news) + 14 + 12, kChatPill, kChatPillMost);
     }
-    if (!c.meeting.empty())   // calendar, name and time
-        m.meetingSlim = std::clamp(38 + std::ceil(d->textWidth(oneLine(c.meeting), d->name)) + d->afterName(), 193.f, kMeetingPillMost);
+    if (!c.meeting.empty()) {   // calendar, name and time
+        const float named = 38 + std::ceil(d->textWidth(oneLine(c.meeting), d->name));
+        m.meetingSlim = std::clamp(named + d->afterName(), 193.f, kMeetingPillMost);
+        // the empty island's before it: 12, the start and 14
+        m.soonSlim = std::clamp(named + 12 + std::round(d->figures(nullptr, c.meetingAt, d->name, 0, 0, 0)) + 14, 193.f, kMeetingPillMost);
+    }
+    if (c.sky) m.corner = std::ceil(d->textWidth(d->degreesOf(*c.sky), d->degrees)) + 49;   // the sign, 9 and the degrees
     return m;
 }
 

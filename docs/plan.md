@@ -10,7 +10,7 @@ One small program for this PC. It floats at the top centre of the screen, shows 
 
 | State | What you see |
 |---|---|
-| Nothing going on | A 4 px line stuck to the top edge |
+| Nothing going on | A 4 px line stuck to the top edge; under the mouse a pill with the time and the weather, and a click on it opens "Today" |
 | Music, slim | Cover, microphone (lyrics on/off), pause, next, wave (or the current lyric line) |
 | Music, large (on hover) | The player from your picture. Below: shuffle, back, pause, next, loop. The "+" beside the song, the microphone under the wave |
 | Claude, slim | Project name and "Needs you", "Done" or "Working"; after "Done" a green OK |
@@ -121,7 +121,11 @@ These rules also fix the two faults left in the mockup: a card that opened by it
 - A flick across the screen and back, one circle, scrolling, dragging or a slow wiggle do not set it off, and nothing does while a mouse button is down or a program hides the pointer.
 - Off in full screen and while the island is paused.
 
-**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, the dictation key, the assistant key, API keys, check for updates, quit.
+**Nothing on**
+- The pill, 193 wide: the time and the weather; without weather the date and the time; from an hour before a meeting that starts today its name and start, drawn as the meeting's own pill. No timer runs for the time while the pill is not there.
+- A click opens **Today** (408 × 226, or 190 with no meeting later today): time, date, weather with "Open-Meteo" under it (a click on that corner opens its page), the next meeting, and four buttons. **Spotify** opens it; **Timer** turns the four into 5, 10, 25 and 60; **Claude** opens the Claude app, else `claude:`, else claude.ai; **Ask** has the assistant listen as after a double tap of its key, with or without a key chosen. Resting the mouse never opens it, and what comes meanwhile waits, except a ringing call, the menu, a dictation and the assistant.
+
+**Right-click menu:** the island's size (80, 90, 100 or 110 %), a timer (5, 10, 25 or 60 minutes), the monitor (1 to 4, from left to right; only with more than one), pause the island, start with Windows on/off, the weather on/off (off until switched on), the dictation key, the assistant key, API keys, check for updates, quit.
 
 **API keys** is a second page of that menu, on the same card; its first row goes back, and the menu always opens on its first page. It has Groq (your voice), Claude (the assistant), Spotify (the Client ID for the "+") and Calendar (your Google sign-in), so that none of them needs a command or a file.
 - Copy the key, then click **Paste**. The clipboard is read at that click only and never written. What does not look like that key is turned down with "Copy the key first". **Get** opens the page where you get it.
@@ -184,6 +188,7 @@ The motion is copied number for number from the approved mockup. The app calcula
 | Allow, Deny | The add-on starts `island.exe --ask` from `C:\Program Files\Dynamic Island`, where only an administrator can write; it hands the question to the running island through a named pipe and waits for your click. Both check that the other is that same program. |
 | Charger, battery, headphones, microphone, camera | Windows' own messages; nothing is polled. Only that they are in use is looked at, never sound or picture. |
 | Next meeting | Google Calendar, with your own sign-in there (in the browser; the island never sees your password). The island signs in as itself, with its own registration at Google: its id is in the source, its client secret is not, it is put in when a release is built, and a program built without it opens the guide on **Connect** instead. It asks Google for one permission, to see the events of calendars you own (`calendar.events.owned.readonly`): it can change nothing. Every 5 minutes it asks `www.googleapis.com` for your main calendar's next 24 hours: start, end, title, place, description, the meeting link and whether you declined. Title and time are shown, nothing of it is written to disk or logged. The sign-in comes back to the island on this PC only (127.0.0.1) and lies sealed for your Windows user in `.dynamic-island\calendar-login.bin`; **Remove** forgets it and tells Google to end it. |
+| Weather | Only while its menu row is ticked. Windows is asked for the PC's place (rough, at the start, after sleep, then every 6 hours), which is rounded to one decimal, about 10 km, kept in memory only and written nowhere. `api.open-meteo.com` gets those two numbers and the unit, every 30 minutes, after a failure in 5. An answer older than 2 hours is not shown. |
 | Assistant | The words go the dictation's way. The screen of the window in front is copied in memory without the island, made a JPEG and sent with them, and with a list of that window's controls, to Anthropic's Messages API. The list is Windows' accessibility interface's (UI Automation); where Claude means a place that is not in it, the same is asked what lies there. Clicks, typing and keys are Windows' `SendInput`. |
 | Big pointer | Raw input only as the sign that the mouse moves, then a look at where the pointer is, 60 times a second at most, until it rests. With the pointer near the island it stays on, which is how the wheel is heard there; while it is, the island's own wheel message is left alone. No mouse hook. The arrow has a click-through window of its own, and the real pointer is hidden meanwhile with Windows' Magnification API, which leaves your pointer settings alone. |
 

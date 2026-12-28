@@ -1,0 +1,32 @@
+// The weather where the PC is, for the empty island's pill and card (docs/plan.md). Off until the menu's row is ticked.
+// Then Windows is asked for the place, roughly, and Open-Meteo for the weather there, on a thread of its own. The place is
+// rounded to one decimal (about 10 km) before anything leaves the PC, is kept in memory only and is written nowhere.
+#pragma once
+#include "frame.h"   // Sky
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+class Weather {
+public:
+    struct Place { double latitude, longitude; };
+    // clock: seconds, the island's one clock. changed: from another thread, may only post a message. locate: the PC's
+    // place, on the weather's own thread; nothing: not to be had. api: a test's stand-in.
+    Weather(std::function<double()> clock, std::function<void()> changed, std::function<std::optional<Place>()> locate,
+            bool fahrenheit, std::wstring api = L"https://api.open-meteo.com");
+    ~Weather();                          // at once; afterwards `changed` is never called again
+    void use(bool on);                   // off: nothing is asked, and what was heard is forgotten
+    void pause(bool on);                 // the island's: nothing is asked meanwhile
+    void resumed();                      // the PC woke up
+    std::optional<Sky> now() const;      // from any thread; none that is older than 2 hours
+private:
+    struct Impl;
+    std::shared_ptr<Impl> d;             // the thread holds it too: it is not waited for
+};
+
+// Windows' own. The PC's place: one up to an hour old will do, 30 s at most.
+std::optional<Weather::Place> windowsPlace();
+// Whether it may be had: asked on the window's thread; `done` comes from another.
+void askForPlace(std::function<void(bool)> done);
+bool usMeasures();   // this region's measures are the US ones

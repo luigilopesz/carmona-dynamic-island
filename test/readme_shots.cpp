@@ -251,7 +251,7 @@ constexpr float kScale = 2;       // 200 %
 constexpr int kStageHalf = 520;   // the stage's middle, the screen's, at that scale: render.cpp's 260 DIP
 
 void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
-    const RECT all{ 0, 0, 2 * kStageHalf, 1000 };   // the menu is the tallest of them
+    const RECT all{ 0, 0, 2 * kStageHalf, 1080 };   // the menu is the tallest of them
     double now = 100;
     // `rest`: the pointer lies here from then on, and the island answers as to a mouse
     auto shoot = [&](const char* name, Island& island, double until, const Frame* last = nullptr) {
@@ -414,6 +414,25 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         i.measure();
         i.logic.notice(NoteKind::Headphones, 5, now);
         shoot("headphones", i, now + 2.13);
+    }
+    for (const bool open : { false, true }) {   // nothing on: the pill with the time and the weather, and the card a click opens
+        now += 100;
+        Island i(renderer, kHarbour, now);
+        i.logic.music(Music::None, false, now);
+        i.content.time = L"14:32", i.content.day = L"Mon 28 Dec", i.content.date = L"Monday, 28 December";
+        i.content.sky = Sky{ 24, 2, true };
+        i.content.meeting = L"Design review", i.content.meetingAt = L"15:30";
+        i.measure();
+        i.logic.meeting("m", now + 3 * 3600, now + 4 * 3600, now);
+        i.play(now, now + 1);
+        i.logic.pointer(0, 5, now + 1);   // to the top of the screen: the pill comes
+        i.play(now + 1, now + 2);
+        i.logic.pointer(0, 29, now + 2);
+        if (open) i.logic.press(0, 29, now + 2), i.logic.release(0, 29, now + 2);
+        i.play(now + 2, now + 3.5);
+        i.logic.pointer(0, open ? 100.f : 29.f, now + 3.5);   // on the card, on nothing that lights
+        const Frame f = i.play(now + 3.5, now + 4);
+        shoot(open ? "today-card" : "today-pill", i, 0, &f);
     }
     now += 100;
     {   // the card ends in the limits where it has no Deny and Allow: here a finished one's answer

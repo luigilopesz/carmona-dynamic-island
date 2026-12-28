@@ -35,7 +35,8 @@ struct RampRate { double full, back; };
 // A note's card is small and its words begin sooner than the large looks': the same fade, 100 ms earlier (see layer()).
 constexpr double Sooner = 100;
 constexpr RampRate Rates[] = {{430, 2.5}, {430, 2.5}, {230, 1.25}, {230, 1.25}, {230, 1.25}, {150, 1.5}, {150, 1}, {430, 2.5},
-                              {230, 1.25}, {150, 1}, {230, 1.25}, {430 - Sooner, 2.5}, {150, 1}, {230, 1.25}, {230, 1.25}, {430, 2.5}};
+                              {230, 1.25}, {150, 1}, {230, 1.25}, {430 - Sooner, 2.5}, {150, 1}, {230, 1.25}, {230, 1.25}, {430, 2.5},
+                              {430, 2.5}};
 constexpr RampRate Reduced = {120, 1};
 // the second circle's neck and stretch
 constexpr double NeckHeld = PillH + 5.6;  // from the pill end's middle to the circle's: farther than this the neck breaks
@@ -231,7 +232,7 @@ void Logic::reveal(Tracked& e, double now) {
     e.revealAt = Never;
     e.missed = onlyTheLine() && calls(e);
     if (onlyTheLine() || !calls(e)) return;  // or it was opened while its spark ran
-    if (phoneRings() || menu_ || waveMain_ || helping() || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note)) || waits(e))
+    if (phoneRings() || menu_ || waveMain_ || helping() || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note || target_.front == Front::None)) || waits(e))
         e.owed = Takeover;  // later
     else e.takeUntil = now + Takeover;
 }
@@ -375,8 +376,9 @@ void Logic::shot(unsigned arrived, bool waiting, double now) {
 // It is there from 10 minutes before its start until 5 after it. The same one told again changes nothing, also once it
 // has been sent away; with another start (the id has the start of the calendar in it: this is a corrected clock) what is
 // still to come of it moves along.
-void Logic::meeting(const std::string& id, double start, double, double now) {
+void Logic::meeting(const std::string& id, double start, double, double now, double midnight) {
     advance(now);
+    midnight_ = midnight;
     if (id != meetingId_) {
         meetingId_ = id;
         dropMeeting();
@@ -770,7 +772,6 @@ Control Logic::controlAt(double x, double y) const {
             for (int i = 0; i < 3; ++i)
                 if (near(first + 40 * i, t.y + R, 36, 36)) return small[i];
         }
-        if (t.front == Front::None && layer(Sn).opacity > Seen) return Control::Spotify;
         // a finished one's OK; beside it the pill is as any other of Claude's
         if (t.front == Front::Claude && layer(Cl).opacity > Seen && finished()) {
             const MenuBox b = okBox(static_cast<float>(t.w), static_cast<float>(t.extra / 12));
@@ -786,6 +787,12 @@ Control Logic::controlAt(double x, double y) const {
             const MenuBox b = helpBox(c, helpLines());
             if (cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h) return c;
         }
+    }
+    if (t.front == Front::None && layer(Td).opacity > Seen) {
+        for (int i = 0; i < 4; ++i)
+            if (std::hypot(cx - todayX(i), cy - todayY(later())) <= 24) return todayButton(i, picking_);
+        const MenuBox corner = meteoBox(metrics_.corner);
+        if (metrics_.corner > 0 && cx >= corner.x && cx < corner.x + corner.w && cy >= corner.y && cy < corner.y + corner.h) return Control::Meteo;
     }
     if (t.front == Front::Note && layer(Nl).opacity > Seen) {
         const bool call = t.note == NoteKind::Call;
@@ -886,6 +893,7 @@ void Logic::act(Control c) {
         suppress_ = hovering_;
         restDue_ = Never;
     };
+    const auto closeToday = [&] { getOutOfTheWay(), turn(t_); };   // and what waited for the card has its turn
     switch (c) {
         case Control::Toggle: ask(Action::Toggle); break;
         case Control::Next: ask(Action::Next); break;
@@ -899,7 +907,11 @@ void Logic::act(Control c) {
             ask(Action::Loop), actions_.back().loop = loopAsked_;
             break;
         case Control::Save: ask(Action::Save); break;
-        case Control::Spotify: ask(Action::OpenSpotify); break;
+        case Control::Spotify: ask(Action::OpenSpotify), closeToday(); break;
+        case Control::ClaudeApp: ask(Action::OpenClaude), closeToday(); break;
+        case Control::Ask: ask(Action::Ask), closeToday(); break;
+        case Control::Meteo: ask(Action::OpenWeather), closeToday(); break;
+        case Control::TimerPick: picking_ = true, askedUntil_ = t_ + .5; break;   // a double click's second half starts none
         case Control::Mode:
             lyrics_ = !lyrics_, ask(Action::ModeChanged);
             break;
@@ -966,6 +978,11 @@ void Logic::act(Control c) {
                 // hands-free, a click ends the listening as on a dictation's wave; an answer or a step is put away by one
                 if (hearsForHelp()) ask(Action::Finish);
                 else if (help_.state == Helping::Showing) ask(Action::HelpStop);
+                break;
+            }
+            // the empty island's pill opens "Today", and on that card only its buttons do anything
+            if (target_.front == Front::None) {
+                if (target_.look == Look::Slim) openUp(), today_ = true;
                 break;
             }
             // a running call's pill opens its card; the card, a connecting pill and an ended one do nothing
@@ -1050,8 +1067,10 @@ void Logic::act(Control c) {
             break;
         case Control::Timer5: case Control::Timer10: case Control::Timer25: case Control::Timer60: {
             const double minutes[] = {5, 10, 25, 60};
+            if (!menu_ && t_ < askedUntil_) break;
             startTimer(60 * minutes[static_cast<int>(c) - static_cast<int>(Control::Timer5)]);
-            closeMenu();
+            if (menu_) closeMenu();
+            else closeToday();   // the same four on the empty island's card
             break;
         }
         case Control::Screen1: case Control::Screen2: case Control::Screen3: case Control::Screen4:
@@ -1105,7 +1124,7 @@ void Logic::act(Control c) {
             actions_.push_back({Action::Menu, {}, c});
             if (c == Control::Pause)  // closing the menu would give what waits its turn, which the pause takes away unseen
                 for (auto& e : sessions_) e.missed |= e.owed != 0 && calls(e);
-            if (c > Control::Size110 && c != Control::Startup) closeMenu();
+            if (c > Control::Size110 && c != Control::Startup && c != Control::Weather) closeMenu();
             break;
     }
 }
@@ -1150,6 +1169,7 @@ void Logic::hover(double now) {
 
 void Logic::openUp() {
     open_ = true;
+    today_ = picking_ = false;
     restDue_ = Never;
     menuLeft_ = false;
     openedL_ = target_.pillL;
@@ -1176,7 +1196,8 @@ void Logic::light(double now) {
     const Control c = t_ < deafUntil_ ? Control::None : held ? pressed_ : on ? controlAt(px_, py_) : Control::None;
     // the bare island is no button, and nor is one while a click on it does nothing
     // nor a call's logo and name: the two buttons would step back for it
-    if (c != Control::None && c != Control::Body && c != Control::CallShow && !dead(c, hasLyrics_, extras_) &&
+    // and the weather's corner is words, for which the four buttons would step back
+    if (c != Control::None && c != Control::Body && c != Control::CallShow && c != Control::Meteo && !dead(c, hasLyrics_, extras_) &&
         (!answers(c) || c == over_ || (c == Control::HelpStop && helpWorks())))
         lit_ = c, unlitAt_ = Never;
     else if (lit_ != Control::None) {
@@ -1352,6 +1373,9 @@ void Logic::aim() {
     // a click on its circle it is the circle, for as long as something else has the pill; "Call ended" is on the pill.
     if (!musicOn && !claudeOn && chosen_ == NoteKind::None) aside_ = false;
     if (talk && (!aside_ || call_.stage == CallStage::Ended)) t.front = Front::Note, t.note = NoteKind::Call;
+    // The empty island's open card keeps the island: what comes meanwhile waits, but for what is below
+    const bool today = today_ && open_;
+    if (today) t.front = Front::None, t.note = NoteKind::None;
     // The wave has the pill with nothing else on and where only the line shows, and keeps it: what starts meanwhile waits.
     // Else it has the circle, below.
     if (voice && (waveMain_ || t.front == Front::None || onlyTheLine() || helped_)) t.front = Front::Voice;
@@ -1371,7 +1395,7 @@ void Logic::aim() {
     if (chatUntil_ != 0 && borrows) t.front = Front::Chat, t.note = NoteKind::None;
     if (t.front == Front::Claude && target_.front != Front::Claude) restDue_ = Never;  // taking the pill under a mouse is no move onto it
     // nothing left to open: what comes later does not open by itself
-    if (t.front == Front::None || t.front == Front::Chat || t.front == Front::Voice || t.front == Front::Help ||
+    if ((t.front == Front::None && !today) || t.front == Front::Chat || t.front == Front::Voice || t.front == Front::Help ||
         (t.front == Front::Note && !opens(t.note)))
         open_ = false;
     // the assistant has words to show once it has heard; its card only where there is room for them
@@ -1389,7 +1413,7 @@ void Logic::aim() {
                                            chosen_ == NoteKind::None && meetingPill_ == 0 && shotPill_ == 0 && !talk);
     t.look = ringing ? (going_ || (away_ && !hovering_) ? Look::Strip : Look::Large)
              : menu_ ? Look::Large : off_ || going_ ? Look::Strip : words && room_ == Room::Card ? Look::Large
-             : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && t.front != Front::None ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
+             : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && (t.front != Front::None || today) ? Look::Large : hovering_ || !resting ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
     // a hold on the time bar ends, without a jump, where the card loses the bar
     if (pressed_ == Control::Seek && !(t.look == Look::Large && t.front == Front::Music && seekable(extras_, dur_))) pressed_ = Control::None;
@@ -1401,7 +1425,8 @@ void Logic::aim() {
                                  : t.note == NoteKind::Meeting ? metrics_.meetingSlim
                                  : t.front == Front::Claude ? metrics_.claudeSlim
                                  : t.front == Front::Chat ? metrics_.chatSlim
-                                 : t.front == Front::None || t.note == NoteKind::Power ? 125
+                                 : t.note == NoteKind::Power ? 125
+                                 : t.front == Front::None && soon() ? metrics_.soonSlim
                                  : t.lyr ? std::clamp(std::ceil(metrics_.widestLine) + 42.8 + 8 + 122, 193.0, 420.0)
                                          : 193);
     // a note with the song or Claude beside it as the circle: one brought in by a click, and a meeting in its 8 s
@@ -1461,7 +1486,8 @@ void Logic::aim() {
         t.h = menu_ ? (keys_.open ? kKeysHeight : menuHeight(demo_, screens_ > 1))
               : t.front == Front::Help ? helpHeight(helpLines(), help_.state == Helping::Asking || helpAt_.r > helpAt_.l, help_.state == Helping::Asking)
               : t.front == Front::Note ? kNoteCard
-              : t.front == Front::Claude ? metrics_.claudeLarge : 200.5 + (t.lyr ? 50 : 0);
+              : t.front == Front::Claude ? metrics_.claudeLarge
+              : t.front == Front::None ? todayHeight(later()) : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
         t.y = Top;
     }
@@ -1543,6 +1569,8 @@ void Logic::arm() {
 
 double Logic::due() const {
     double d = std::min({restDue_, leaveDue_, repeatAt_, chatAt_, timerEnd_, meetingAt_, sureUntil_, demoDone_});
+    // an hour before a meeting the empty island's pill begins to say it
+    if (!meetingId_.empty() && meetingStart_ - 3600 > t_) d = std::min(d, meetingStart_ - 3600);
     for (const double at : saidUntil_) d = std::min(d, at);
     if (!hovering_)   // nothing expires under the pointer
         for (const double at : {meetingPill_, meetingUntil_, shotPill_, shotUntil_})
@@ -1626,6 +1654,7 @@ bool Logic::wanted(int ramp) const {
         case Sm: return look == Look::Slim && front == Front::Music;
         case Cl: return look == Look::Slim && front == Front::Claude;
         case Sn: return look == Look::Slim && front == Front::None;
+        case Td: return look == Look::Large && front == Front::None;
         case Vo: return look == Look::Slim && front == Front::Voice;
         case Hp: return look == Look::Slim && front == Front::Help;
         case Hc: return look == Look::Large && front == Front::Help;
@@ -1839,6 +1868,10 @@ const Frame& Logic::step(double now) {
     f.slimMusic = layer(Sm);
     f.slimClaude = layer(Cl);
     f.slimNone = layer(Sn);
+    f.today = layer(Td);
+    f.soon = soon();
+    f.later = later();
+    f.picking = picking_;
     f.shared = layer(Mu);
     f.circleCover = static_cast<float>(std::min(1.0, ramp_[Ci] / (reduced_ ? Reduced : Rates[Ci]).full));
     f.circleSign = static_cast<float>(std::min(1.0, ramp_[Cw] / (reduced_ ? Reduced : Rates[Cw]).full));

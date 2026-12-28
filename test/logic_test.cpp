@@ -103,7 +103,7 @@ void nothing_on_is_the_strip() {
     NEAR(s.f.rBottom, 4, .01);
 }
 
-void pointer_in_the_top_zone_shows_open_spotify() {
+void pointer_in_the_top_zone_shows_the_empty_pill() {
     Sim s;
     s.point(81, 5);
     s.wait(1);
@@ -115,7 +115,7 @@ void pointer_in_the_top_zone_shows_open_spotify() {
     s.wait(2);
     CHECK(s.f.look == Look::Slim);
     CHECK(s.f.front == Front::None);
-    NEAR(s.f.w, 125, .01);
+    NEAR(s.f.w, 193, .01);
     NEAR(s.f.h, 36.7, .01);
     NEAR(s.f.top, 11.3, .01);
     CHECK(s.f.slimNone.opacity > .99f);
@@ -831,13 +831,6 @@ void the_mode_button_is_dead_without_lyrics() {
     CHECK(s.click(163.4f, 91.3f).empty());
 }
 
-void open_spotify() {
-    Sim s;
-    s.point(0, 5);
-    s.wait(1);
-    CHECK(one(s.click(0, 29), Action::OpenSpotify));
-}
-
 void claude_pill_open_button_and_rows_open_a_session() {
     Sim s;
     s.tell({session("work", Working, 1), session("ask", Needs, 2), session("done", Done, 3)});
@@ -1194,11 +1187,11 @@ void the_button_under_the_mouse_is_lit() {
     s.wait(.2);
     CHECK(s.f.lit == Control::None);
 
-    Sim o;  // "Open Spotify"
+    Sim o;  // the empty pill is no button, its card's four are
     o.point(0, 5);
     o.wait(1);
     o.point(0, 29);
-    CHECK(o.f.lit == Control::Spotify);
+    CHECK(o.f.lit == Control::None);
 
     Sim c = busy();  // what sits on the circle; Claude's slim pill has no button
     c.point(circleX(c.f), 29);
@@ -3641,7 +3634,7 @@ void a_resting_click_is_like_a_moved_one_in_every_place() {
     const auto mode = [](const Frame&, const std::vector<Action>& a) { return asks(a, Action::ModeChanged); };
     const auto toggle = [](const Frame&, const std::vector<Action>& a) { return asks(a, Action::Toggle); };
     const auto next = [](const Frame&, const std::vector<Action>& a) { return asks(a, Action::Next); };
-    // "Open Spotify" only ever shows to a pointer in use, so the way to it starts on the line
+    // the empty pill only ever shows to a pointer in use, so the way to it starts on the line
     const Place places[] = {
         {"the circle, music in front", 100, 29, 100, 29, music, working, [](const Frame& f, const std::vector<Action>&) { return f.front == Front::Claude; }},
         {"the circle, Claude in front", 118, 29, 118, 29, music, needs, [](const Frame& f, const std::vector<Action>&) { return f.front == Front::Music; }},
@@ -3656,7 +3649,7 @@ void a_resting_click_is_like_a_moved_one_in_every_place() {
         {"next, lyrics", 162, 29, 162, 29, nothing, words, next},
         {"the bare music pill", -70, 29, -70, 29, nothing, music, [](const Frame& f, const std::vector<Action>& a) { return f.look == Look::Slim && a.empty(); }},
         {"the line with nothing on", 0, 5, 0, 5, music, [](Sim& s) { s.logic.music(Music::None, false, s.t); }, [](const Frame& f, const std::vector<Action>&) { return f.look == Look::Slim && f.front == Front::None; }},
-        {"Open Spotify", 0, 5, 0, 29, nothing, nothing, [](const Frame&, const std::vector<Action>& a) { return asks(a, Action::OpenSpotify); }},
+        {"the empty pill", 0, 5, 0, 29, nothing, nothing, [](const Frame& f, const std::vector<Action>& a) { return f.front == Front::None && a.empty(); }},
         {"the line in full screen", 0, 5, 0, 5, music, [](Sim& s) { s.logic.fullScreen(true, s.t); }, [](const Frame& f, const std::vector<Action>&) { return f.look == Look::Large; }},
     };
     for (const Place& p : places) {
@@ -3675,6 +3668,8 @@ void a_resting_click_is_like_a_moved_one_in_every_place() {
         t.click(p.x2, p.y2);
         t.wait(2);
         if (!p.did(first, t.asked)) check(false, p.name, __LINE__);
+        // the second click on the empty pill is the one that opens its card
+        if (std::string(p.name) == "the empty pill" && t.moved.f.look != Look::Large) check(false, p.name, __LINE__);
         t.point(p.x2 + 10, p.y2);
         t.wait(2);
         t.click(p.x2 + 10, p.y2);
@@ -4509,8 +4504,8 @@ void with_ctrl_the_wheel_is_not_the_islands() {
 // on top the four sizes, 46 wide each, the last one ending with the switch below, 20 from the right edge; under it the
 // timer's four minutes, where the sizes are; the demo choices below, three to a line of 28.
 // Under the dictation's key the assistant's.
-constexpr float RowSize = 47.3f, RowTimer = 87.3f, RowPause = 127.3f, RowStartup = 167.3f, RowKey = 207.3f, RowAskKey = 247.3f, RowKeys = 287.3f,
-                RowUpdate = 327.3f, RowQuit = 367.3f, DemoFirst = 401.3f;
+constexpr float RowSize = 47.3f, RowTimer = 87.3f, RowPause = 127.3f, RowStartup = 167.3f, RowWeather = 207.3f, RowKey = 247.3f, RowAskKey = 287.3f,
+                RowKeys = 327.3f, RowUpdate = 367.3f, RowQuit = 407.3f, DemoFirst = 441.3f;
 
 void rightClick(Sim& s, float x, float y, bool demo = false) {
     s.logic.rightClick(x, y, demo, s.t);
@@ -4544,7 +4539,7 @@ void a_right_click_on_any_look_opens_the_menu() {
         rightClick(s, place.x, place.y);
         s.wait(2);
         check(s.f.look == Look::Large && s.f.front == Front::Menu, place.name, __LINE__);
-        check(std::abs(s.f.w - 300) < .01f && std::abs(s.f.h - 392) < .01f && std::abs(s.f.left + 150) < .01f, place.name, __LINE__);
+        check(std::abs(s.f.w - 300) < .01f && std::abs(s.f.h - 432) < .01f && std::abs(s.f.left + 150) < .01f, place.name, __LINE__);
         check(s.f.largeMenu.opacity > .99f && s.f.largeMusic.opacity == 0 && s.f.largeClaude.opacity == 0, place.name, __LINE__);
         s.point(0, RowQuit);  // and the mouse can move about on it
         s.wait(1);
@@ -4553,7 +4548,7 @@ void a_right_click_on_any_look_opens_the_menu() {
     Sim s;
     rightClick(s, 0, 2, true);
     s.wait(2);
-    NEAR(s.f.h, 504, .01);  // with the demo choices
+    NEAR(s.f.h, 544, .01);  // with the demo choices
 }
 
 void the_menu_closes_when_the_mouse_has_left_and_by_a_second_right_click() {
@@ -4562,7 +4557,7 @@ void the_menu_closes_when_the_mouse_has_left_and_by_a_second_right_click() {
     s.point(0, 150);  // on the menu
     s.wait(2);
     CHECK(s.f.front == Front::Menu);
-    s.point(0, 440);
+    s.point(0, 480);
     s.wait(.25);
     CHECK(s.f.front == Front::Menu);
     s.wait(.1);
@@ -4607,7 +4602,7 @@ void nothing_else_takes_the_island_while_the_menu_is_open() {
     openMenu(d);
     d.tell({session("a", Done, d.t)});
     d.wait(8);
-    d.point(0, 440);
+    d.point(0, 480);
     d.wait(1);
     CHECK(d.f.front == Front::Claude);
     d.wait(8);
@@ -4619,7 +4614,8 @@ void a_size_and_the_switch_leave_the_menu_open_and_every_other_choice_closes_it(
     const Choice choices[] = {
         {"80 %", -29, RowSize, Control::Size80, true}, {"90 %", 17, RowSize, Control::Size90, true},
         {"100 %", 63, RowSize, Control::Size100, true}, {"110 %", 109, RowSize, Control::Size110, true},
-        {"Start with Windows", 0, RowStartup, Control::Startup, true}, {"Pause the island", 0, RowPause, Control::Pause, false},
+        {"Start with Windows", 0, RowStartup, Control::Startup, true}, {"Weather", 0, RowWeather, Control::Weather, true},
+        {"Pause the island", 0, RowPause, Control::Pause, false},
         {"Quit", 0, RowQuit, Control::Quit, false}, {"the first demo choice", -89, DemoFirst, Control::Demo, false},
         {"the last demo choice", 0, DemoFirst + 84, Control::DemoEnd, false},
     };
@@ -4720,7 +4716,7 @@ void ctrl_on_the_menu_closes_it_and_no_right_click_opens_it_while_see_through() 
     rightClick(s, 0, 29);
     s.wait(1);
     CHECK(s.f.front == Front::Music);
-    s.point(0, 440);
+    s.point(0, 480);
     rightClick(s, -70, 29);
     s.wait(1);
     CHECK(s.f.front == Front::Menu);
@@ -6178,7 +6174,7 @@ void a_short_note_waits_for_a_card_a_menu_a_held_button_and_a_question() {
     notice(menu, NoteKind::Power, 30);
     menu.wait(1);
     CHECK(menu.f.front == Front::Menu);
-    menu.point(0, 440);
+    menu.point(0, 480);
     menu.wait(2);
     CHECK(pillIs(menu.f, NoteKind::Power));
 
@@ -7543,7 +7539,7 @@ void the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again() {
     CHECK(s.click(0, PageBack).empty());  // the whole first row goes back
     s.wait(2);  // the taller card takes longer to come to rest
     CHECK(s.f.front == Front::Menu && !s.f.keys.open);
-    NEAR(s.f.h, 392, .01);
+    NEAR(s.f.h, 432, .01);
     toPage(s);
     rightClick(s, 0, 100);  // closed
     s.gone();
@@ -7552,7 +7548,7 @@ void the_api_keys_row_opens_their_page_and_the_menu_opens_on_its_rows_again() {
     rightClick(s, -70, 29);
     s.wait(2);
     CHECK(s.f.front == Front::Menu && !s.f.keys.open);
-    NEAR(s.f.h, 392, .01);
+    NEAR(s.f.h, 432, .01);
 }
 
 void paste_comes_out_once_for_each_click() {
@@ -7803,7 +7799,7 @@ void the_update_rows_end_stands_until_the_menu_closes() {
     engine(s, Updating::Getting);
     closeAndOpenAgain(s);
     CHECK(updateRow(s) == L"Getting 0.2.0\x2026");
-    s.point(0, 440);  // the mouse leaves
+    s.point(0, 480);  // the mouse leaves
     s.wait(1);
     CHECK(s.f.front != Front::Menu);
     engine(s, Updating::Failed);
@@ -7836,7 +7832,7 @@ void the_update_row_and_quit_are_hit_where_they_are_drawn() {
         CHECK(quit.size() == 1 && quit[0].kind == Action::Menu && quit[0].item == Control::Quit);
         Sim d;
         open(d, true);
-        NEAR(d.f.h, 504 + down, .01);
+        NEAR(d.f.h, 544 + down, .01);
         const auto first = d.click(-89, DemoFirst + down);
         CHECK(first.size() == 1 && first[0].item == Control::Demo);
     }
@@ -7872,15 +7868,15 @@ void moved(Sim& s) { s.logic.moved(s.t), s.f = s.logic.step(s.t); }
 
 void with_one_monitor_the_menu_has_no_monitor_row() {
     Sim s = menuOn(1);
-    NEAR(s.f.h, 392, .01);
+    NEAR(s.f.h, 432, .01);
     const std::vector<Action> asked = s.click(screenX(1), RowScreen);  // where the row would be: Pause, as ever
     CHECK(asked.size() == 1 && asked[0].kind == Action::Menu && asked[0].item == Control::Pause);
-    NEAR(menuOn(1, 0, true).f.h, 504, .01);
+    NEAR(menuOn(1, 0, true).f.h, 544, .01);
 }
 
 void with_two_to_four_monitors_the_menu_has_a_row_of_their_numbers() {
     for (int n = 2; n <= 4; ++n) {
-        NEAR(menuOn(n).f.h, 432, .01);
+        NEAR(menuOn(n).f.h, 472, .01);
         for (int k = 1; k < n; ++k) {
             Sim s = menuOn(n);
             s.point(screenX(k), RowScreen);
@@ -7906,7 +7902,7 @@ void the_rows_under_the_monitors_are_40_lower() {
     for (const Row& row : {Row{0, RowPause, Control::Pause}, Row{0, RowStartup, Control::Startup}, Row{0, RowQuit, Control::Quit},
                            Row{-89, DemoFirst, Control::Demo}, Row{0, DemoFirst + 84, Control::DemoEnd}}) {
         Sim s = menuOn(2, 0, true);
-        NEAR(s.f.h, 544, .01);
+        NEAR(s.f.h, 584, .01);
         const std::vector<Action> asked = s.click(row.x, row.y + Lower);
         CHECK(asked.size() == 1 && asked[0].item == row.is);
     }
@@ -8121,10 +8117,10 @@ void a_monitor_that_comes_or_goes_while_the_menu_is_open_takes_its_row_along() {
     s.logic.screens(1, 0, s.t);
     s.wait(1);
     CHECK(s.f.front == Front::Menu);
-    NEAR(s.f.h, 392, .01);
+    NEAR(s.f.h, 432, .01);
     s.logic.screens(3, 2, s.t);
     s.wait(1);
-    NEAR(s.f.h, 432, .01);
+    NEAR(s.f.h, 472, .01);
     CHECK(s.click(screenX(2), RowScreen).empty());  // where it is now
     CHECK(s.click(screenX(0), RowScreen).size() == 1);
 }
@@ -8225,16 +8221,16 @@ void a_turn_near_the_slim_pill_is_the_islands_too() {
     CHECK(down.wait(.05).squish > 2);
 }
 
-// while only the line shows, it is near the pill it would be: 125 wide with nothing on
+// while only the line shows, it is near the pill it would be: 193 wide with nothing on
 void near_the_pill_it_would_be_while_it_is_only_the_line() {
-    for (const float x : {140.f, 144.f}) {
+    for (const float x : {174.f, 178.f}) {
         Sim s;
         s.point(x, 90);
         s.wheel();
         s.gone();
         s.play();
         s.wait(2);
-        check(s.f.look == (x < 142.5f ? Look::Strip : Look::Slim), "tucked away before there was anything", __LINE__);
+        check(s.f.look == (x < 176.5f ? Look::Strip : Look::Slim), "tucked away before there was anything", __LINE__);
     }
 }
 
@@ -9236,7 +9232,7 @@ void whatsapps_pill_waits_for_the_mouse_a_card_the_menu_and_a_held_button_and_la
         {"the mouse on the pill", [](Sim& s) { s.point(-22, 29), s.wait(1); }, [](Sim& s) { s.point(0, 300); }},
         {"the mouse on its circle", [](Sim& s) { s.point(circleX(s.f), 29.65f), s.wait(1); }, [](Sim& s) { s.point(0, 300); }},
         {"a card", [](Sim& s) { s.openOn(-100, 29); }, [](Sim& s) { s.point(0, 300); }},
-        {"the menu", [](Sim& s) { s.logic.rightClick(-100, 29, false, s.t), s.wait(1); }, [](Sim& s) { s.point(0, 440); }},
+        {"the menu", [](Sim& s) { s.logic.rightClick(-100, 29, false, s.t), s.wait(1); }, [](Sim& s) { s.point(0, 480); }},
         {"a button held", [](Sim& s) { s.point(-22, 29), s.press(-22, 29), s.point(0, 300); }, [](Sim& s) { s.release(0, 300); }}};
     for (const auto& way : ways)
         for (const bool late : {false, true}) {
@@ -9710,7 +9706,7 @@ void the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_
     Sim s;
     openMenu(s);
     s.wait(1);
-    NEAR(s.f.h, 392, .01);
+    NEAR(s.f.h, 432, .01);
     s.point(0, RowKey);
     s.wait(.3);
     CHECK(s.f.lit == Control::Key);
@@ -9727,7 +9723,7 @@ void the_menus_dictation_key_row_asks_for_a_key_until_one_is_chosen_or_the_menu_
     dictate(s, Dictating::No, 0, Trouble::None, false);  // chosen, or Esc
     CHECK(one(s.click(17, RowSize), Action::Menu));
     s.click(0, RowKey);
-    s.point(0, 440);  // the mouse leaves: the menu closes
+    s.point(0, 480);  // the mouse leaves: the menu closes
     s.wait(.5);
     CHECK(one(s.logic.actions(), Action::StopChoosing));
     Sim r;
@@ -10021,6 +10017,164 @@ void the_menus_assistant_key_row_chooses_its_own_key() {
     CHECK(other.size() == 2 && other[0].kind == Action::StopChoosingAsk && other[1].kind == Action::ChooseKey);
 }
 
+// ---------------------------------------------------------------- the empty island: its pill and its card "Today"
+
+// The pill the mouse brings out of the line with nothing on, clicked: the card, at rest.
+Sim today(const std::function<void(Sim&)>& before = [](Sim&) {}) {
+    Sim s;
+    before(s);
+    s.point(0, 5);
+    s.wait(1);
+    s.click(0, 29);
+    s.wait(2);
+    return s;
+}
+// its four round buttons on the screen: their middles 64, 157.33, 250.67 and 344 from the card's left edge, which is 204
+// left of the middle; 123 from its top without a meeting's row and 36 lower with one
+const float TodayX[4] = {-140, -46.67f, 46.67f, 140};
+constexpr float TodayY = 11.3f + 123, TodayRowY = TodayY + 36;
+bool isToday(const Frame& f) { return f.look == Look::Large && f.front == Front::None; }
+
+void a_click_on_the_empty_pill_opens_today() {
+    Sim s;
+    s.point(0, 5);
+    s.wait(1);
+    s.point(0, 29);
+    s.wait(3);
+    CHECK(s.f.look == Look::Slim);  // resting never opens it
+    CHECK(s.click(0, 29).empty());
+    s.wait(2);
+    CHECK(isToday(s.f));
+    NEAR(s.f.w, 408, .01);
+    NEAR(s.f.h, 190, .01);
+    NEAR(s.f.rTop, 44, .01);
+    CHECK(s.f.today.opacity > .99f && s.f.slimNone.opacity == 0 && !s.f.later && !s.f.picking);
+    CHECK(s.click(0, 60).empty());  // nothing to click there
+    s.wait(1);
+    CHECK(isToday(s.f));
+    s.point(0, 300);  // and it closes as any card does
+    s.wait(2);
+    CHECK(s.f.look == Look::Strip && s.f.today.opacity == 0);
+}
+
+void each_button_of_today_asks_for_its_thing_and_closes_it() {
+    const std::pair<int, Action::Kind> buttons[] = {{0, Action::OpenSpotify}, {2, Action::OpenClaude}, {3, Action::Ask}};
+    for (const auto& [i, kind] : buttons) {
+        Sim s = today();
+        s.point(TodayX[i], TodayY);
+        s.wait(.3);
+        CHECK(s.f.lit != Control::None);
+        CHECK(one(s.click(TodayX[i], TodayY), kind));
+        s.wait(2);
+        CHECK(s.f.look == Look::Strip && s.f.today.opacity == 0);  // closed, and the pointer is below the pill
+    }
+}
+
+void todays_timer_has_the_four_minutes_as_a_second_step() {
+    const double minutes[] = {5, 10, 25, 60};
+    for (int i = 0; i < 4; ++i) {
+        Sim s = today();
+        CHECK(s.click(TodayX[1], TodayY).empty());
+        s.wait(1);
+        CHECK(isToday(s.f) && s.f.picking);
+        NEAR(s.f.h, 190, .01);
+        CHECK(s.click(TodayX[i], TodayY).empty());  // no app, the logic's own timer
+        s.wait(2);
+        CHECK(s.f.look == Look::Slim && s.f.front == Front::Note && s.f.note == NoteKind::Timer);
+        NEAR(s.f.timerLeft, 60 * minutes[i] - 2, 1.5);
+    }
+    Sim s = today();  // leaving the card forgets the choice
+    s.click(TodayX[1], TodayY);
+    s.click(TodayX[1], TodayY);  // a double click's second half starts no timer
+    s.wait(1);
+    CHECK(isToday(s.f) && s.f.picking);
+    s.point(0, 300);
+    s.wait(2);
+    s.point(0, 5);
+    s.wait(1);
+    s.click(0, 29);
+    s.wait(2);
+    CHECK(isToday(s.f) && !s.f.picking);
+}
+
+void what_comes_while_today_is_open_waits_until_it_has_closed() {
+    Sim s = today();
+    s.play();
+    s.wait(3);
+    CHECK(isToday(s.f));
+    s.point(0, 300);
+    s.wait(2);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::Music);
+
+    Sim q = today();
+    q.tell({session("a", Needs, q.t)});
+    q.wait(3);
+    CHECK(isToday(q.f));
+    q.point(0, 300);
+    q.wait(1);
+    CHECK(q.f.front == Front::Claude);
+
+    Sim c = today();  // a ringing call does not wait
+    Call ring;
+    ring.id = 1;
+    c.logic.call(ring, c.t);
+    c.wait(2);
+    CHECK(c.f.look == Look::Large && c.f.front == Front::Note && c.f.note == NoteKind::Call);
+
+    Sim d = today();  // nor do a dictation and the menu
+    dictate(d, Dictating::Listening);
+    d.wait(1);
+    CHECK(d.f.look == Look::Slim && d.f.front == Front::Voice);
+    Sim m = today();
+    rightClick(m, 0, 60);
+    m.wait(1);
+    CHECK(m.f.front == Front::Menu);
+}
+
+void the_weathers_corner_opens_open_meteo() {
+    Sim s = today([](Sim& s) {
+        Metrics m;
+        m.corner = 110;
+        s.logic.metrics(m);
+    });
+    CHECK(one(s.click(381 - 204 - 20, 11.3f + 50), Action::OpenWeather));
+    Sim none = today();
+    CHECK(none.click(381 - 204 - 20, 11.3f + 50).empty());
+}
+
+void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
+    Sim s;
+    Metrics m;
+    m.soonSlim = 240;
+    s.logic.metrics(m);
+    s.point(0, 5);
+    s.wait(1);
+    s.point(0, 29);
+    const double start = s.t + 3700;
+    s.logic.meeting("a", start, start + 1800, s.t, start + 40000);
+    s.wait(1);
+    CHECK(s.f.front == Front::None && s.f.later && !s.f.soon);
+    NEAR(s.f.w, 193, .01);
+    NEAR(s.logic.nextWake(s.t), start - 3600, .01);  // asleep until the hour begins
+    s.to(start - 3598);
+    CHECK(s.f.front == Front::None && s.f.soon);
+    NEAR(s.f.w, 240, 1);
+    s.to(start - 598);  // at ten minutes the meeting's own takes no pill from under the mouse, which goes on saying it
+    CHECK(s.f.front == Front::None && s.f.soon);
+    s.point(0, 300);
+    s.wait(1);
+    CHECK(s.f.front == Front::Note && s.f.note == NoteKind::Meeting);
+
+    Sim c = today([](Sim& s) { s.logic.meeting("a", s.t + 7200, s.t + 9000, s.t, s.t + 40000); });
+    CHECK(c.f.later);
+    NEAR(c.f.h, 226, .01);
+    CHECK(one(c.click(TodayX[0], TodayRowY), Action::OpenSpotify));
+
+    Sim t = today([](Sim& s) { s.logic.meeting("a", s.t + 1800, s.t + 3600, s.t, s.t + 900); });  // that one is tomorrow's
+    CHECK(!t.f.later && !t.f.soon);
+    NEAR(t.f.h, 190, .01);
+}
+
 int main() {
     RUN(a_request_asks_in_its_own_words_and_the_oldest_first);
     RUN(a_request_without_a_state_file_still_shows);
@@ -10071,7 +10225,7 @@ int main() {
     RUN(a_click_on_a_short_note_only_sends_it_away);
     RUN(full_screen_tucked_away_or_paused_shows_no_short_note);
     RUN(nothing_on_is_the_strip);
-    RUN(pointer_in_the_top_zone_shows_open_spotify);
+    RUN(pointer_in_the_top_zone_shows_the_empty_pill);
     RUN(playing_is_the_slim_pill);
     RUN(lyric_pill_is_as_wide_as_the_longest_line);
     RUN(a_new_width_is_animated_even_after_a_long_rest);
@@ -10112,7 +10266,6 @@ int main() {
     RUN(a_press_on_a_button_never_opens_large);
     RUN(after_a_slim_click_the_pointer_must_move_before_resting_counts);
     RUN(the_mode_button_is_dead_without_lyrics);
-    RUN(open_spotify);
     RUN(the_new_buttons_are_where_the_drawing_has_them);
     RUN(a_button_that_is_not_allowed_does_nothing_and_does_not_light);
     RUN(the_frame_carries_what_the_player_says_and_a_save_starts_the_swap);
@@ -10407,6 +10560,13 @@ int main() {
     RUN(ok_on_the_pill_clears_and_asks_for_no_window);
     RUN(ok_and_open_on_the_card);
     RUN(a_pinned_one_keeps_the_pill);
+
+    RUN(a_click_on_the_empty_pill_opens_today);
+    RUN(each_button_of_today_asks_for_its_thing_and_closes_it);
+    RUN(todays_timer_has_the_four_minutes_as_a_second_step);
+    RUN(what_comes_while_today_is_open_waits_until_it_has_closed);
+    RUN(the_weathers_corner_opens_open_meteo);
+    RUN(a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card);
 
     std::printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
     return failures ? 1 : 0;

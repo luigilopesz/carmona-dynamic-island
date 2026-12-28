@@ -7,7 +7,7 @@
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
     Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
-    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys, OpenClaude, Ask, OpenWeather } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
 // HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)
@@ -50,7 +50,8 @@ public:
     void notice(NoteKind kind, double seconds, double now);   // Power or Headphones: a short note in the pill
     void timer(double seconds, double now);                   // starts one; 0: none
     void shot(unsigned arrived, bool waiting, double now);    // a new screenshot, as chat() has a message
-    void meeting(const std::string& id, double start, double end, double now);   // empty id: none; same clock as `now`
+    // empty id: none; same clock as `now`, as is midnight: a start before it is today's
+    void meeting(const std::string& id, double start, double end, double now, double midnight = Never);
     void device(bool mic, bool camera, double now);           // in use now
     void metrics(const Metrics& m);
     void fullScreen(bool on, double now);
@@ -122,7 +123,8 @@ private:
 
     struct Spring { double x = 0, v = 0, to = 0; };
     enum { W, H, RT, RB, Y, P, LY, LM, Split, Dx, Springs };
-    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Hp, Hc, Ramps };   // Hp, Hc: the assistant's pill and card
+    // Hp, Hc: the assistant's pill and card; Td: the empty island's card
+    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Hp, Hc, Td, Ramps };
 
     // Where everything is heading: the island "as it will be when the motion ends".
     struct Target {
@@ -176,6 +178,8 @@ private:
          fromStrip_ = false, held_ = false, stay_ = false, anchored_ = false;
     Control pressed_ = Control::None;
     std::string pressedOn_;                   // the conversation a click on the held button would have opened then
+    // The open card is the empty island's "Today", and on it Timer was picked: both as the next opening forgets them
+    bool today_ = false, picking_ = false;
     Control lit_ = Control::None;             // the button the mouse is on
     double circleAt_ = Never;                 // the middle of the circle the mouse got onto, until it has left that spot
     // The circle's choice, over what the rules would put in front. Music: until Claude's circle is clicked or there is no
@@ -292,6 +296,11 @@ private:
     // the next meeting: there from meetingUntil_ on, which also ends it (0: not there), its own pill until meetingPill_
     std::string meetingId_;
     double meetingStart_ = 0, meetingUntil_ = 0, meetingPill_ = 0;
+    double midnight_ = Never;                 // as meeting() was last told it
+    // one is still to come today: the empty island's card has its row, and from an hour before its pill says it, until at
+    // ten minutes the meeting's own takes over (where the mouse keeps that out, the pill goes on saying it)
+    bool later() const { return !meetingId_.empty() && meetingStart_ > t_ && meetingStart_ < midnight_; }
+    bool soon() const { return later() && meetingStart_ - t_ <= 3600 && (meetingStart_ - t_ > 600 || meetingUntil_ != 0); }
     // the newest screenshot: there until shotUntil_ (0: not there), its own pill until shotPill_
     unsigned shots_ = 0;
     double shotUntil_ = 0, shotPill_ = 0;

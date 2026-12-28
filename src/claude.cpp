@@ -255,8 +255,8 @@ std::wstring timeOfDay(long long ms) {
     SYSTEMTIME utc{}, local{};
     FileTimeToSystemTime(&t, &utc);
     SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
-    wchar_t text[8];
-    swprintf_s(text, L"%02u:%02u", local.wHour, local.wMinute);
+    wchar_t text[32]{};
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, text, static_cast<int>(std::size(text)));
     return text;
 }
 

@@ -15,12 +15,14 @@
 #include "lyrics.h"
 #include "meetings.h"
 #include "pointer.h"
+#include "prefs.h"
 #include "render.h"
 #include "shots.h"
 #include "signals.h"
 #include "sound.h"
 #include "spotify.h"
 #include "update.h"
+#include "weather.h"
 #include "whatsapp.h"
 #include "window.h"
 #include <windows.h>
@@ -36,6 +38,7 @@ constexpr UINT kChosen = WM_APP + 1;
 constexpr UINT kNews = WM_APP + 2;   // Spotify or the sessions have something new: posted there from their threads
 // a step of the wheel as BigPointer heard it, posted there: the delta and whether it is a touchpad's, and the pointer
 constexpr UINT kWheel = WM_APP + 3;
+constexpr UINT kPlace = WM_APP + 4;  // whether Windows lets the weather have the place: wParam 1 or 0
 enum class Command : UINT {
     Pause, Quit,
     SongLyrics, SongPlain, SongLong,      // in the order of kSongs
@@ -46,13 +49,6 @@ enum class Command : UINT {
 double seconds();      // the one clock: logic, sessions and renderer
 // Held until it is closed or the process ends; null: an island is running already, also after `wait` ms of asking again.
 HANDLE claimIsland(unsigned wait = 0);
-
-// What is remembered from one run to the next: <folder>\settings.txt, five lines. Missing or rubbish: 100 %, wave,
-// Windows' main monitor, no talk key and no assistant key. The third line, the chosen monitor's name, is there once one
-// was chosen; it is empty where only a later one is: the dictation's talk key, its virtual keys with spaces between, and
-// in the fifth the assistant's likewise.
-struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys, askKeys; };
-Prefs readPrefs(const std::filesystem::path& folder);
 
 struct App {
     // player: the app id of the player to follow; none: the made-up one. folder: the settings, and with a player the "+"
@@ -71,6 +67,9 @@ struct App {
     std::function<void()> openSpotify = [] { Spotify::open(); };
     std::function<void(const std::string&)> openSession;
     std::function<void()> openWhatsApp;
+    // the empty island's card's Claude, and Windows' leave for the weather's place: the real program's alone
+    std::function<void()> openClaude;
+    std::function<void(std::function<void(bool)>)> askPlace;
     // the notes' and the card's: the same for the live test, which puts its own here
     std::function<void()> ring;                              // a timer has ended: one sound of Windows
     std::function<void()> openShot, dragShot;                // dragShot returns when the drag is over
@@ -137,6 +136,7 @@ struct App {
     std::unique_ptr<Signals> signals;
     std::unique_ptr<Shots> screenshots;
     std::unique_ptr<Meetings> meetings;
+    std::unique_ptr<Weather> weather;
     std::unique_ptr<Asks> asks;
     std::unique_ptr<Calls> calls;
     std::unique_ptr<Keys> apiKeys;   // the API keys page's; none: all of it is made up, and nothing on the PC is touched
@@ -157,6 +157,8 @@ private:
     bool fillReal(double now);
     bool fillMadeUp(double now);
     void frame(double now);
+    bool refillEmpty();
+    void useWeather(bool on);
     void rightClick(int x, int y);
     void pick(Control item, double now);
     void remember();

@@ -1,0 +1,265 @@
+// The weather against a small server of our own on 127.0.0.1, and the settings' sixth line, as tests. Every place is made
+// up: Windows is never asked where the PC is, and nothing goes off this PC. Its folder is under build\weather\.
+#include "../src/prefs.h"
+#include "../src/weather.h"
+#include <winsock2.h>
+#include <windows.h>
+#include <atomic>
+#include <chrono>
+#include <clocale>
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#pragma comment(lib, "ws2_32.lib")
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    printf("%-4s %s\n", ok ? "ok" : "FAIL", what.c_str());
+    fflush(stdout);
+    failures += !ok;
+}
+template <class F> bool until(F&& true_, double most = 3) {
+    for (const ULONGLONG end = GetTickCount64() + static_cast<ULONGLONG>(most * 1000); !true_(); Sleep(5))
+        if (GetTickCount64() > end) return false;
+    return true;
+}
+std::atomic<double> later{ 0 };   // added to the clock
+double clock_() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + later; }
+
+const char* const Good = R"({"latitude":52.5,"current":{"time":1798474500,"interval":900,"temperature_2m":8.3,"weather_code":3,"is_day":0}})";
+
+struct Answer { std::string body = Good; int status = 200; double wait = 0; };
+
+struct Server {
+    std::mutex mutex;                        // over the next two
+    std::vector<std::string> log;            // each request's first line
+    std::deque<Answer> answers;              // one each; then the good one
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    unsigned short port = 0;
+    std::atomic<int> busy{ 0 };
+    const HANDLE quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    std::thread acceptor;
+
+    Server() {
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int n = sizeof a;
+        bind(listener, reinterpret_cast<sockaddr*>(&a), n);
+        listen(listener, 16);
+        getsockname(listener, reinterpret_cast<sockaddr*>(&a), &n);
+        port = ntohs(a.sin_port);
+        acceptor = std::thread([this] {
+            for (;;) {
+                const SOCKET s = accept(listener, nullptr, nullptr);
+                if (s == INVALID_SOCKET) return;
+                ++busy;
+                std::thread([this, s] {
+                    serve(s);
+                    closesocket(s);
+                    --busy;
+                }).detach();
+            }
+        });
+    }
+    ~Server() {
+        SetEvent(quit);
+        closesocket(listener);
+        acceptor.join();
+        until([this] { return !busy; });
+        CloseHandle(quit);
+    }
+    void serve(SOCKET s) {
+        std::string in;
+        char buffer[4096];
+        while (in.find("\r\n\r\n") == std::string::npos) {
+            const int n = recv(s, buffer, sizeof buffer, 0);
+            if (n <= 0) return;
+            in.append(buffer, n);
+        }
+        Answer a;
+        {
+            const std::lock_guard lock(mutex);
+            log.push_back(in.substr(0, in.find("\r\n")));
+            if (!answers.empty()) a = answers.front(), answers.pop_front();
+        }
+        if (a.wait > 0 && WaitForSingleObject(quit, static_cast<DWORD>(a.wait * 1000)) == WAIT_OBJECT_0) return;
+        const std::string out = "HTTP/1.1 " + std::to_string(a.status) + " X\r\nContent-Length: " + std::to_string(a.body.size()) +
+                                "\r\nConnection: close\r\n\r\n" + a.body;
+        send(s, out.data(), static_cast<int>(out.size()), 0);
+        shutdown(s, SD_SEND);
+    }
+    size_t count() {
+        const std::lock_guard lock(mutex);
+        return log.size();
+    }
+    std::string line(size_t i) {
+        const std::lock_guard lock(mutex);
+        return i < log.size() ? log[i] : std::string();
+    }
+    std::wstring url() const { return L"http://127.0.0.1:" + std::to_wstring(port); }
+};
+
+// The weather of a made-up place, asked of the stand-in.
+struct Rig {
+    Server server;
+    std::atomic<int> changes{ 0 }, located{ 0 };
+    std::unique_ptr<Weather> w;
+    explicit Rig(Weather::Place at = { 52.5218, 13.4132 }, bool fahrenheit = false) {
+        w = std::make_unique<Weather>(clock_, [this] { ++changes; }, [this, at] { ++located; return std::optional(at); }, fahrenheit, server.url());
+    }
+};
+
+void theQuestion() {
+    const std::string start = "GET /v1/forecast?", end = "&current=temperature_2m,weather_code,is_day&timeformat=unixtime";
+    std::setlocale(LC_ALL, "German");   // a region that writes its decimals with a comma
+    {
+        Rig r;
+        r.w->use(true);
+        until([&] { return r.server.count() == 1; });
+        check(r.server.line(0) == start + "latitude=52.5&longitude=13.4" + end + " HTTP/1.1", "the place leaves rounded to one decimal, with a dot");
+    }
+    {
+        Rig r({ -33.8651, -151.2093 }, true);
+        r.w->use(true);
+        until([&] { return r.server.count() == 1; });
+        check(r.server.line(0) == start + "latitude=-33.9&longitude=-151.2" + end + "&temperature_unit=fahrenheit HTTP/1.1",
+              "  below zero too, and Fahrenheit where the region measures as the US does");
+    }
+    std::setlocale(LC_ALL, "C");
+}
+
+void theAnswer() {
+    Rig r;
+    r.w->use(true);
+    until([&] { return r.changes > 0; });
+    const auto sky = r.w->now();
+    check(sky && *sky == Sky{ 8, 3, false }, "a good answer: whole degrees, the code, the night");
+    later = 7100;
+    const bool young = r.w->now().has_value();
+    later = 7300;
+    check(young && !r.w->now(), "  older than 2 hours it is none");
+    later = 0;
+    r.server.answers.push_back({ R"({"current":{"temperature_2m":-0.4,"weather_code":0,"is_day":1}})" });
+    r.w->resumed();
+    check(until([&] { return r.changes > 1; }) && r.w->now() == Sky{ 0, 0, true } && r.located == 2, "  after waking: the place and the weather anew, 0 and never -0");
+
+    const Answer bad[] = {
+        { "<html>a sign-in page</html>" },
+        { R"({"current":{"weather_code":3,"is_day":0}})" },
+        { R"({"current":{"temperature_2m":"8.3","weather_code":3,"is_day":0}})" },
+        { R"({"current":{"temperature_2m":1e999,"weather_code":3,"is_day":0}})" },
+        { R"({"current":{"temperature_2m":61,"weather_code":3,"is_day":0}})" },
+        { Good, 500 },
+    };
+    for (const Answer& a : bad) {
+        Rig b;
+        b.server.answers.push_back(a);
+        b.w->use(true);
+        const bool asked = until([&] { return b.server.count() == 1; });
+        Sleep(200);
+        check(asked && !b.w->now() && b.changes == 0, "no answer: " + std::to_string(a.status) + " " + a.body);
+    }
+}
+
+void offAndGone() {
+    {
+        Rig r;
+        r.w->pause(false), r.w->resumed();
+        Sleep(200);
+        const bool never = r.server.count() == 0 && r.located == 0;
+        r.w->pause(true), r.w->use(true), r.w->resumed();
+        Sleep(200);
+        check(never && r.server.count() == 0 && r.located == 0, "off, or the island paused: the place is not looked for and nothing is asked");
+        r.w->pause(false);
+        check(until([&] { return r.changes > 0; }) && r.server.count() == 1, "  and on again it is");
+        r.w->use(false);
+        const bool forgotten = !r.w->now();
+        r.w->resumed();
+        Sleep(200);
+        check(forgotten && r.server.count() == 1, "  off again: what was heard is forgotten, and nothing is asked");
+    }
+    {
+        Rig r;
+        r.server.answers.push_back({ Good, 200, 5 });
+        r.w->use(true);
+        until([&] { return r.server.count() == 1; });
+        const ULONGLONG from = GetTickCount64();
+        r.w.reset();
+        check(GetTickCount64() - from < 1000, "quitting while it waits for the net takes no second");
+    }
+    {
+        std::atomic<bool> looking{ false }, gone{ false };
+        const HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        const ULONGLONG from = GetTickCount64();
+        {
+            Weather w(clock_, [] {}, [&, release]() -> std::optional<Weather::Place> {
+                looking = true;
+                WaitForSingleObject(release, 5000);
+                gone = true;
+                return {};
+            }, false, L"http://127.0.0.1:1");
+            w.use(true);
+            until([&] { return looking.load(); });
+        }
+        check(looking && GetTickCount64() - from < 1000, "  nor while Windows looks for the place");
+        SetEvent(release);
+        until([&] { return gone.load(); });
+    }
+}
+
+// the settings: the sixth line is the weather's
+void settings() {
+    const fs::path folder = fs::current_path() / L"build" / L"weather" / L"settings";
+    fs::create_directories(folder);
+    const auto read = [&](const std::string& text) {
+        spill(folder / L"settings.txt", text);
+        return readPrefs(folder);
+    };
+    const Prefs five = read("90\r\nlyrics\r\n\r\n163\r\n119\r\n"), six = read("90\r\nlyrics\r\n\r\n163\r\n119\r\nweather\r\n");
+    check(!five.weather && five.size == 90 && five.keys == std::vector<int>{ 163 } && five.askKeys == std::vector<int>{ 119 }, "without a sixth line: as before, and no weather");
+    check(six.weather && six.size == 90 && six.keys == five.keys && six.askKeys == five.askKeys, "with it: the weather is on");
+    check(!read("100\r\nwave\r\n").weather && !read("100\r\nwave\r\n\r\n\r\n\r\nsunshine\r\n").weather, "  anything else there: off");
+    check(prefsText(100, false, "", "", "", false) == "100\r\nwave\r\n" && prefsText(80, true, "DP-1", "", "", false) == "80\r\nlyrics\r\nDP-1\r\n" &&
+          prefsText(100, false, "", "163", "", false) == "100\r\nwave\r\n\r\n163\r\n" && prefsText(100, false, "", "", "119", false) == "100\r\nwave\r\n\r\n\r\n119\r\n",
+          "written without the weather as before");
+    check(prefsText(100, false, "", "", "", true) == "100\r\nwave\r\n\r\n\r\n\r\nweather\r\n" && read(prefsText(110, true, "DP-1", "163", "119", true)).weather,
+          "and with it in the sixth line, after all the others");
+}
+
+void bounded() {   // this run and everything it starts: 500 MB, and nothing outlives it
+    const HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limit.JobMemoryLimit = 500u << 20;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof limit);
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) check(false, "the run is bounded");
+    std::thread([] {
+        Sleep(60000);
+        puts("FAIL the run took too long");
+        fflush(stdout);
+        ExitProcess(1);
+    }).detach();
+}
+
+}  // namespace
+
+int main() {
+    bounded();
+    winrt::init_apartment();
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    theQuestion();
+    theAnswer();
+    offAndGone();
+    settings();
+    printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
+    return failures ? 1 : 0;
+}

@@ -419,6 +419,11 @@ TalkKey::Do TalkKey::tick(double now) {
 
 TalkKey::Do TalkKey::finish() { return stop(phase_ == Off ? Nothing : Send); }   // also forgets a first tap
 
+TalkKey::Do TalkKey::handsFree(double now) {
+    phase_ = Free, began_ = now, tapped_ = -1e9;
+    return Begin;
+}
+
 void TalkKey::choose(bool on) {
     choosing = on;
     picked_.clear();
@@ -479,7 +484,7 @@ struct Dictation::Impl : std::enable_shared_from_this<Impl> {
 
     // ------------------------------------------------------------ under `mutex`
 
-    bool wanted() const { return allowed && (!talk.keys.empty() || talk.choosing || !ask.keys.empty() || ask.choosing); }
+    bool wanted() const { return allowed && (hears() || ask.holds() || !talk.keys.empty() || talk.choosing || !ask.keys.empty() || ask.choosing); }
     bool hears() const { return talk.listening() || ask.listening(); }
 
     void publish() {
@@ -714,6 +719,15 @@ void Dictation::Impl::use(TalkKey& key, std::vector<int> keys) {
 }
 void Dictation::use(std::vector<int> keys) { d->use(d->talk, std::move(keys)); }
 void Dictation::useAsk(std::vector<int> keys) { d->use(d->ask, std::move(keys)); }
+void Dictation::handsFree() {
+    {
+        const std::lock_guard lock(d->mutex);
+        if (!d->allowed || d->hears()) return;
+        d->apply(d->ask, d->ask.handsFree(seconds()));
+        d->arrange();
+    }
+    d->announce();
+}
 
 void Dictation::allow(bool on) {
     {

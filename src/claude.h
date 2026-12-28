@@ -7,7 +7,7 @@
 #include <functional>
 #include <memory>
 
-std::wstring timeOfDay(long long ms1970);    // "22:40", by this PC's clock
+std::wstring timeOfDay(long long ms1970);    // "22:40" or "10:40 PM", as the region writes it
 
 class ClaudeSessions {
 public:

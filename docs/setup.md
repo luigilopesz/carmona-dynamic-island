@@ -69,6 +69,8 @@ It takes about a minute, is done at `Finished generating code`, and the program 
 
 **Make it yours:** right-click the island for its size, the monitor, a timer and **Start with Windows**.
 
+**The weather:** right-click the island, **Weather**. If Windows asks whether the island may use your location, say yes: that is how it knows which weather is yours. Only the rough place, to about 10 km, goes to the weather service [Open-Meteo](https://open-meteo.com/), without your name or an account. Then, with nothing else running, move the mouse to the thin line.
+
 > Only curious? `island.exe --demo` plays made-up songs and Claude sessions, without Spotify. Quit the other one first: there is only ever one island.
 
 ---
@@ -234,6 +236,7 @@ If you build it yourself: quit the island, `git pull`, then `.\build.cmd`.
 | `Visual C++ build tools not found` | Install the build tools with **Desktop development with C++**, as in [step 1](#1-the-island) |
 | `cannot open file 'build\island.exe'` while building | The island is still running: right-click, **Quit** |
 | Only the thin line, though a song plays | The island hears the Spotify **app**, not the web player. In full screen it stays a line on purpose |
+| No weather | Windows' **Settings**, **Privacy & security**, **Location**: switch it on, for desktop apps too. Then right-click the island, **Weather** |
 | A song without lyrics | [LRCLIB](https://lrclib.net) has no timed lyrics for it. The wave stays |
 | Claude works and the island says nothing | The add-on counts from the next **new** session on. Is `%USERPROFILE%\.claude\skills\dynamic-island` there? |
 | No Deny and Allow | The island has to run from `C:\Program Files\Dynamic Island`; and a command too long for the card is only shown, with no Allow |

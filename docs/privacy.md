@@ -15,6 +15,15 @@ Only if you press **Connect** at Calendar and allow it at Google:
 
 The use of information received from Google APIs will adhere to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
+## The weather
+
+Only if you switch on **Weather** in the right-click menu:
+
+- **What it asks Windows for:** where your PC is, at the start, when it wakes up, and every 6 hours.
+- **What leaves your PC:** that place, rounded to about 10 km, every 30 minutes, to the weather service [Open-Meteo](https://open-meteo.com/en/terms). No name, no account and no key goes with it. As with every request on the internet, the service sees your internet address.
+- **What is kept:** nothing. The place and the weather are only ever in memory.
+- **How to end it:** click **Weather** again. You can also take the permission back in Windows' **Settings**, **Privacy & security**, **Location**.
+
 ## Everything else
 
 Some other features ask a service on the internet, and each does so only once you have switched it on, except for looking up lyrics. The list of what goes where and when is in the README: [What leaves your PC](../README.md#what-leaves-your-pc).

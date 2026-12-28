@@ -9,6 +9,7 @@
 //   render_demo --notes <png>      nothing shows: every pill, circle and card of the notes, the dot and the menu, as the
 //                                  logic and the renderer make them on a window that is never shown
 //   render_demo --monitors <png>   nothing shows: the menu with one to four monitors, checked, and a picture
+//   render_demo --today <png>      nothing shows: the empty island's pill and card at 80 and 110 %, checked, and a picture
 //   render_demo --calls <png>      nothing shows: every look of a call, ringing and running, over a bright and a dark ground,
 //                                  measured, and <png> with -motion: the cards coming and going frame by frame (25 s)
 //   render_demo --dictation <png>  nothing shows: the dictation's waves, the menu's talk key and its troubles, enlarged
@@ -2391,9 +2392,8 @@ static const std::vector<Spot> kLargeSpots = { { Control::Prev, -80, 168.7f, 26,
 static const std::vector<Spot> kCircleSpots = { { Control::Mode, -62.1f, 29.65f, 18, 15 }, { Control::Toggle, -22.1f, 29.65f, 18, 15 },
     { Control::Next, 17.9f, 29.65f, 18, 15 }, { Control::Circle, 100.25f, 29.65f, 16, 16 } };
 static const std::vector<Spot> kBadgeSpots = { { Control::Circle, 118.75f, 29.65f, 16, 16 } };
-static const std::vector<Spot> kSpotifySpots = { { Control::Spotify, 0, 29.65f, 55, 12 } };
 static const std::vector<Spot> kCardSpots = { { Control::Open, 158, 52.8f, 27, 27 }, { Control::Row0, 0, 174.3f, 183, 14.5f }, { Control::Row1, 0, 204.3f, 183, 14.5f } };
-static const char* const kNames[] = { "nothing", "mode", "pause/play", "next", "back", "circle", "arrow", "row 1", "row 2", "row 3", "row 4", "Open Spotify", "the pill", "shuffle", "loop", "the +", "the bar" };
+static const char* const kNames[] = { "nothing", "mode", "pause/play", "next", "back", "circle", "arrow", "row 1", "row 2", "row 3", "row 4", "Spotify", "the pill", "shuffle", "loop", "the +", "the bar" };
 
 struct Ink { double light = 0, edge = 0; };
 // The light in a box (an icon 1.1 as large gives 1.21 as much), and how many pixels an edge takes in it, along rows and
@@ -2534,7 +2534,6 @@ static int mouse() {
         bad += hovers(stage, k, "large-paused", kLargeSpots, { { C::Toggle } });
         bad += hovers(stage, k, "circle", kCircleSpots, { { C::Circle }, { C::Toggle } });
         bad += hovers(stage, k, "circle-swapped", kBadgeSpots, { { C::Circle } });
-        bad += hovers(stage, k, "nothing", kSpotifySpots, { { C::Spotify } });
         bad += hovers(stage, k, "claude-large-needs", kCardSpots, { { C::Open }, { C::Row0 }, { C::Row1 } });
     }
     const float k = 1.25f;
@@ -3532,7 +3531,7 @@ static void saveSheet(IWICImagingFactory* wic, const std::vector<Tile>& tiles, i
 static int monitorSheet(const wchar_t* path) {
     const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
         0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
-    constexpr int kWide = 860, kHigh = 660, kAxis = kWide / 2;
+    constexpr int kWide = 860, kHigh = 740, kAxis = kWide / 2;   // the menu's rows of 40, both ways
     Renderer renderer(hidden, 2);
     std::vector<Tile> tiles;
     int bad = 0;
@@ -3544,7 +3543,7 @@ static int monitorSheet(const wchar_t* path) {
         n.logic.rightClick(0, 2, false, n.t), n.wait(1.2);
         pump(300);
         tiles.push_back({ kHigh, readStage(renderer, 520 - kAxis, kWide, kHigh), n.f });
-        const float high = screens > 1 ? 432.f : 392.f;
+        const float high = screens > 1 ? 472.f : 432.f;
         if (std::fabs(n.f.h - high) > .5f) bad++, printf("FAIL %d monitors: the menu is %.1f high, not %.0f\n", screens, n.f.h, high);
         // the white field is on the island's number and at no other place of the row
         for (int i = 0; screens > 1 && i < 4; i++) {
@@ -4350,6 +4349,132 @@ static int assistantSheet(const wchar_t* path) {
     return 0;
 }
 
+// render_demo --today <png>: the empty island's pill and card as the logic and the renderer make them, on a window never
+// shown. At 80 and 110 %: nothing touches or is cut, and a long meeting's name keeps off its time. The picture, at 200 %:
+// the pill with the weather, without and before a meeting; the card with a meeting, without, and the timer's second step.
+static int todaySheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    Renderer renderer(hidden, 2);
+    constexpr double Hours = 3600;
+    struct Case {
+        const char* what;
+        int code = -1;                        // the weather's, WMO's; -1: none
+        const wchar_t* meeting = nullptr;
+        double in = 0;                        // seconds until it starts
+        bool card = false, picked = false, shown = false;   // picked: Timer clicked; shown: in the picture
+        bool night = false;
+        int degrees = 24;
+        const wchar_t *time = L"14:32", *day = L"Mon 28 Dec", *date = L"Monday, 28 December";
+    };
+    const wchar_t* const Short = L"Design review";
+    const wchar_t* const Long = L"Quarterly planning with the whole of the harbour team and their guests";
+    const Case cases[] = {
+        { "the pill with the weather", 2, nullptr, 0, false, false, true },
+        { "the pill without", -1, nullptr, 0, false, false, true },
+        { "the pill before a meeting", 2, Short, .5 * Hours, false, false, true },
+        { "the card with a meeting", 2, Short, 3 * Hours, true, false, true },
+        { "the card without", -1, nullptr, 0, true, false, true },
+        { "the timer's second step", 2, Short, 3 * Hours, true, true, true },
+        { "a long name on the pill", 2, Long, .5 * Hours },
+        { "a long name on the card", 2, Long, 3 * Hours, true },
+        { "a 12-hour pill, long day", -1, nullptr, 0, false, false, false, false, 24, L"12:59 PM", L"Wed 30 Sep" },
+        { "the widest head", 95, nullptr, 0, true, false, false, false, -28, L"12:59 PM", L"Wed 30 Sep", L"Wednesday, 30 September" },
+        { "clear", 0, nullptr, 0, true }, { "clear by night", 0, nullptr, 0, true, false, false, true },
+        { "partly cloudy by night", 2, nullptr, 0, true, false, false, true }, { "cloud", 3, nullptr, 0, true },
+        { "fog", 45, nullptr, 0, true }, { "rain", 63, nullptr, 0, true }, { "snow", 73, nullptr, 0, true },
+    };
+    int bad = 0;
+    std::vector<std::pair<int, std::vector<uint32_t>>> tiles;   // height, pixels
+    for (const float k : { .8f, 1.1f, 2.f }) {
+        renderer.redraw(k);
+        const int middle = (int)std::ceil(260 * k), wide = 2 * (int)std::ceil(215 * k);
+        for (const Case& of : cases) {
+            NoWindow n{ renderer };
+            n.content.version = ++NoWindow::version;
+            n.content.time = of.time, n.content.day = of.day, n.content.date = of.date;
+            if (of.code >= 0) n.content.sky = Sky{ of.degrees, of.code, !of.night };
+            if (of.meeting) n.content.meeting = of.meeting, n.content.meetingAt = L"15:30";
+            const Metrics sizes = renderer.measure(n.content);
+            n.logic.metrics(sizes);
+            if (of.meeting) n.logic.meeting("m", of.in, of.in + 1800, n.t);
+            n.logic.pointer(0, 5, n.t), n.wait(1);   // the pill comes
+            n.logic.pointer(0, 29, n.t), n.wait(.5);
+            if (of.card) callPress(n, 0, 29), n.wait(1.5);
+            if (of.picked) callPress(n, n.f.left + todayX(1), n.f.top + todayY(n.f.later)), n.wait(.5);
+            if (of.card) n.logic.pointer(n.f.left + 200, n.f.top + 90, n.t), n.wait(1);   // on the card, on nothing
+            pump(300);
+            const int high = (int)std::ceil((of.card ? 250 : 60) * k);
+            const std::vector<uint32_t> px = readStage(renderer, middle - wide / 2, wide, high);
+            // is anything bright in this box of the island? DIP from its top left corner; a row counts by its middle, so that
+            // no band is too thin to be looked at
+            const auto lit = [&](float x0, float y0, float x1, float y1) {
+                const int l = wide / 2 + (int)std::ceil((n.f.left + x0) * k), r = wide / 2 + (int)std::floor((n.f.left + x1) * k);
+                for (int y = std::max(0, (int)std::ceil((n.f.top + y0) * k - .5f)); y + .5f < (n.f.top + y1) * k && y < high; y++)
+                    for (int x = std::max(0, l); x < r && x < wide; x++) {
+                        const uint32_t p = px[(size_t)y * wide + x];
+                        if (std::max({ p >> 16 & 255, p >> 8 & 255, p & 255 }) > 96) return true;
+                    }
+                return false;
+            };
+            const auto say = [&](bool ok, const char* what) {
+                if (!ok) bad++, printf("FAIL %.0f %%, %s: %s\n", k * 100, of.what, what);
+            };
+            const float w = n.f.w, h = n.f.h;
+            if (!of.card) {
+                const bool soon = of.meeting != nullptr;
+                say(n.f.look == Look::Slim && n.f.front == Front::None && n.f.soon == soon, "not the empty island's pill");
+                say(std::fabs(w - (soon ? sizes.soonSlim : 193)) < .5f && (!soon || of.meeting != Long || w > 299.5f), "its width");
+                say(!lit(0, 0, 9, h) && !lit(w - 9, 0, w, h) && !lit(0, 0, w, 5) && !lit(0, h - 5, w, h), "something at its edge");
+                say(lit(9, 5, w / 2, h - 5) && lit(w / 2, 5, w - 9, h - 5), "an end is missing");
+                float run = 0, gap = 0;   // the widest dark stretch between the ends
+                for (float x = 20; x < w - 20; x += 1 / k) {
+                    run = lit(x, 5, x + 1 / k, h - 5) ? 0 : run + 1 / k;
+                    gap = std::max(gap, run);
+                }
+                say(gap >= 10, "its two ends come too near each other");
+            } else {
+                const bool row = of.meeting != nullptr;
+                const float top = todayY(row) - 24;   // the discs'
+                say(n.f.look == Look::Large && n.f.front == Front::None && n.f.picking == of.picked && n.f.later == row, "not the card");
+                say(std::fabs(w - 408) < .5f && std::fabs(h - todayHeight(row)) < .5f, "its size");
+                say(!lit(0, 0, 20, h) && !lit(388, 0, 408, h) && !lit(0, 0, 408, 14) && !lit(0, h - 10, 408, h), "something at its edge");
+                say(lit(27, 25, 180, 58) && lit(27, 63, 200, 84), "no time or date");
+                say(!lit(0, 86, 408, 97) && (!row || !lit(0, 121, 408, 133)) && !lit(0, top + 49.5f, 408, top + 53), "rows that touch");
+                for (int i = 0; i < 4; i++) {
+                    say(lit(todayX(i) - 12, top + 12, todayX(i) + 12, top + 36) && lit(todayX(i) - 24, top + 54, todayX(i) + 24, top + 70), "a button is missing");
+                    if (i < 3) say(!lit(todayX(i) + 28, top, todayX(i + 1) - 28, top + 72), "buttons that touch");
+                }
+                say(!lit(225, 14, 262, 85), "the time or date comes too near the weather");
+                if (of.code < 0) say(!lit(262, 14, 408, 85), "something in the corner with no weather");
+                else {
+                    const float at = 381 - (sizes.corner - 49);   // where the degrees begin, to a DIP
+                    say(lit(at - 49, 30, at - 9, 62) && lit(at, 30, 381, 58) && lit(312, 66, 381, 78), "the weather is missing a part");
+                    say(!lit(at - 7, 28, at - 1, 62), "the sign touches the degrees");
+                    say(!lit(at - 49, 63, 381, 64.7f), "the sign comes down to Open-Meteo");   // dark all the way across
+                }
+                if (row) say(lit(27, 99, 45, 119) && lit(54, 99, 200, 119) && lit(343, 99, 381, 119) && !lit(331, 97, 340, 121), "the meeting's row");
+            }
+            if (k == 2 && of.shown) {
+                const int tall = (int)std::ceil((of.card ? n.f.h + 22 : 60) * k);
+                std::vector<uint32_t> tile((size_t)wide * tall);
+                for (int y = 0; y < tall; y++)
+                    for (int x = 0; x < wide; x++) tile[(size_t)y * wide + x] = over(y < high ? px[(size_t)y * wide + x] : 0, 0xff3b3560);
+                tiles.push_back({ tall, std::move(tile) });
+            }
+        }
+    }
+    const int wide = 2 * (int)std::ceil(215 * 2.f);
+    std::vector<uint32_t> sheet;
+    for (const auto& [tall, tile] : tiles) sheet.insert(sheet.end(), tile.begin(), tile.end());
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    saveRaw(wic.get(), sheet, wide, (int)(sheet.size() / wide), path);
+    DestroyWindow(hidden);
+    printf("%-4s %d looks of the empty island at 80, 110 and 200 %%: %d faults\n", bad ? "FAIL" : "ok", (int)std::size(cases), bad);
+    return bad ? 1 : 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc > 6 && !wcscmp(argv[1], L"--other")) return other(argv[2], { _wtoi(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]), _wtoi(argv[6]) });
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -4366,6 +4491,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"--chat")) return chatSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--notes")) return noteSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--calls")) return callSheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--today")) return todaySheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--dictation")) return dictationSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--monitors")) return monitorSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--pin")) return pinSheet(argv[2]);
@@ -4381,6 +4507,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --dictation <png> | --monitors <png> | --pin <png> | --assistant <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --today <png> | --dictation <png> | --monitors <png> | --pin <png> | --assistant <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

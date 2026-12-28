@@ -70,6 +70,14 @@ Its way of working follows [BUA Dive](https://github.com/AliSharjeell/BUADive), 
 | <img src="docs/readme/dictation.png" alt="A white sound wave fills the pill"> | <img src="docs/readme/dictation-song.png" alt="A white sound wave in the circle beside the song's pill"> |
 | **Hold a key, speak, let go:** your words are typed where the cursor is. Tap it twice to keep your hands free. | **With a song or Claude in the pill,** the white wave keeps to the circle. |
 
+### When nothing is running
+
+<div align="center">
+<img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather, the next meeting, and round buttons for Spotify, a timer, Claude and the assistant">
+</div>
+
+Move the mouse to the thin line: there is **the time and the weather**, and in the hour before a meeting its name. A click opens the rest of your day, with Spotify, a timer, Claude and the assistant one click away. The weather is off until you switch it on in the right-click menu.
+
 ### The rest of your day
 
 | | |
@@ -121,6 +129,7 @@ cd carmona-dynamic-island
 | [Dictation](docs/setup.md#5-dictation) | a Groq key |
 | [The assistant](docs/setup.md#6-the-assistant) | a Groq key and a Claude key |
 | [The "+" that saves a song](docs/setup.md#7-the--that-saves-a-song) | an app of your own at Spotify, and Premium |
+| [The weather](docs/setup.md#1-the-island) | a click on **Weather** in the menu, and Windows' yes to your location |
 | [Meetings](docs/setup.md#8-meetings) | a click on **Connect** and Google's own sign-in |
 
 Only curious? Start it as `island.exe --demo`: it plays made-up songs and Claude sessions, without Spotify.
@@ -137,7 +146,7 @@ Right-click the island, **API keys**. **Get** opens the page where a key is made
 
 **Yes,** if you live between Spotify and Claude Code and want something that looks right, moves right and costs next to nothing.
 
-**No,** if you want weather, notes or themes. [Atoll](https://github.com/Fuwni/dynamic-island-windows) is a Windows island that has them. This one does few things on purpose, and has no settings beyond its menu.
+**No,** if you want notes or themes. [Atoll](https://github.com/Fuwni/dynamic-island-windows) is a Windows island that has them. This one does few things on purpose, and has no settings beyond its menu.
 
 ## So light you forget it
 
@@ -194,7 +203,7 @@ Nothing going on, or a full-screen window? Then only a line of about 4 pixels is
 | scroll down there, or on the line | comes back |
 | hold <kbd>Ctrl</kbd> over it | turns see-through, and clicks go to the window below |
 | click the circle | swaps the song and Claude, or opens what the circle stands for |
-| right-click | size from 80 to 110 %, timer, monitor (if you have several), pause, start with Windows, dictation key, assistant key, API keys, check for updates, quit |
+| right-click | size from 80 to 110 %, timer, monitor (if you have several), pause, start with Windows, weather, dictation key, assistant key, API keys, check for updates, quit |
 | go full screen | is that thin line until you come back |
 
 Scrolling works a little beside and below the island too, and on a touchpad it goes by the way your fingers move.
@@ -202,7 +211,7 @@ Scrolling works a little beside and below the island too, and on a touchpad it g
 It never takes the keyboard from the window you type in, and a click beside the pill reaches the window under it. Only the thin line takes clicks a few pixels past what it shows.
 
 <div align="center">
-<img src="docs/readme/menu.png" width="440" alt="The right-click menu inside the island: size, timer, monitor, pause, start with Windows, dictation key, quit">
+<img src="docs/readme/menu.png" width="440" alt="The right-click menu inside the island: size, timer, monitor, pause, start with Windows, weather, dictation key, quit">
 </div>
 
 ## How it works
@@ -216,6 +225,7 @@ flowchart LR
     N[Windows] -->|WhatsApp, battery, headphones,<br>microphone, camera| L
     V[Your voice, while you hold the key] -->|Groq writes it down| L
     G[Google Calendar] -->|next meetings| L
+    O[Open-Meteo] -->|weather| L
     Q[Your question and a picture<br>of the screen] -->|Claude answers| L
     L["Logic<br>what is shown, when, for how long"] -->|one frame| D[Shape and drawing] --> O[Windows compositor]
 ```
@@ -237,6 +247,7 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 | "Is this song saved?", "save it" | Spotify | with the "+" set up |
 | "Is there a newer version?" | GitHub | only when you click **Check for updates** |
 | "What are my next meetings?" | Google | every 5 minutes, with your calendar connected |
+| Roughly where you are, to about 10 km | [Open-Meteo](https://open-meteo.com), which answers with the weather | every 30 minutes, with **Weather** switched on |
 
 **What stays:**
 
@@ -255,4 +266,4 @@ No licence has been chosen so far, so normal copyright applies: read it and lear
 
 Imagined, judged and nitpicked down to half a pixel by [luigilopesz](https://github.com/luigilopesz). Designed, written and tested with [Claude Code](https://claude.com/claude-code), which now tells its owner through this very island when it needs an answer.
 
-<sub>Not affiliated with Apple, Spotify, Anthropic, Google or Meta; their names and logos belong to them. Text is set in [Inter](https://rsms.me/inter/) (SIL Open Font License). Songs, artists, projects and meetings in the pictures are made up.</sub>
+<sub>Not affiliated with Apple, Spotify, Anthropic, Google or Meta; their names and logos belong to them. Weather data by [Open-Meteo.com](https://open-meteo.com/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), rounded to whole degrees. Text is set in [Inter](https://rsms.me/inter/) (SIL Open Font License). Songs, artists, projects and meetings in the pictures are made up.</sub>

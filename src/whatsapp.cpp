@@ -3,6 +3,7 @@
 // say, some 30 ms after a notification is added and not at rest, is a change of two of its state names. The calls are
 // ntdll's and documented nowhere: should they go, nothing is heard, and nothing else breaks.
 #include "whatsapp.h"
+#include "shots.h"   // appEntry, shellOpen
 #include <windows.h>
 #include <appmodel.h>
 #include <combaseapi.h>
@@ -219,22 +220,7 @@ void WhatsApp::open() {
         d->news.unread = false, d->news.who.clear();
     }
     SetEvent(d->opened);
-    std::thread([app = d->app] {   // the disk and the shell may take their time
-        // the package's own entry: its folder under Packages carries the whole family name
-        wchar_t local[MAX_PATH]{};
-        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-        std::error_code ec;
-        std::wstring entry;
-        for (std::filesystem::directory_iterator it(std::filesystem::path(local) / L"Packages", ec), end; entry.empty() && !ec && it != end; it.increment(ec))
-            if (const std::wstring family = it->path().filename(); family.starts_with(app)) entry = L"shell:AppsFolder\\" + family + L"!App";
-        if (entry.empty()) return;   // not installed
-        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        SHELLEXECUTEINFOW go{ sizeof go };
-        go.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;   // the thread ends at once; no error box, ever
-        go.lpFile = entry.c_str();
-        go.nShow = SW_SHOWNORMAL;
-        AllowSetForegroundWindow(ASFW_ANY);                   // the click was ours: pass that on to who answers
-        ShellExecuteExW(&go);
-        if (SUCCEEDED(com)) CoUninitialize();
+    std::thread([app = d->app] {   // the disk may take its time
+        if (std::wstring entry = appEntry(app, L"App"); !entry.empty()) shellOpen(std::move(entry));   // empty: not installed
     }).detach();
 }
