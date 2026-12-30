@@ -153,6 +153,7 @@ struct Window::Impl {
     POINT origin{};                  // where on the desk island coordinates begin: the middle of its top edge
     bool placing = false;            // SetWindowPos is at work: a WM_DPICHANGED now is our own doing
     HWND picture = nullptr, input = nullptr;
+    HWND before = nullptr;           // the window that was in front as takeFront() was asked
     HWINEVENTHOOK hook = nullptr;
     HPOWERNOTIFY waking = nullptr;   // without it a Modern Standby PC never says that it woke up
     HPOWERNOTIFY display = nullptr;  // the console's display, off and on
@@ -511,6 +512,18 @@ struct Window::Impl {
             fire(ev.wheel, p.x, p.y, (int)GET_WHEEL_DELTA_WPARAM(w));
             return 0;
         }
+        case WM_CHAR:
+            fire(ev.key, static_cast<wchar_t>(w), 0);
+            return 0;
+        case WM_KEYDOWN:
+            if (w == VK_UP || w == VK_DOWN) fire(ev.key, L'\0', static_cast<int>(w));
+            return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(w) == WA_INACTIVE) fire(ev.lostFront);
+            break;
+        case WM_SYSCOMMAND:   // with the keys here, Alt+F4 is not for the island, and Alt alone opens no menu
+            if ((w & 0xfff0) == SC_CLOSE || (w & 0xfff0) == SC_KEYMENU) return 0;
+            break;
         case WM_TIMER:
             if (w == kSettle) settle();
             else if (w == kFade) fade();
@@ -667,3 +680,10 @@ POINT Window::onDesk(float x, float y) const { return { d->origin.x + std::lroun
 void Window::update(const Frame& f) { d->update(f); }
 void Window::seeThrough(bool on) { d->seeThrough(on); }
 void Window::raise() { d->comeUp(); }
+bool Window::takeFront() {
+    d->before = GetForegroundWindow();
+    return SetForegroundWindow(d->input) != 0;
+}
+void Window::giveFront() {
+    if (GetForegroundWindow() == d->input && IsWindow(d->before)) SetForegroundWindow(d->before);
+}

@@ -35,7 +35,7 @@ double clock_() { return std::chrono::duration<double>(std::chrono::steady_clock
 
 const char* const Good = R"({"latitude":52.5,"current":{"time":1798474500,"interval":900,"temperature_2m":8.3,"weather_code":3,"is_day":0}})";
 
-const char* const Town = R"({"countryName":"France","principalSubdivision":"Ile-de-France","city":"Pantin","locality":"Pantin 9","localityInfo":{}})";
+const char* const Pantin = R"({"countryName":"France","principalSubdivision":"Ile-de-France","city":"Pantin","locality":"Pantin 9","localityInfo":{}})";
 
 struct Answer { std::string body = Good; int status = 200; double wait = 0; };
 
@@ -111,11 +111,11 @@ struct Server {
 
 // The weather of a made-up place, asked of the stand-in.
 struct Rig {
-    Server server, names;                    // names, unless told: an answer without a country, so no name
+    Server server, names, places;            // names, unless told: an answer without a country, so no name
     std::atomic<int> changes{ 0 }, located{ 0 };
     std::unique_ptr<Weather> w;
     explicit Rig(Weather::Place at = { 52.5218, 13.4132 }, bool fahrenheit = false) {
-        w = std::make_unique<Weather>(clock_, [this] { ++changes; }, [this, at] { ++located; return std::optional(at); }, fahrenheit, server.url(), names.url());
+        w = std::make_unique<Weather>(clock_, [this] { ++changes; }, [this, at] { ++located; return std::optional(at); }, fahrenheit, server.url(), names.url(), places.url());
     }
 };
 
@@ -175,7 +175,7 @@ void theName() {
     const auto town = [](Rig& r) { const auto sky = r.w->now(); return sky ? sky->town : L"(no weather)"; };
     {
         Rig r;
-        r.names.answers.push_back({ Town, 200, 1 });
+        r.names.answers.push_back({ Pantin, 200, 1 });
         r.w->use(true);
         until([&] { return r.changes > 0; });
         check(r.w->now() == Sky{ 8, 3, false } && r.changes == 1, "the weather is there before a slow name");
@@ -210,8 +210,8 @@ void theName() {
     }
     {
         Rig r;
-        r.names.answers.push_back({ Town, 500 });
-        r.names.answers.push_back({ Town });
+        r.names.answers.push_back({ Pantin, 500 });
+        r.names.answers.push_back({ Pantin });
         r.w->use(true);
         until([&] { return r.names.count() == 1; });
         Sleep(200);
@@ -219,6 +219,72 @@ void theName() {
         r.w->resumed();
         check(until([&] { return town(r) == L"Pantin"; }) && none && r.names.count() == 2, "a 500: asked again with the next weather");
     }
+}
+
+// Made up, both of them; the second is below zero, to the south and to the west
+void aTown() {
+    const std::string start = "GET /v1/forecast?", end = "&current=temperature_2m,weather_code,is_day&timeformat=unixtime HTTP/1.1";
+    const Town first{ 5568, 1257, L"Copenhagen" }, second{ -505, -7, L"Århus" };
+    const char* const Warm = R"({"current":{"temperature_2m":20,"weather_code":0,"is_day":1}})";
+    Rig r;
+    const auto name = [&r] { const auto sky = r.w->now(); return sky ? sky->town : L"(no weather)"; };
+    r.server.answers.push_back({ Good });
+    r.w->use(true, first);
+    until([&] { return r.changes > 0; });
+    check(r.changes == 1 && name() == L"Copenhagen", "a chosen town: its name is there with the first weather");
+    check(r.server.line(0) == start + "latitude=55.68&longitude=12.57" + end, "  asked about with its own place, two decimals");
+
+    r.server.answers.push_back({ Warm, 200, .5 });
+    r.w->use(true, second);
+    check(!r.w->now(), "another town: the old sky is gone at once");
+    check(until([&] { return name() == second.name; }) && r.w->now() == Sky{ 20, 0, true, second.name }, "  and then its own weather");
+    check(r.server.line(1) == start + "latitude=-5.05&longitude=-0.07" + end, "  below zero too");
+
+    r.server.answers.push_back({ Good, 200, .5 });   // the first one's, still on its way when the second is chosen again
+    r.server.answers.push_back({ Warm, 200, .5 });
+    r.w->use(true, first);
+    until([&] { return r.server.count() == 3; });
+    r.w->use(true, second);
+    bool mixed = false;
+    const bool there = until([&] {
+        const auto sky = r.w->now();
+        mixed |= sky && !(*sky == Sky{ 20, 0, true, second.name });
+        return sky && sky->town == second.name && sky->degrees == 20;
+    });
+    check(there && !mixed, "  and the old one's answer, coming late, is not shown");
+    check(r.located == 0 && r.names.count() == 0, "with a town: Windows is not asked for the place, nor anyone for a name");
+
+    r.w->use(true);
+    check(until([&] { return r.server.count() == 5; }) && r.server.line(4) == start + "latitude=52.5&longitude=13.4" + end && r.located == 1,
+          "back to none: Windows' place, one decimal");
+    check(until([&] { return r.names.count() == 1; }), "  and its name is asked for");
+}
+
+// The towns of a name, as typed on the card: made up or far away
+void theSearch() {
+    Rig r;
+    r.w->use(true);
+    std::optional<Weather::Matches> got;
+    const auto come = [&] { got.reset(); return until([&] { return (got = r.w->found()).has_value(); }); };
+    r.places.answers.push_back({ R"({"results":[{"name":"Spring\u0007field","latitude":37.21533,"longitude":-93.29824,"admin1":"Missouri","country":"United States"},{"name":"Halfway","latitude":1},{"name":"\u00C5rhus","latitude":56.15674,"longitude":10.21076}]})" });
+    r.w->search(L"S\u00E3o P");
+    check(come() && r.places.line(0) == "GET /v1/search?name=S%C3%A3o%20P&count=3&language=en&format=json HTTP/1.1", "a search: the name, percent-encoded as UTF-8");
+    check(got && !got->failed && got->towns.size() == 2 && got->towns[0].town == Town{ 3722, -9330, L"Springfield" } &&
+              got->towns[0].where == L"Missouri, United States" && got->towns[1].town == Town{ 5616, 1021, L"\u00C5rhus" } && got->towns[1].where.empty(),
+          "  its rows: a control character gone, the one without a longitude left out, region and country not needed");
+    check(!r.w->found(), "  and handed over once");
+
+    r.places.answers.push_back({ R"({"results":[{"name":"Old","latitude":1,"longitude":1}]})", 200, .5 });
+    r.w->search(L"Cop");
+    r.w->search(L"Cope");
+    until([&] { return r.places.count() == 2; });
+    check(r.places.line(1).find("name=Cope&") != std::string::npos, "of two quick ones only the last is asked");
+    r.places.answers.push_back({ R"({"generationtime_ms":0.5})" });
+    r.w->search(L"Zzzz");   // while the one before is still on its way
+    check(come() && !got->failed && got->towns.empty() && r.places.count() == 3, "  an answer to what is no longer typed is dropped; no results: no town");
+    r.places.answers.push_back({ Good, 500 });
+    r.w->search(L"Zzzzz");
+    check(come() && got->failed, "  a 500: no connection, not no town");
 }
 
 void offAndGone() {
@@ -257,7 +323,7 @@ void offAndGone() {
                 WaitForSingleObject(release, 5000);
                 gone = true;
                 return {};
-            }, false, L"http://127.0.0.1:1", L"http://127.0.0.1:1");
+            }, false, L"http://127.0.0.1:1", L"http://127.0.0.1:1", L"http://127.0.0.1:1");
             w.use(true);
             until([&] { return looking.load(); });
         }
@@ -284,6 +350,25 @@ void settings() {
           "written without the weather as before");
     check(prefsText(100, false, "", "", "", true) == "100\r\nwave\r\n\r\n\r\n\r\nweather\r\n" && read(prefsText(110, true, "DP-1", "163", "119", true)).weather,
           "and with it in the sixth line, after all the others");
+
+    const Town town{ -505, -7, L"Nyt \u00C5rhus" };
+    const std::string written = prefsText(100, false, "", "", "", true, town);
+    const Prefs back = read(written);
+    check(written == "100\r\nwave\r\n\r\n\r\n\r\nweather -505 -7 Nyt \u00C5rhus\r\n" && back.weather && back.town == town,
+          "a town: in the same line, and read back");
+    check(prefsText(100, false, "", "", "", false, town) == "100\r\nwave\r\n", "  not written while the weather is off");
+    const std::string head = "100\r\nwave\r\n\r\n\r\n\r\n", longest(80, 'a');
+    const auto edge = read(head + "weather 9000 -18000 " + longest + "\r\n").town;
+    check(edge && *edge == Town{ 9000, -18000, std::wstring(80, L'a') }, "  the furthest places and the longest name");
+    for (const std::string& rubbish : { std::string("weather "), std::string("weather 5568 Copenhagen"), std::string("weather 5568 1257"),
+                                        std::string("weather 5568 1257 "), std::string("weather 55.68 12.57 Copenhagen"),
+                                        std::string("weather 9001 1257 Copenhagen"), std::string("weather -9001 1257 Copenhagen"),
+                                        std::string("weather 5568 18001 Copenhagen"), std::string("weather 5568 -18001 Copenhagen"),
+                                        "weather 5568 1257 a" + longest, std::string("weather 5568 1257 Copen\thagen") }) {
+        const Prefs p = read(head + rubbish + "\r\n");
+        check(p.weather && !p.town, "  no town, weather on: " + rubbish);
+    }
+    check(!read(head + "weathered 5568 1257 Copenhagen\r\n").weather, "  another word: off");
 }
 
 void bounded() {   // this run and everything it starts: 500 MB, and nothing outlives it
@@ -311,6 +396,8 @@ int main() {
     theQuestion();
     theAnswer();
     theName();
+    aTown();
+    theSearch();
     offAndGone();
     settings();
     printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");

@@ -78,6 +78,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
     : folder(settingsFolder), kept(readPrefs(folder)), window(events(), kept.size / 100.f, kept.monitor),
       renderer(window.picture(), window.pxPerDip()) {
     monitor = kept.monitor;
+    town = kept.town;
     timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     content.menu.size = kept.size;   // the monitors are in already, from the window
     content.menu.weather = kept.weather;
@@ -135,7 +136,7 @@ App::App(const wchar_t* player, const std::filesystem::path& settingsFolder)
         }).detach();
     };
     weather = std::make_unique<Weather>(seconds, news, windowsPlace, usMeasures());
-    weather->use(kept.weather);
+    weather->use(kept.weather, town);
     askPlace = askForPlace;
     signals = std::make_unique<Signals>(news);
     screenshots = std::make_unique<Shots>(news);
@@ -182,6 +183,8 @@ Events App::events() {
         dirty = true;
     };
     e.resumed = [this] { if (signals) signals->resumed(); if (meetings) meetings->resumed(); if (weather) weather->resumed(); dirty = true; };
+    e.key = [this](wchar_t ch, int vk) { typeTown(ch, vk); };
+    e.lostFront = [this] { logic.townKey(TownKey::Esc, seconds()); dirty = true; };   // the town's page goes, as by Esc
     return e;
 }
 
@@ -236,6 +239,20 @@ void App::act(const Action& a, double now) {
         case Action::OpenWhatsApp: if (openWhatsApp) openWhatsApp(); break;   // made up: there is no WhatsApp to open
         case Action::OpenClaude: if (openClaude) openClaude(); break;
         case Action::ModeChanged: lyrics = !lyrics, remember(); break;
+        case Action::TypeTown:   // the town's page has opened on a click: the keys come to the island
+            content.typed.clear();
+            askTowns(now);
+            if (!window.takeFront()) logic.townKey(TownKey::Esc, now);
+            break;
+        case Action::TakeTown:
+            if (content.typed.empty()) town.reset();   // its one row then: "Use Windows' location"
+            else if (a.request < content.towns.size()) town = content.towns[a.request].town;
+            useWeather(true);
+            break;
+        case Action::CloseTown:
+            window.giveFront();
+            if (weather) weather->search({});
+            break;
         case Action::Shuffle: if (spotify) spotify->shuffle(a.shuffle); else extras.shuffle = a.shuffle; break;
         case Action::Loop: if (spotify) spotify->loop(a.loop); else extras.loop = a.loop; break;
         // track is what the frame on screen was made from, so this is the song the "+" was shown for
@@ -331,6 +348,37 @@ void App::choose(Command command) {
     changed = dirty = true;
 }
 
+// What is typed is the app's, the marked row the logic's.
+void App::typeTown(wchar_t ch, int vk) {
+    if (!logic.typing()) return;
+    const double now = seconds();
+    std::wstring& typed = content.typed;
+    if (vk) logic.townKey(vk == VK_UP ? TownKey::Up : TownKey::Down, now);
+    else if (ch == L'\r') logic.townKey(TownKey::Enter, now);
+    else if (ch == 27) logic.townKey(TownKey::Esc, now);
+    else if (ch == L'\b' && !typed.empty()) {
+        typed.pop_back();
+        if (!typed.empty() && IS_HIGH_SURROGATE(typed.back())) typed.pop_back();
+        askTowns(now);
+    } else if (!std::iswcntrl(ch) && typed.size() < (IS_HIGH_SURROGATE(ch) ? 39u : 40u)) {
+        typed += ch;
+        if (!IS_HIGH_SURROGATE(ch)) askTowns(now);   // else its second half is on its way
+    }
+    dirty = true;
+}
+
+// From two letters on the towns are asked for, and what was there stays meanwhile. With nothing typed and a chosen town
+// there is the way back to Windows' place.
+void App::askTowns(double now) {
+    const bool ask = content.typed.size() >= 2;
+    if (weather) weather->search(ask ? content.typed : std::wstring());
+    if (!ask) {
+        content.towns.clear(), content.townsNote.clear();
+        if (content.typed.empty() && town) content.towns.push_back({ { 0, 0, L"Use Windows' location" }, {} });
+    }
+    logic.towns(static_cast<int>(content.towns.size()), ask, now);
+}
+
 // What the player and the sessions are now.
 void App::tell(double now) {
     changed = false;
@@ -340,6 +388,12 @@ void App::tell(double now) {
         if (texts && track.music != Music::None) texts->song(track.song, track.title, track.artist, track.album, track.dur);
     }
     refill(now);   // first: a new song's widest line, before the logic sizes anything for it
+    if (weather)
+        if (auto got = weather->found()) {   // for what is typed: a search for other letters drops it
+            content.townsNote = got->failed ? L"No connection" : got->towns.empty() ? L"No town of that name" : L"";
+            content.towns = std::move(got->towns);
+            logic.towns(static_cast<int>(content.towns.size()), false, now);
+        }
     if (apiKeys) {
         for (int i = 0; i < kSpotifyKey; ++i)   // the try of a key has ended
             if (const KeyLine came = apiKeys->came(i); came != KeyLine::None) {
@@ -649,8 +703,8 @@ void App::pick(Control item, double now) {
         startWithWindows(!content.menu.startup);
         content.menu.startup = startsWithWindows();
     } else if (item == Control::Weather) {
-        // on: Windows is asked first whether the place may be had, and its answer comes as kPlace
-        if (content.menu.weather || !askPlace) useWeather(!content.menu.weather);
+        // on: Windows is asked first whether the place may be had, and its answer comes as kPlace; a town needs none
+        if (content.menu.weather || !askPlace || town) useWeather(!content.menu.weather);
         else askPlace([to = window.input()](bool allowed) { PostMessageW(to, kPlace, allowed, 0); });
     } else if (item == Control::Pause) choose(Command::Pause);
     else if (item == Control::Quit) choose(Command::Quit);
@@ -659,7 +713,7 @@ void App::pick(Control item, double now) {
 
 void App::useWeather(bool on) {
     content.menu.weather = on;
-    if (weather) weather->use(on);
+    if (weather) weather->use(on, town);
     remember();
 }
 
@@ -673,7 +727,7 @@ void App::remember() {
         return out;
     };
     writer = std::jthread([to = folder, text = prefsText(content.menu.size, lyrics, winrt::to_string(monitor), written(talkKeys), written(askKeys),
-                                                         content.menu.weather)] {
+                                                         content.menu.weather, town)] {
         std::error_code ignored;
         std::filesystem::create_directories(to, ignored);
         spill(to / L"settings.txt", text);

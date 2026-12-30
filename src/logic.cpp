@@ -428,7 +428,8 @@ Logic::Box Logic::place() const { return {target_.pillL, Top, target_.pillR + ta
 
 void Logic::keys(bool ctrl, bool alt, double now) {
     advance(now);
-    if (!ctrl || alt || through_ || pressed_ == Control::Seek || !onShape()) return;  // with Alt it is AltGr
+    // with Alt it is AltGr, and so it is while the town's page takes letters, whichever is seen first
+    if (!ctrl || alt || through_ || typing_ || pressed_ == Control::Seek || !onShape()) return;
     from_ = place();
     if (target_.look == Look::Large)
         from_ = {std::min(from_.l, target_.left), Top, std::max(from_.r, target_.left + target_.w), Top + target_.h};
@@ -559,6 +560,44 @@ void Logic::moved(double now) {
     response_ = Back.response, damping_ = Back.damping, quick_ = false;
 }
 
+void Logic::takeTown(int row) {
+    actions_.push_back({ .kind = Action::TakeTown, .request = static_cast<unsigned>(row) });
+    closeTown();
+}
+
+void Logic::closeTown() {
+    if (!typing_) return;
+    typing_ = coming_ = enter_ = false;
+    actions_.push_back({Action::CloseTown});
+}
+
+void Logic::towns(int rows, bool coming, double now) {
+    advance(now);
+    if (!typing_) return;
+    rows_ = std::clamp(rows, 0, 3), coming_ = coming;
+    if (coming) enter_ = false;   // typed on since: that Enter was for other letters
+    else {
+        marked_ = 0;
+        if (std::exchange(enter_, false) && rows_) takeTown(0);
+    }
+    hover(now);
+    aim();
+    dirty_ = true;
+}
+
+void Logic::townKey(TownKey key, double now) {
+    advance(now);
+    if (!typing_) return;
+    if (key == TownKey::Esc) closeTown();
+    else if (key == TownKey::Enter) {
+        if (coming_) enter_ = true;   // the first one is taken as it comes
+        else if (marked_ < rows_) takeTown(marked_);
+    } else marked_ = std::clamp(marked_ + (key == TownKey::Down ? 1 : -1), 0, std::max(rows_ - 1, 0));
+    hover(now);
+    aim();
+    dirty_ = true;
+}
+
 void Logic::pauseIsland(bool on, double now) {
     advance(now);
     off_ = on;
@@ -633,6 +672,8 @@ void Logic::pointer(float x, float y, double now, bool real) {
     // Allow and Deny: a click needs a hardware move onto the button, half a second or more after it came to rest. A report
     // from elsewhere (a program's) of the pointer on something else takes that away.
     const Control on = controlAt(x, y);
+    // a move onto a row of the town's page marks it
+    if (moved && on >= Control::Town0 && on <= Control::Town2) marked_ = static_cast<int>(on) - static_cast<int>(Control::Town0);
     if (real && (x != realX_ || y != realY_) && t_ >= restedAt_ + .5) over_ = on;
     else if (on != over_) over_ = Control::None;
     if (real) realX_ = x, realY_ = y;
@@ -805,8 +846,17 @@ Control Logic::controlAt(double x, double y) const {
         }
     }
     if (t.front == Front::None && layer(Td).opacity > Seen) {
-        for (int i = 0; i < 4; ++i)
-            if (std::hypot(cx - todayX(i), cy - todayY(later())) <= 24) return todayButton(i, picking_);
+        const auto on = [&](const MenuBox& b) { return cx >= b.x && cx < b.x + b.w && cy >= b.y && cy < b.y + b.h; };
+        if (typing_) {   // the town's page: its rows, and its field, which is Town as the name that opened it
+            for (int i = 0; i < rows_; ++i)
+                if (on(townRow(i))) return static_cast<Control>(static_cast<int>(Control::Town0) + i);
+            if (on(kTownField)) return Control::Town;
+        } else {
+            for (int i = 0; i < 4; ++i)
+                if (std::hypot(cx - todayX(i), cy - todayY(later())) <= 24) return todayButton(i, picking_);
+            // the town's name, from where it begins, on the date's line
+            if (metrics_.townX > 0 && cx >= metrics_.townX && cx < 388 && cy >= 62 && cy < 88) return Control::Town;
+        }
     }
     if (t.front == Front::Note && layer(Nl).opacity > Seen) {
         const bool call = t.note == NoteKind::Call;
@@ -925,6 +975,15 @@ void Logic::act(Control c) {
         case Control::ClaudeApp: ask(Action::OpenClaude), closeCard(); break;
         case Control::ChatApp: ask(Action::OpenWhatsApp), waiting_ = false, closeCard(); break;   // as its circle
         case Control::TimerPick: picking_ = true, askedUntil_ = t_ + .5; break;   // a double click's second half starts none
+        case Control::Town:   // the name opens the page; on it, the field does nothing
+            if (typing_) break;
+            typing_ = true, coming_ = enter_ = false, marked_ = rows_ = 0, leaveDue_ = Never;
+            askedUntil_ = t_ + .5;   // a double click's second half takes no row and does not close it
+            ask(Action::TypeTown);
+            break;
+        case Control::Town0: case Control::Town1: case Control::Town2:
+            if (t_ >= askedUntil_) takeTown(static_cast<int>(c) - static_cast<int>(Control::Town0));
+            break;
         case Control::Mode:
             lyrics_ = !lyrics_, ask(Action::ModeChanged);
             break;
@@ -996,9 +1055,11 @@ void Logic::act(Control c) {
                 else if (help_.state == Helping::Showing) ask(Action::HelpStop);
                 break;
             }
-            // the empty island's pill opens "Today", and on that card only its buttons do anything
+            // the empty island's pill opens "Today", and on that card only its buttons do anything; a click beside what the
+            // town's page has closes that
             if (target_.front == Front::None) {
                 if (target_.look == Look::Slim) openUp();
+                else if (t_ >= askedUntil_) closeTown();
                 break;
             }
             // a running call's pill opens its card; the card, a connecting pill and an ended one do nothing
@@ -1183,7 +1244,8 @@ void Logic::hover(double now) {
     } else {
         restDue_ = Never;
         // a held time bar keeps the card open wherever the mouse is
-        if (hovering_ && !stay_ && pressed_ != Control::Seek && leaveDue_ == Never) leaveDue_ = now + .3;
+        // nor does the town's page close as the mouse goes: it is typed on
+        if (hovering_ && !stay_ && !typing_ && pressed_ != Control::Seek && leaveDue_ == Never) leaveDue_ = now + .3;
     }
     if (!hovering_) turn(now);  // for a button held on after the mouse had left
 }
@@ -1447,6 +1509,8 @@ void Logic::aim() {
              : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && (t.front != Front::None || today) ? Look::Large
              : t.front == Front::Chat && !words_.empty() && chatUntil_ != 0 ? Look::Large : hovering_ || !onlyTheLine() ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
+    // whatever takes the card from "Today" closes the town's page
+    if (typing_ && !(t.look == Look::Large && t.front == Front::None)) closeTown();
     // another card: what closes later is not "Today", nor the message's
     if (t.look == Look::Large && t.front != Front::None) today_ = false;
     if (t.look == Look::Large) reading_ = t.front == Front::Chat;   // also one that came by itself
@@ -1526,7 +1590,7 @@ void Logic::aim() {
               : t.front == Front::Note ? kNoteCard
               : t.front == Front::Claude ? metrics_.claudeLarge
               : t.front == Front::Chat ? messageHeight(metrics_.chatLines, metrics_.chatBubbles)
-              : t.front == Front::None ? todayHeight(later()) : 200.5 + (t.lyr ? 50 : 0);
+              : t.front == Front::None ? todayHeight(later(), typing_) : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
         t.y = Top;
     }
@@ -1912,6 +1976,8 @@ const Frame& Logic::step(double now) {
     f.soon = soon();
     f.later = later();
     f.picking = picking_;
+    f.typing = typing_;
+    f.marked = marked_;
     f.shared = layer(Mu);
     f.circleCover = static_cast<float>(std::min(1.0, ramp_[Ci] / (reduced_ ? Reduced : Rates[Ci]).full));
     f.circleSign = static_cast<float>(std::min(1.0, ramp_[Cw] / (reduced_ ? Reduced : Rates[Cw]).full));

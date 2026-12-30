@@ -69,7 +69,7 @@ It takes about a minute, is done at `Finished generating code`, and the program 
 
 **Make it yours:** right-click the island for its size, the monitor, a timer and **Start with Windows**.
 
-**The weather:** right-click the island, **Weather**. If Windows asks whether the island may use your location, say yes: that is how it knows which weather is yours. Only the rough place, to about 10 km, goes to the weather service [Open-Meteo](https://open-meteo.com/) and to [BigDataCloud](https://www.bigdatacloud.com/), which knows the town's name, without your name or an account. With nothing else running, the island then shows it beside the time, and the card says which town it is for. That can be the next town, because the place is rounded.
+**The weather:** right-click the island, **Weather**. If Windows asks whether the island may use your location, say yes: that is how it knows which weather is yours. Only the rough place, to about 10 km, goes to the weather service [Open-Meteo](https://open-meteo.com/) and to [BigDataCloud](https://www.bigdatacloud.com/), which knows the town's name, without your name or an account. With nothing else running, the island then shows it beside the time, and the card says which town it is for. That can be the next town, because the place is rounded. **Wrong town?** Windows finds a PC by the Wi-Fi around it and can be far off. Click the town's name on the card, type yours and press <kbd>Enter</kbd>.
 
 > Only curious? `island.exe --demo` plays made-up songs and Claude sessions, without Spotify. Quit the other one first: there is only ever one island.
 
@@ -237,6 +237,7 @@ If you build it yourself: quit the island, `git pull`, then `.\build.cmd`.
 | `cannot open file 'build\island.exe'` while building | The island is still running: right-click, **Quit** |
 | Only the thin line | It was scrolled away: move the mouse to the line and scroll down. In full screen it stays a line on purpose |
 | It does not show the song that plays | The island hears the Spotify **app**, not the web player |
+| The weather is for the wrong town | Click the town's name on the card, type yours, <kbd>Enter</kbd> |
 | No weather | Windows' **Settings**, **Privacy & security**, **Location**: switch it on, for desktop apps too. Then right-click the island, **Weather** |
 | A song without lyrics | [LRCLIB](https://lrclib.net) has no timed lyrics for it. The wave stays |
 | Claude works and the island says nothing | The add-on counts from the next **new** session on. Is `%USERPROFILE%\.claude\skills\dynamic-island` there? |

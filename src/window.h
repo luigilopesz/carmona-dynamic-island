@@ -35,6 +35,9 @@ struct Events {
     // The monitors as last listed: how many, four at most, and which one the island is on, from the left, from 0 (-1:
     // none of the four). Also once from the constructor.
     std::function<void(int count, int at)> screens;
+    // only while the input window has the keys (takeFront): a WM_CHAR, or else up or down (vk)
+    std::function<void(wchar_t ch, int vk)> key;
+    std::function<void()> lostFront;                             // another window has the front now
 };
 
 class Window {
@@ -60,6 +63,10 @@ public:
     // on: the island fades to 20 % (0.12 s) and the mouse goes to the window below
     void seeThrough(bool on);
     void raise();                  // back over the other windows, those that lie over the others too
+    // The input window comes to the front and has the keys, and the window that was there is remembered. Only after a
+    // click on the island: else Windows does not allow it. false: it did not.
+    bool takeFront();
+    void giveFront();              // back to that one, unless another window has the front by now
 private:
     struct Impl;
     std::unique_ptr<Impl> d;

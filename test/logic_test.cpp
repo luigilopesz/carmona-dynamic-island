@@ -10181,6 +10181,99 @@ void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
     NEAR(t.f.h, 190, .01);
 }
 
+// The town's name, where the renderer says it begins, up to 388 from the card's left edge, on the date's line: a click
+// opens its page, whose rows are 40 high from 76
+const float TownX = 130, TownY = 11.3f + 75;
+float townRowY(int i) { return 11.3f + 96 + 40 * i; }
+Sim townCard() {
+    return today([](Sim& s) {
+        Metrics m;
+        m.townX = 300;
+        s.logic.metrics(m);
+    });
+}
+Sim townPage() {
+    Sim s = townCard();
+    s.click(TownX, TownY);
+    s.wait(1);
+    return s;
+}
+std::vector<Action> key(Sim& s, TownKey k) {
+    s.logic.townKey(k, s.t);
+    s.f = s.logic.step(s.t);
+    return s.logic.actions();
+}
+bool took(const std::vector<Action>& a, unsigned row) {
+    return a.size() == 2 && a[0].kind == Action::TakeTown && a[0].request == row && a[1].kind == Action::CloseTown;
+}
+
+void a_click_on_the_towns_name_opens_its_page() {
+    Sim s = townCard();
+    s.point(TownX, TownY);
+    s.wait(.3);
+    CHECK(s.f.lit == Control::Town);
+    CHECK(one(s.click(TownX, TownY), Action::TypeTown));   // the front, asked for once
+    s.wait(1);
+    CHECK(isToday(s.f) && s.f.typing);
+    NEAR(s.f.h, 210, .01);
+    NEAR(s.f.w, 408, .01);
+    s.point(0, 300);   // and it stays without the mouse
+    s.wait(3);
+    CHECK(isToday(s.f) && s.f.typing && s.logic.actions().empty());
+    s.point(0, 100);   // Ctrl does not make it see-through: AltGr is Ctrl and Alt
+    s.keys(true);
+    CHECK(!s.logic.seeThrough() && s.f.typing);
+
+    Sim n = today();   // no weather, no button
+    CHECK(n.click(TownX, TownY).empty());
+    n.wait(1);
+    CHECK(!n.f.typing);
+}
+
+void enter_and_a_click_take_a_row_of_the_towns_page() {
+    Sim s = townPage();
+    s.logic.towns(3, false, s.t);
+    CHECK(key(s, TownKey::Down).empty() && s.f.marked == 1);
+    CHECK(key(s, TownKey::Down).empty() && key(s, TownKey::Down).empty() && s.f.marked == 2);
+    CHECK(key(s, TownKey::Up).empty() && s.f.marked == 1);
+    CHECK(took(key(s, TownKey::Enter), 1));
+    s.wait(1);
+    CHECK(isToday(s.f) && !s.f.typing);
+    NEAR(s.f.h, 190, .01);
+
+    Sim m = townPage();   // the mouse marks a row, and its click takes it
+    m.logic.towns(3, false, m.t);
+    m.point(0, townRowY(2));
+    CHECK(m.f.marked == 2);
+    CHECK(took(m.click(0, townRowY(2)), 2));
+
+    Sim q = townPage();   // Enter before the answer is there: the first is taken as it comes
+    q.logic.towns(0, true, q.t);
+    CHECK(key(q, TownKey::Enter).empty() && q.f.typing);
+    q.logic.towns(2, false, q.t);
+    CHECK(took(q.logic.actions(), 0));
+}
+
+void esc_a_lost_front_and_a_call_close_the_towns_page_with_nothing_changed() {
+    Sim s = townPage();   // the app tells both as Esc
+    s.logic.towns(3, false, s.t);
+    CHECK(one(key(s, TownKey::Esc), Action::CloseTown));
+    s.wait(1);
+    CHECK(isToday(s.f) && !s.f.typing);
+    CHECK(key(s, TownKey::Esc).empty());   // and nothing once it is shut
+
+    Sim e = townPage();   // so does a click on the card beside its field and rows
+    CHECK(e.click(0, 11.3f + 195).size() == 1 && !e.f.typing);
+
+    Sim c = townPage();
+    Call ring;
+    ring.id = 1;
+    c.logic.call(ring, c.t);
+    c.wait(1);
+    CHECK(c.f.front == Front::Note && c.f.note == NoteKind::Call && !c.logic.typing());
+    CHECK(one(c.logic.actions(), Action::CloseTown));
+}
+
 void the_times_pill_opens_under_a_resting_mouse_and_not_as_it_comes_under_one() {
     Sim s;
     s.to(2);
@@ -10884,6 +10977,9 @@ int main() {
     RUN(a_click_on_the_empty_pill_opens_today);
     RUN(each_button_of_today_asks_for_its_thing_and_closes_it);
     RUN(todays_timer_has_the_four_minutes_as_a_second_step);
+    RUN(a_click_on_the_towns_name_opens_its_page);
+    RUN(enter_and_a_click_take_a_row_of_the_towns_page);
+    RUN(esc_a_lost_front_and_a_call_close_the_towns_page_with_nothing_changed);
     RUN(the_times_pill_opens_under_a_resting_mouse_and_not_as_it_comes_under_one);
     RUN(todays_whatsapp_button_opens_it_and_nothing_waits);
     RUN(a_message_with_words_is_a_card_over_a_song_that_goes_by_itself_after_its_reading_time);

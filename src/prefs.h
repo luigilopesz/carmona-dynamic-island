@@ -1,15 +1,19 @@
 // What is remembered from one run to the next: <folder>\settings.txt, a line each. Missing or rubbish: 100 %, wave,
 // Windows' main monitor, no talk key, no assistant key and no weather. The third line, the chosen monitor's name, is there
 // once one was chosen; it is empty where only a later one is: the dictation's talk key, its virtual keys with spaces
-// between, in the fifth the assistant's likewise, and in the sixth "weather" while that is on.
+// between, in the fifth the assistant's likewise, and in the sixth "weather" while that is on. A chosen town follows that
+// word: its latitude and longitude in hundredths of a degree, then its name, as in "weather 5568 1257 Copenhagen".
 #pragma once
 #include "files.h"
+#include "weather.h"   // Town
 #include <winrt/base.h>
+#include <algorithm>
 #include <charconv>
+#include <cwctype>
 #include <string>
 #include <vector>
 
-struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys, askKeys; bool weather = false; };
+struct Prefs { int size = 100; bool lyrics = false; std::wstring monitor; std::vector<int> keys, askKeys; bool weather = false; std::optional<Town> town; };
 
 inline Prefs readPrefs(const std::filesystem::path& folder) {
     Prefs p;
@@ -39,7 +43,23 @@ inline Prefs readPrefs(const std::filesystem::path& folder) {
     };
     p.keys = read(line());
     p.askKeys = read(line());
-    p.weather = line() == "weather";
+    const std::string_view sky = line();
+    p.weather = sky == "weather" || sky.starts_with("weather ");
+    if (sky.starts_with("weather ")) {   // a town's place and name; anything else: none
+        std::string_view tail = sky.substr(8);
+        const auto number = [&tail](int most) -> std::optional<int> {   // and the space after it
+            int n = 0;
+            const char* const last = tail.data() + tail.size();
+            const auto [end, error] = std::from_chars(tail.data(), last, n);
+            if (error != std::errc() || n < -most || n > most || end == last || *end != ' ') return {};
+            tail.remove_prefix(end + 1 - tail.data());
+            return n;
+        };
+        const auto latitude = number(9000), longitude = number(18000);
+        const std::wstring name(winrt::to_hstring(tail));
+        if (latitude && longitude && !name.empty() && name.size() <= 80 && std::none_of(name.begin(), name.end(), std::iswcntrl))
+            p.town = Town{ *latitude, *longitude, name };
+    }
     for (const int percent : { 80, 90, 110 })
         if (size == std::to_string(percent)) p.size = percent;
     p.lyrics = look == "lyrics";
@@ -49,11 +69,16 @@ inline Prefs readPrefs(const std::filesystem::path& folder) {
 }
 
 // The file as it is written. A line that says nothing is there only where a later one does: never chosen, two lines.
-inline std::string prefsText(int size, bool lyrics, const std::string& monitor, const std::string& keys, const std::string& askKeys, bool weather) {
+inline std::string prefsText(int size, bool lyrics, const std::string& monitor, const std::string& keys, const std::string& askKeys, bool weather,
+                             const std::optional<Town>& town = {}) {
     std::string out = std::to_string(size) + (lyrics ? "\r\nlyrics\r\n" : "\r\nwave\r\n");
     if (!monitor.empty() || !keys.empty() || !askKeys.empty() || weather) out += monitor + "\r\n";
     if (!keys.empty() || !askKeys.empty() || weather) out += keys + "\r\n";
     if (!askKeys.empty() || weather) out += askKeys + "\r\n";
-    if (weather) out += "weather\r\n";
+    if (weather) {
+        out += "weather";
+        if (town) out += ' ' + std::to_string(town->latitude) + ' ' + std::to_string(town->longitude) + ' ' + winrt::to_string(town->name);
+        out += "\r\n";
+    }
     return out;
 }

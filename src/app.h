@@ -105,6 +105,7 @@ struct App {
     DWORD scrollDirection = 0;       // the touchpad's setting, as read when the running turn began
     bool lyrics = false;             // the wave/lyrics choice: the logic only says that it was changed
     std::wstring monitor;            // the chosen monitor's name; empty: never chosen
+    std::optional<Town> town;        // the weather's chosen one; none: where Windows says the PC is
     std::vector<int> talkKeys;       // the dictation's talk key as settings.txt has it
     std::vector<int> askKeys;        // and the assistant's
     Dictating dictating = Dictating::No;   // as last told
@@ -160,6 +161,8 @@ private:
     void frame(double now);
     bool refillEmpty();
     void useWeather(bool on);
+    void typeTown(wchar_t ch, int vk);   // a key on the town's page
+    void askTowns(double now);           // what stands under its field for what is typed
     void rightClick(int x, int y);
     void pick(Control item, double now);
     void remember();

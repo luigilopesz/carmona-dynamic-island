@@ -7,7 +7,8 @@
 
 struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeChanged, Shuffle, Loop, Save, Menu, Seek, OpenWhatsApp,
     Ring, OpenShot, DragShot, ShotGone, OpenMeeting, Allow, Deny, Move, Accept, Decline, HangUp, Mute, ShowCall,
-    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys, OpenClaude } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
+    Finish, ChooseKey, StopChoosing, HelpOk, HelpStop, ChooseAskKey, StopChoosingAsk, GetKey, PasteKey, RemoveKey, CheckUpdate, Connect, TryKeys, OpenClaude,
+    TypeTown, TakeTown, CloseTown } kind; std::string session; Control item = Control::None; double at = 0; bool shuffle = false; Repeat loop = Repeat::Off; unsigned request = 0; };
 // at: where Seek goes, seconds; shuffle, loop: what those two ask for; session: of OpenSession, Allow and Deny, and of
 // OpenMeeting the meeting's id; request: the one Allow or Deny was clicked for, or the call's id for Accept, Decline,
 // HangUp, Mute (the other way round than it is) and ShowCall (WhatsApp's window comes back, to the front)
@@ -16,12 +17,17 @@ struct Action { enum Kind { Toggle, Next, Prev, OpenSession, OpenSpotify, ModeCh
 // time is. ChooseAskKey, StopChoosingAsk: the menu's "Assistant key".
 // GetKey, PasteKey, RemoveKey, Connect: a button of the API keys page; request: which of its four. TryKeys: that page
 // has opened.
+// TypeTown: the town's page of "Today" has opened, and the keys are wanted. TakeTown: its row request was taken.
+// CloseTown: it has closed, whether one was taken or not.
 // Move: another monitor was chosen (a Menu action, earlier) and the island is only its line now: put it there, then
 // call moved().
 
 // The hand's way from a wheel's delta, up above 0. A touchpad's page follows the fingers, so
 // its delta is turned round, unless the owner has set "Down motion scrolls down": ScrollDirection, 0 or missing: follows.
 constexpr int handWay(int delta, bool touchpad, unsigned long scrollDirection) { return touchpad && !scrollDirection ? -delta : delta; }
+
+// What the town's page takes of the keys besides what is typed. Esc: also where the keys are gone.
+enum class TownKey { Up, Down, Enter, Esc };
 
 class Logic {
 public:
@@ -93,6 +99,11 @@ public:
     // The monitors, told when they change: how many the menu offers and which one the island is on, as in MenuText.
     void screens(int count, int at, double now);
     void moved(double now);                                   // after Move: it comes out of the line
+    // The town's page, told as what is typed or found there changes. rows: how many there are to take; coming: the
+    // answer to what is typed now is still to come.
+    void towns(int rows, bool coming, double now);
+    void townKey(TownKey key, double now);
+    bool typing() const { return typing_; }                   // the page is open
     // What lies at the i-th entry of the menu's API keys page (None, Saved, Works; of a sign-in Browser, Failed, Ended), or
     // that it is being tried
     // (Checking), for the calendar's entry also Browser, Failed and Ended, or what became of a Paste there (Copy, Refused,
@@ -181,6 +192,9 @@ private:
     std::string pressedOn_;                   // the conversation a click on the held button would have opened then
     // The open card is the empty island's "Today", and on it Timer was picked: both as the next opening forgets them
     bool today_ = false, picking_ = false;
+    // The town's page is open on it: the marked row, how many there are, whether an answer is coming, and Enter waiting
+    bool typing_ = false, coming_ = false, enter_ = false;
+    int marked_ = 0, rows_ = 0;
     bool reading_ = false;                    // the card that was opened is the message's
     Control lit_ = Control::None;             // the button the mouse is on
     double circleAt_ = Never;                 // the middle of the circle the mouse got onto, until it has left that spot
@@ -342,6 +356,8 @@ private:
     KeysPage page() const;                    // the API keys page as it is shown
     void forgetSaid();                        // as the menu closes: the API keys page's lines, the update row's end
     void stopChoosing(Control but = Control::None);   // by another click, or as the menu closes: the other row's key, or both
+    void takeTown(int row);                   // of the town's page: that row, and the page closes
+    void closeTown();                         // the town's page, if it is open
     void fire(double now);
     double due() const;
     void act(Control c);

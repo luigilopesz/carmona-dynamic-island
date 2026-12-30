@@ -27,6 +27,8 @@ enum class Control { None, Mode, Toggle, Next, Prev, Circle, Open, Row0, Row1, R
     HelpStop, HelpOk,     // the assistant's: of its card that asks, and also on its pill: OK where it asks, Stop where it looks or works
     // of the empty island's card: its round buttons (Spotify is the third, above)
     ChatApp, TimerPick, ClaudeApp,
+    // and its town's name, and the three rows of the page that a click on it brings
+    Town, Town0, Town1, Town2,
     // the right-click menu's, kept together: the four sizes, the timer's four, the monitors' four, its eight rows, and
     // from Demo on the made-up player's choices
     Size80, Size90, Size100, Size110, Timer5, Timer10, Timer25, Timer60, Screen1, Screen2, Screen3, Screen4, Pause, Startup, Weather, Key, AskKey, ApiKeys, CheckUpdates, Quit, Demo, DemoEnd = Demo + 10,   // Key: the dictation's, AskKey: the assistant's
@@ -147,7 +149,10 @@ inline MenuBox helpBox(Control c, int lines) { return { c == Control::HelpOk ? 2
 // The card of the empty island, "Today": the next meeting's row is there only where one is still to come today, and without
 // it the card and its round buttons are 36 lower. Four buttons, their middles evenly from 64 to 344; Timer's four minutes,
 // once it is picked, are in the same places.
-inline float todayHeight(bool later) { return later ? 226.f : 190.f; }
+inline float todayHeight(bool later, bool typing = false) { return typing ? 210.f : later ? 226.f : 190.f; }
+// The town's page on that card: the field with what is typed, and under it three rows of 40
+constexpr MenuBox kTownField{ 27, 24, 354, 40 };
+inline MenuBox townRow(int i) { return { 27, 76.f + 40 * i, 354, 40 }; }
 inline float todayX(int i) { return 64 + 280 / 3.f * i; }
 inline float todayY(bool later) { return later ? 159.f : 123.f; }
 // What its i-th button is: Spotify, WhatsApp, Timer and Claude; or once Timer is picked the four minutes
@@ -175,6 +180,14 @@ struct Layer { float opacity = 0, blur = 0; };
 
 // The battery, for the charger's note and the low one's.
 struct Power { int percent = -1; bool plugged = false, saver = false; };   // percent below 0: not known
+// A town somebody chose, which goes before Windows' place: its middle, in hundredths of a degree, and what it is called.
+struct Town {
+    int latitude, longitude;
+    std::wstring name;
+    bool operator==(const Town&) const = default;
+};
+// One the search found, and what is said behind its name: its region and country.
+struct Found { Town town; std::wstring where; };
 // The weather where the PC is (weather.h), as the empty island shows it: whole degrees and WMO's code.
 struct Sky {
     int degrees = 0, code = 0;
@@ -295,6 +308,9 @@ struct Content {
     // English ("Mon 28 Dec", "Monday, 28 December"), the next meeting's start, and the weather where there is one
     std::wstring time, day, date, meetingAt;
     std::optional<Sky> sky;
+    // The town's page of that card: what was typed, the rows under it, and what is said where there are none
+    std::wstring typed, townsNote;
+    std::vector<Found> towns;
 };
 
 // What the renderer measured, fed back to the logic whenever Content changes.
@@ -303,7 +319,8 @@ struct Content {
 // soonSlim: how wide the empty island's pill is where it says the next meeting
 struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
                  int helpLines = 1; float helpSlim = 193, meetingSlim = 193, soonSlim = 193;
-                 int chatLines = 1, chatBubbles = 1; };   // the messages' bubbles on their card, and the lines of all, 1 to 4 each
+                 int chatLines = 1, chatBubbles = 1;   // the messages' bubbles on their card, and the lines of all, 1 to 4 each
+                 float townX = 0; };   // where the town's name begins on "Today"; 0: no weather, so no button
 
 // Everything that moves, for one frame.
 struct Frame {
@@ -357,6 +374,8 @@ struct Frame {
     // the card has its row; picking: the card's four buttons are the timer's four
     Layer today;
     bool soon = false, later = false, picking = false;
+    bool typing = false;                          // it shows the town's page
+    int marked = 0;                               // and this row of it is marked
     Layer largeChat;                              // the message's card
     bool chatOld = false;                         // a minute after its message: it says when, not "now"
 };

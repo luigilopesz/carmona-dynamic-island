@@ -21,7 +21,8 @@ Only if you switch on **Weather** in the right-click menu:
 
 - **What it asks Windows for:** where your PC is, at the start, when it wakes up, and every 6 hours.
 - **What leaves your PC:** that place, rounded to about 10 km, every 30 minutes, to the weather service [Open-Meteo](https://open-meteo.com/en/terms). The same rounded place goes to [BigDataCloud](https://www.bigdatacloud.com/docs/article/fair-use-policy-for-free-client-side-reverse-geocoding-api), which answers with the town's name for the card: once when the island starts, and again only if the place has changed or no answer came. Your name, an account or a key goes to neither. As with every request on the internet, both see your internet address. BigDataCloud [says](https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api) it is free because it uses that pair, internet address and place, to improve its own way of telling a place from an internet address, and that it links neither to a person.
-- **What is kept:** nothing. The place, its name and the weather are only ever in memory.
+- **If you type a town yourself** (a click on the town's name on the card): the letters you type go to Open-Meteo, which looks the town up. From then on Windows is not asked where you are, BigDataCloud is not asked at all, and Open-Meteo gets the middle of that town.
+- **What is kept:** a town you typed, in `settings.txt` in `.dynamic-island` in your user folder, until you choose **Use Windows' location**. Nothing else: the place Windows gives, its name and the weather are only ever in memory.
 - **How to end it:** click **Weather** again. You can also take the permission back in Windows' **Settings**, **Privacy & security**, **Location**.
 
 ## Everything else

@@ -412,7 +412,9 @@ struct Renderer::Impl {
     int faceUp = 0;
     Group tc;
     Img todayHead, todayNext, todayWords;   // time, date and weather; the meeting's row; what is under the discs
-    Button today[4];
+    Button today[4], townName;              // townName: the weather's town under the degrees, a button too
+    Img townPage;                           // in place of all of it, while a town is typed
+    std::wstring townKey;
     std::wstring headKey, nextKey, discKey;
     // a dictation's wave, white bars mirrored about the middle one: in the pill, and five of them on the circle
     Group vw;
@@ -963,6 +965,8 @@ struct Renderer::Impl {
         for (Face& a : faces) a.left = img(sn.content), a.right = img(sn.content);
         todayHead = img(tc.content), todayNext = img(tc.content), todayWords = img(tc.content);
         for (int i = 0; i < 4; i++) button(today[i], todayButton(i, false), tc.content), today[i].round = true;
+        button(townName, C::Town, tc.content);
+        townPage = img(tc.content);
         button(glyph, C::Circle, circle.content);
         for (int g = 0; g < 2; g++) orbit[g] = img(glyph.pic[g].v);
         button(badge, C::Circle, circle.content);
@@ -1671,10 +1675,57 @@ struct Renderer::Impl {
                 else p->v.Opacity(i == faceUp ? 1.f : 0.f);
             }
     }
+    // The weather's town, or where it has no name what a click there does; it ends where the degrees do and keeps 16 off
+    // the date
+    static std::wstring townWord(const Content& k) { return k.sky->town.empty() ? L"Set town" : oneLine(k.sky->town); }
+    float townX(const Content& k) { return std::max(27 + textWidth(k.date, ask) + 16, 381 - textWidth(townWord(k), ask)); }
+
+    // The town's page: the field with what is typed, its end seen, and under it the rows, or what is said instead
+    void townCard(const Frame& f, const Content& k) {
+        std::wstring key = std::to_wstring(f.marked) + L"|" + k.typed + L"|" + k.townsNote;
+        for (const Found& a : k.towns) key += L"|" + a.town.name + L"|" + a.where;
+        if (key == townKey) return;
+        townKey = key;
+        put(townPage, 0, 0, kLW, todayHeight(false, true), [&](ID2D1DeviceContext* dc) {
+            const auto ground = [&](const MenuBox& b, float r) {
+                dc->FillRoundedRectangle({ { b.x, b.y, b.x + b.w, b.y + b.h }, r, r }, solid(dc, 0x1c1c1e).get());
+            };
+            const float down = .364f * name.size, from = 43;   // a baseline under a row's middle
+            ground(kTownField, 20);
+            const float line = kTownField.y + 20 + down, end = kTownField.x + kTownField.w - 16;
+            float caret = from - 3;
+            if (k.typed.empty()) html(dc, L"Type your town", name, from, line, 0x8e8e93);
+            else {
+                const float w = textWidth(k.typed, name), x = std::min(from, end - w);
+                dc->PushAxisAlignedClip({ from, kTownField.y, end, kTownField.y + kTownField.h }, D2D1_ANTIALIAS_MODE_ALIASED);
+                html(dc, k.typed, name, x, line, 0xffffff);
+                dc->PopAxisAlignedClip();
+                caret = x + w + 1;
+            }
+            dc->FillRectangle({ caret, kTownField.y + 10, caret + 2, kTownField.y + 30 }, solid(dc, kBlue).get());
+            if (k.towns.empty()) return html(dc, k.townsNote, name, from, townRow(0).y + 20 + down, 0x808080);
+            for (int i = 0; i < std::min<int>(3, (int)k.towns.size()); ++i) {
+                const MenuBox b = townRow(i);
+                if (i == f.marked) ground(b, 12);
+                const Found& a = k.towns[i];
+                const std::wstring named = oneLine(a.town.name);
+                const float base = row_(dc, b.y + 20 + down, -.15f), right = b.x + b.w, after = from + textWidth(named, name) + 8;
+                fading(dc, named, name, from, base, right);
+                if (!a.where.empty() && after < right) fading(dc, oneLine(a.where), ask, after, base, right, 0x808080);
+            }
+        });
+    }
+
     // Time, date and weather; the next meeting's row, where there is one today; three round buttons and what they are, or
-    // Timer's four.
+    // Timer's four. Or in place of all that the town's page.
     void todayCard(const Frame& f, const Content& k) {
-        if (f.look != Look::Large) return;   // on its way out it keeps what it says
+        if (f.look != Look::Large || f.front != Front::None) return;   // on its way out it keeps what it says
+        townPage.v.IsVisible(f.typing);
+        todayHead.v.IsVisible(!f.typing), todayWords.v.IsVisible(!f.typing), todayNext.v.IsVisible(!f.typing && f.later);
+        for (Button& b : today) b.node.IsVisible(!f.typing);
+        townName.node.IsVisible(!f.typing && k.sky.has_value());
+        if (f.typing) return townCard(f, k);
+        forget(townPage), townKey.clear();
         const float right = 381;   // where the weather and the meeting's start end
         if (const std::wstring key = k.time + L"|" + k.date + L"|" + skyKey(k) + (k.sky ? L"|" + k.sky->town : L""); key != headKey) {
             headKey = key;
@@ -1688,14 +1739,16 @@ struct Renderer::Impl {
                 const float at = right - textWidth(n, degrees), mid = line - .364f * huge.size;
                 svg(dc, at - 9 - 40, mid - 20, 40, 40, "24 24", skySign(*k.sky));
                 html(dc, n, degrees, at, mid + .364f * degrees.size, 0xffffff);
-                // the place's name under them, on the date's line: it ends where they do, and keeps 16 off the date
-                if (k.sky->town.empty()) return;
-                const std::wstring town = oneLine(k.sky->town);
-                const float w = textWidth(town, ask), least = 27 + textWidth(k.date, ask) + 16, x = std::max(least, right - w);
-                fading(dc, town, ask, x, row_(dc, 78.3f, -.15f), w > right - least ? right : x + w + 16, 0x808080);
             });
+            if (k.sky) {   // the place's name under them, on the date's line
+                const float x = townX(k);
+                fixed(townName, { x, 62, 388 - x, 26 }, [&](ID2D1DeviceContext* dc) {
+                    const std::wstring town = townWord(k);
+                    const float w = textWidth(town, ask);
+                    fading(dc, town, ask, x, row_(dc, 78.3f, -.15f), x + w > right + .5f ? right : x + w + 16, 0x808080);
+                });
+            }
         }
-        todayNext.v.IsVisible(f.later);
         if (const std::wstring key = k.meeting + L"|" + k.meetingAt; f.later && key != nextKey) {
             nextKey = key;
             put(todayNext, 0, 96, kLW, 26, [&](ID2D1DeviceContext* dc) {
@@ -2539,7 +2592,7 @@ struct Renderer::Impl {
         if (dirty) {
             timesKey.clear();
             markKey.clear(), cardKey.clear(), signKey.clear(), saidKey.clear(), askedKey.clear();
-            headKey.clear(), nextKey.clear(), discKey.clear(), messageKey.clear();
+            headKey.clear(), nextKey.clear(), discKey.clear(), messageKey.clear(), townKey.clear();
             for (Face& a : faces) a.key.clear();
             menuDrawn = callDrawn = markDrawn = -1;
             haveShape = false;
@@ -2621,7 +2674,7 @@ struct Renderer::Impl {
         if (f.largeHelp.opacity > .01f) helpLargeCard(f, k);   // first: it says how high the card is
         large(hl, f.largeHelp, helpCardH);
         for (int i = 0; i < 4; i++) today[i].is = todayButton(i, f.picking);
-        large(tc, f.today, todayHeight(f.later));
+        large(tc, f.today, todayHeight(f.later, f.typing));
         if (f.today.opacity > .01f) todayCard(f, k);
         if (f.largeChat.opacity > .01f) messageCard(f, k);   // first: it says how high the card is
         else if (k.words.empty()) forget(message), messageKey.clear();   // no message: no picture of one is held
@@ -2859,6 +2912,7 @@ Metrics Renderer::measure(const Content& c) {
         m.claudeLimit = limited(top, c.limits);
         m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.buttons(), m.claudeLimit);
     }
+    if (c.sky) m.townX = d->townX(c);
     if (!c.words.empty()) {
         m.chatLines = m.chatBubbles = 0;
         for (const auto& [one, all] : d->spokenBubbles(c.words)) m.chatLines += std::clamp(all, 1, 4), ++m.chatBubbles;

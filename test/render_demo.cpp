@@ -4370,6 +4370,8 @@ static int todaySheet(const wchar_t* path) {
         const wchar_t *time = L"14:32", *day = L"Mon 28 Dec", *date = L"Monday, 28 December";
         int waits = 0;                        // what is on the circle beside the pill: 1 WhatsApp's, 2 a paused song's cover
         const wchar_t* town = nullptr;        // the place's name
+        // the town's page: 1 three rows with the second marked, 2 nothing typed with a chosen town, 3 none of that name
+        int page = 0;
     };
     const wchar_t* const Short = L"Design review";
     const wchar_t* const Long = L"Quarterly planning with the whole of the harbour team and their guests";
@@ -4390,6 +4392,10 @@ static int todaySheet(const wchar_t* path) {
         { "clear", 0, nullptr, 0, true }, { "clear by night", 0, nullptr, 0, true, false, false, true },
         { "partly cloudy by night", 2, nullptr, 0, true, false, false, true }, { "cloud", 3, nullptr, 0, true },
         { "fog", 45, nullptr, 0, true }, { "rain", 63, nullptr, 0, true }, { "snow", 73, nullptr, 0, true },
+        { "a town without a name", 2, nullptr, 0, true, false, true },
+        { "the town's page", 2, nullptr, 0, true, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 0, L"Copenhagen", 1 },
+        { "the town's page, nothing typed", 2, nullptr, 0, true, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 0, L"Copenhagen", 2 },
+        { "the town's page, none found", 2, nullptr, 0, true, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 0, L"Copenhagen", 3 },
     };
     int bad = 0;
     std::vector<std::pair<int, std::vector<uint32_t>>> tiles;   // height, pixels
@@ -4414,6 +4420,20 @@ static int todaySheet(const wchar_t* path) {
             if (of.card) callPress(n, 0, 29), n.wait(1.5);
             if (of.picked) callPress(n, n.f.left + todayX(2), n.f.top + todayY(n.f.later)), n.wait(.5);
             if (of.card) n.logic.pointer(n.f.left + 200, n.f.top + 90, n.t), n.wait(1);   // on the card, on nothing
+            if (of.page) {
+                callPress(n, n.f.left + 370, n.f.top + 75), n.wait(.6);   // on the town's name
+                if (of.page == 1) {
+                    n.content.typed = L"Springfie";
+                    n.content.towns = { { { 3722, -9330, L"Springfield" }, L"Missouri, United States" },
+                                        { { 4210, -7259, L"Springfield" }, L"Massachusetts, United States" },
+                                        { { 3992, -8381, L"Springfield in the valley of the long winding river" }, L"Ohio, United States" } };
+                }
+                if (of.page == 2) n.content.towns = { { { 0, 0, L"Use Windows' location" }, L"" } };
+                if (of.page == 3) n.content.typed = L"Zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", n.content.townsNote = L"No town of that name";
+                n.logic.towns((int)n.content.towns.size(), false, n.t);
+                if (of.page == 1) n.logic.townKey(TownKey::Down, n.t);
+                n.wait(1);
+            }
             pump(300);
             const int high = (int)std::ceil((of.card ? 250 : 60) * k);
             const std::vector<uint32_t> px = readStage(renderer, middle - wide / 2, wide, high);
@@ -4432,7 +4452,25 @@ static int todaySheet(const wchar_t* path) {
                 if (!ok) bad++, printf("FAIL %.0f %%, %s: %s\n", k * 100, of.what, what);
             };
             const float w = n.f.w, h = n.f.h;
-            if (!of.card) {
+            // how bright one point of the island is: the marked row's ground is too dark for lit()
+            const auto shade = [&](float x, float y) {
+                const uint32_t p = px[(size_t)((n.f.top + y) * k) * wide + wide / 2 + (int)((n.f.left + x) * k)];
+                return (int)std::max({ p >> 16 & 255, p >> 8 & 255, p & 255 });
+            };
+            if (of.page) {
+                say(n.f.look == Look::Large && n.f.front == Front::None && n.f.typing && n.f.marked == (of.page == 1), "not the town's page");
+                say(std::fabs(w - 408) < .5f && std::fabs(h - 210) < .5f, "its size");
+                say(!lit(0, 0, 20, h) && !lit(388, 0, 408, h) && !lit(0, 0, 408, 22) && !lit(0, h - 10, 408, h), "something at its edge");
+                say(lit(40, 32, 375, 56) && shade(200, 26) > 10 && shade(200, 69) < 10, "no field, or it reaches the rows");
+                const int rows = of.page == 1 ? 3 : 1;
+                for (int i = 0; i < 3; i++) {
+                    const float y = 76 + 40.f * i;
+                    say(lit(43, y + 8, 200, y + 32) == (i < rows), "a row is missing, or one too many");
+                    say(!lit(0, y - 3, 408, y + 6) && !lit(0, y + 34, 408, y + 40), "rows that touch");
+                    const bool marked = of.page != 3 && i == (of.page == 1);
+                    say((shade(30, y + 20) > 10) == marked, "the wrong row is marked");
+                }
+            } else if (!of.card) {
                 const bool soon = of.meeting != nullptr;
                 say(n.f.look == Look::Slim && n.f.front == Front::None && n.f.soon == soon, "not the empty island's pill");
                 say(std::fabs(w - (soon ? sizes.soonSlim : 193)) < .5f && (!soon || of.meeting != Long || w > 299.5f), "its width");
@@ -4472,8 +4510,7 @@ static int todaySheet(const wchar_t* path) {
                         between = std::max(between, dark);
                     }
                     say(between >= 6, "the sign touches the degrees");
-                    if (!of.town) say(!lit(262, 62, 408, 85), "something under the weather");
-                    else {   // the name of the place; nothing right of 388 is looked at above
+                    {   // the name of the place, or "Set town"; nothing right of 388 is looked at above
                         say(lit(340, 63, 381, 85), "no name of the place under the degrees");
                         float empty = 0, apart = 0;
                         for (float x = 100; x < 340; x += 1 / k) {

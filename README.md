@@ -76,7 +76,7 @@ Its way of working follows [BUA Dive](https://github.com/AliSharjeell/BUADive), 
 <img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather with the town it is for, the next meeting, and round buttons for Spotify, WhatsApp, a timer and Claude">
 </div>
 
-The pill shows **the time and the weather**, and in the hour before a meeting its name. Rest the mouse on it, or click, and the rest of your day opens, with Spotify, WhatsApp, a timer and Claude one click away. The weather is off until you switch it on in the right-click menu.
+The pill shows **the time and the weather**, and in the hour before a meeting its name. Rest the mouse on it, or click, and the rest of your day opens, with Spotify, WhatsApp, a timer and Claude one click away. The weather is off until you switch it on in the right-click menu. If it is for the wrong town, click the town's name and type yours.
 
 ### The rest of your day
 
@@ -249,7 +249,8 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 | "Is there a newer version?" | GitHub | only when you click **Check for updates** |
 | "What are my next meetings?" | Google | every 5 minutes, with your calendar connected |
 | Roughly where you are, to about 10 km | [Open-Meteo](https://open-meteo.com), which answers with the weather | every 30 minutes, with **Weather** switched on |
-| The same rough place | [BigDataCloud](https://www.bigdatacloud.com), which answers with the town's name | once, and again when it changes, with **Weather** switched on |
+| The same rough place | [BigDataCloud](https://www.bigdatacloud.com), which answers with the town's name | once, and again when it changes, with **Weather** switched on and no town typed |
+| The letters of a town you type for the weather | Open-Meteo, which looks it up | while you type it |
 
 **What stays:**
 
