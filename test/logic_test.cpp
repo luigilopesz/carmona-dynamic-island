@@ -10256,6 +10256,13 @@ void a_message_with_words_is_a_card_over_a_song_that_goes_by_itself_after_its_re
     l.to(from + 13.1);
     CHECK(isSong(l.f));
 
+    m.chatBubbles = 2;   // two messages, three lines between them
+    Sim two = playing();
+    two.logic.metrics(m);
+    message(two, 1, Short);
+    two.wait(3);
+    NEAR(two.f.h, 231, .1);
+
     Sim h = playing();   // the mouse on it keeps it, and a click anywhere on it opens WhatsApp
     message(h, 1, Short);
     h.wait(2);
@@ -10299,6 +10306,18 @@ void another_message_changes_the_card_in_place_and_it_ends_15_s_after_it_came_ou
     CHECK(isCard(l.f));
     l.to(from + .9 + 15.3);
     CHECK(isSong(l.f));
+
+    Sim late = playing();   // one that comes near the end of those 15 s still has 5 s of its own
+    const double out = late.t + .9;
+    message(late, 1, Long);
+    late.to(out + 7);
+    message(late, 2, Long);
+    late.to(out + 14);
+    message(late, 3, Short);
+    late.to(out + 18.8);
+    CHECK(isCard(late.f));
+    late.to(out + 19.3);
+    CHECK(isSong(late.f));
 }
 
 void no_card_comes_from_a_wave_or_the_assistant_and_a_question_goes_first() {

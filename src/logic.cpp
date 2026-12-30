@@ -267,11 +267,12 @@ void Logic::chat(unsigned arrived, bool unread, double now, const std::wstring& 
     if (news) came_ = now;
     waiting_ = unread && (waiting_ || news);  // opened here: nothing waits until the next one arrives
     // out, and somebody else writes: the name changes in place and has 5 s of its own. The same one gets no more time.
-    // With words every message changes the card in place and has their time, to 15 s from when it came out at most.
+    // With words every message changes the card in place and has their time, to 15 s from when it came out at most, and
+    // never less than 5 s: one that comes late can be read too.
     if (news && unread && out) {
         if (words.empty()) {
             if (who != who_) chatUntil_ = now + 5;
-        } else if (chatUntil_ != 0) chatUntil_ = std::min(now + readTime(words), chatSince_ + 15);
+        } else if (chatUntil_ != 0) chatUntil_ = std::max(std::min(now + readTime(words), chatSince_ + 15), now + 5);
     }
     who_ = who, words_ = words;
     // a spark for a message, but none within 5 s of WhatsApp's last and none while one runs
@@ -1524,7 +1525,7 @@ void Logic::aim() {
               : t.front == Front::Help ? helpHeight(helpLines(), help_.state == Helping::Asking || helpAt_.r > helpAt_.l, help_.state == Helping::Asking)
               : t.front == Front::Note ? kNoteCard
               : t.front == Front::Claude ? metrics_.claudeLarge
-              : t.front == Front::Chat ? messageHeight(metrics_.chatLines)
+              : t.front == Front::Chat ? messageHeight(metrics_.chatLines, metrics_.chatBubbles)
               : t.front == Front::None ? todayHeight(later()) : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
         t.y = Top;

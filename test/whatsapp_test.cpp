@@ -413,20 +413,32 @@ void names() {
 void words() {
     Watched w;
     unsigned sent = 0;
-    const auto arrives = [&](const std::wstring& text, const std::wstring& third = L"") {
-        show(kApp, L"w" + std::to_wstring(sent), L"Marin Vale", text, third);
+    const auto arrives = [&](const std::wstring& text, const std::wstring& third = L"", const std::wstring& who = L"Marin Vale") {
+        show(kApp, L"w" + std::to_wstring(sent), who, text, third);
         ++sent;
         w.until([&](const auto& n) { return n.arrived == sent; });
         return w.now().words;
     };
     check(arrives(L"\x200EI am\ndownstairs \x2764", L"a third line") == L"I am downstairs \x2764",
           "what was written: the second text, one line, and no third");
-    check(arrives(std::wstring(499, L'a') + L"\U0001F600b") == std::wstring(499, L'a'), "500 at most, and no half of a pair");
+    check(arrives(std::wstring(499, L'a') + L"\U0001F600b", L"", L"Ada Brook") == std::wstring(499, L'a'), "500 at most, and no half of a pair");
     check(arrives(L"").empty(), "a heading alone: no words");
-    check(arrives(L"I am downstairs") == L"I am downstairs", "again words");
+    check(arrives(L"I am downstairs", L"", L"Ben Cole") == L"I am downstairs", "again words");
+
+    const std::wstring cora = L"Cora Dunn";
+    arrives(L"a", L"", cora);
+    check(arrives(L"b", L"", cora) == L"a\nb", "two of one writer: both, the oldest first");
+    arrives(L"c", L"", cora);
+    check(arrives(L"d", L"", cora) == L"b\nc\nd", "after a fourth, the last three");
+    check(arrives(L"x", L"", L"Dan Moss") == L"x", "another writer's alone");
+    check(arrives(L"e", L"", cora) == L"c\nd\ne", "and the first one's again, with theirs from before");
+    for (const wchar_t* text : { L"f", L"g", L"h" }) show(kApp, L"w" + std::to_wstring(sent++), cora, text);
+    w.until([&](const auto& n) { return n.arrived == sent; });
+    check(w.now().words == L"f\ng\nh" && w.now().who == cora, "three in one go: all three, in their order");
     if (canOpen) {
         w.part->open();
         check(!w.now().unread && w.now().words.empty(), "open(): the words are gone at once");
+        check(arrives(L"i", L"", cora) == L"i", "and a new one stands alone");
         Sleep(300);
     }
     sweep();

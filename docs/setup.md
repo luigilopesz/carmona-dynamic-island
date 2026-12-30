@@ -98,7 +98,7 @@ Nothing to install. The island hears of a message through Windows' notifications
 1. WhatsApp's own: in the WhatsApp app, **Settings**, **Notifications**.
 2. Windows': **Settings**, **Privacy & security**, **Notifications**: notification access, and below it **Let apps access your notifications**.
 
-The island shows who wrote and what, as far as WhatsApp puts it into its notification. If you would rather not have your messages on the screen, turn off the message preview in WhatsApp's notification settings, if your version has it: the island shows no more than the notification says.
+The island shows who wrote and what, up to three messages of the same person or group, as far as WhatsApp puts it into its notification. If you would rather not have your messages on the screen, turn off the message preview in WhatsApp's notification settings, if your version has it: the island shows no more than the notification says.
 
 ---
 

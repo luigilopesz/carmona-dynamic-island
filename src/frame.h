@@ -156,9 +156,9 @@ inline Control todayButton(int i, bool picking) {
     return picking ? static_cast<Control>(static_cast<int>(Control::Timer5) + i) : first[i];
 }
 
-// The message's card, as wide as Claude's: the logo and two lines, and under them what was written in a bubble from y 84
-// down, 12.5 above and below its lines of 23; the card ends 22 under it.
-inline float messageHeight(int lines) { return 131 + 23.f * lines; }
+// The message's card, as wide as Claude's: the logo and two lines, and under them what was written, a bubble for each
+// message from y 84 down, 6 apart, each 12.5 above and below its lines of 23; the card ends 22 under the last one.
+inline float messageHeight(int lines, int bubbles = 1) { return 100 + 31.f * bubbles + 23.f * lines; }
 
 // A note's card is this high, with two round buttons of 48 in its middle, their centres at these x.
 constexpr float kNoteCard = 88, kNoteMain = 306, kNoteStop = 364;
@@ -302,7 +302,7 @@ struct Content {
 // soonSlim: how wide the empty island's pill is where it says the next meeting
 struct Metrics { float title = 0, widestLine = 0, claudeSlim = 230, claudeLarge = 200; int claudeLines = 0; bool claudeLimit = false; float chatSlim = kChatPill;
                  int helpLines = 1; float helpSlim = 193, meetingSlim = 193, soonSlim = 193;
-                 int chatLines = 1; };   // of the message's words on their card, 1 to 4
+                 int chatLines = 1, chatBubbles = 1; };   // the messages' bubbles on their card, and the lines of all, 1 to 4 each
 
 // Everything that moves, for one frame.
 struct Frame {

@@ -4514,9 +4514,12 @@ static int messageSheet(const wchar_t* path) {
         const wchar_t *who, *words;           // words null: "Today"
         int lines = 0;
         bool later = false;                   // a minute after it came, the mouse on it
+        int bubbles = 1;                      // the messages: a line of `words` each
     };
     const Case cases[] = {
         { "one line", L"Marin Vale", L"I am here! Waiting downstairs", 1 },
+        { "three messages", L"Marin Vale", L"Are you there?\nI am waiting at the old pier, next to the ticket office with the blue door.\n"
+                                           L"Ring me", 4, false, 3 },
         { "three lines", L"Marin Vale", L"I left the keys with the neighbour on the second floor. Ring twice, she does not hear well, "
                                         L"and tell her that I sent you.", 3 },
         { "cut, with an emoji", L"Marin Vale and the harbour team, with all of their guests and friends",
@@ -4542,14 +4545,14 @@ static int messageSheet(const wchar_t* path) {
             if (of.later) n.logic.pointer(n.f.left + 200, n.f.top + 40, n.t), n.wait(62);
         } else callPress(n, 0, 29), n.wait(1.5);
         pump(300);
-        const int high = (int)std::ceil(260 * k);
+        const int high = (int)std::ceil(320 * k);
         const std::vector<uint32_t> px = readStage(renderer, middle - wide / 2, wide, high);
         const auto say = [&](bool ok, const char* what) {
             if (!ok) bad++, printf("FAIL %s: %s\n", of.what, what);
         };
         const float w = n.f.w, h = n.f.h;
         say(n.f.look == Look::Large && n.f.front == (of.words ? Front::Chat : Front::None), "not the card");
-        say(std::fabs(w - 408) < .5f && std::fabs(h - (of.words ? messageHeight(of.lines) : todayHeight(false))) < .5f, "its size");
+        say(std::fabs(w - 408) < .5f && std::fabs(h - (of.words ? messageHeight(of.lines, of.bubbles) : todayHeight(false))) < .5f, "its size");
         say(!of.words || n.f.chatOld == of.later, "the wrong moment");
         // is anything but black in this box of the island? DIP from its top left corner
         const auto lit = [&](float x0, float y0, float x1, float y1) {
@@ -4564,6 +4567,9 @@ static int messageSheet(const wchar_t* path) {
         if (of.words) {
             say(lit(20, 20, 68, 68) && lit(82, 23, 250, 65), "no logo or no name");
             say(lit(30, 90, 60, h - 24), "no bubble");
+            if (of.bubbles == 3)   // y 84 to 132, 138 to 209, 215 to 263: left of the words each is lit, between them black
+                say(lit(24, 100, 34, 116) && lit(24, 165, 34, 181) && lit(24, 231, 34, 247) && !lit(0, 133, 408, 137) && !lit(0, 210, 408, 214),
+                    "not three bubbles apart");
             say(!lit(0, h - 20, 408, h - 1) && !lit(390, 84, 407, h - 22) && !lit(0, 71, 408, 82), "something at its edge or between");
         }
         const int tall = (int)std::ceil((n.f.h + 36) * k);

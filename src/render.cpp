@@ -1172,33 +1172,49 @@ struct Renderer::Impl {
         check_hresult(spokenText(written, 100)->GetMetrics(&m));
         return m.lineCount;
     }
+    // what was written, a message a line (whatsapp.h): each one's words and the lines they would take, not cut
+    std::vector<std::pair<std::wstring, int>> spokenBubbles(const std::wstring& written) {
+        std::vector<std::pair<std::wstring, int>> all;
+        for (size_t at = 0, end; at <= written.size(); at = end + 1) {
+            end = std::min(written.find(L'\n', at), written.size());
+            const std::wstring one = written.substr(at, end - at);
+            all.emplace_back(one, (int)spokenLines(one));
+        }
+        return all;
+    }
     void messageCard(const Frame& f, const Content& k) {
         if (f.look != Look::Large || f.front != Front::Chat) return;   // on its way out it keeps what it says
         const std::wstring when = f.chatOld ? k.wrote : L"now";
         const std::wstring key = k.who + L"\n" + when + L"\n" + k.words;
         if (key == messageKey) return;
         messageKey = key;
-        const UINT32 all = spokenLines(k.words);
-        const int lines = std::clamp((int)all, 1, 4);
-        messageH = messageHeight(lines);
+        const auto bubbles = spokenBubbles(k.words);
+        int lines = 0;
+        for (const auto& [one, all] : bubbles) lines += std::clamp(all, 1, 4);
+        messageH = messageHeight(lines, (int)bubbles.size());
         put(message, 0, 0, kLW, messageH, [&](ID2D1DeviceContext* dc) {
             dc->FillRoundedRectangle({ { 20, 20, 68, 68 }, 13, 13 }, solid(dc, 0x20b15a).get());
             svg(dc, 28, 28, 32, 32, "20 20", whatsapp("#fff"));
             fading(dc, chatWords(k.who), title, 82, row_(dc, 23.5f + title.baseline, -.15f), kLW - 20);
             html(dc, L"WhatsApp, " + when, ask, 82, 45.5f + ask.baseline, 0x9a9a9f);
-            const auto text = spokenText(k.words, lines);
-            DWRITE_TEXT_METRICS m{};
-            check_hresult(text->GetMetrics(&m));
-            const float right = 20 + (all > 4 ? 368.f : std::min(368.f, std::ceil(m.width) + 36)), bottom = messageH - 22;
-            // corners of 24, the top left one of 6: a second shape fills that corner out
-            com_ptr<ID2D1RoundedRectangleGeometry> round, tip;
-            check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, 84, right, bottom }, 24, 24 }, round.put()));
-            check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, 84, 50, 114 }, 6, 6 }, tip.put()));
-            ID2D1Geometry* both[] = { round.get(), tip.get() };
-            com_ptr<ID2D1GeometryGroup> bubbled;
-            check_hresult(d2f->CreateGeometryGroup(D2D1_FILL_MODE_WINDING, both, 2, bubbled.put()));
-            dc->FillGeometry(bubbled.get(), solid(dc, 0x1d4833).get());
-            dc->DrawTextLayout({ 38, 96.5f }, text.get(), solid(dc, 0xffffff).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            float top = 84;
+            for (const auto& [one, all] : bubbles) {
+                const int shown = std::clamp(all, 1, 4);
+                const auto text = spokenText(one, shown);
+                DWRITE_TEXT_METRICS m{};
+                check_hresult(text->GetMetrics(&m));
+                const float right = 20 + (all > 4 ? 368.f : std::min(368.f, std::ceil(m.width) + 36)), bottom = top + 25 + 23.f * shown;
+                // corners of 24, the top left one of 6: a second shape fills that corner out
+                com_ptr<ID2D1RoundedRectangleGeometry> round, tip;
+                check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, top, right, bottom }, 24, 24 }, round.put()));
+                check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, top, 50, top + 30 }, 6, 6 }, tip.put()));
+                ID2D1Geometry* both[] = { round.get(), tip.get() };
+                com_ptr<ID2D1GeometryGroup> bubbled;
+                check_hresult(d2f->CreateGeometryGroup(D2D1_FILL_MODE_WINDING, both, 2, bubbled.put()));
+                dc->FillGeometry(bubbled.get(), solid(dc, 0x1d4833).get());
+                dc->DrawTextLayout({ 38, top + 12.5f }, text.get(), solid(dc, 0xffffff).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                top = bottom + 6;
+            }
         });
     }
 
@@ -2838,7 +2854,10 @@ Metrics Renderer::measure(const Content& c) {
         m.claudeLimit = limited(top, c.limits);
         m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.buttons(), m.claudeLimit);
     }
-    if (!c.words.empty()) m.chatLines = std::clamp((int)d->spokenLines(c.words), 1, 4);
+    if (!c.words.empty()) {
+        m.chatLines = m.chatBubbles = 0;
+        for (const auto& [one, all] : d->spokenBubbles(c.words)) m.chatLines += std::clamp(all, 1, 4), ++m.chatBubbles;
+    }
     if (!c.help.say.empty() || c.help.asks) m.helpLines = d->helpLines(c.help.say), m.helpSlim = d->helpWide(c.help);
     if (!c.who.empty()) {   // laid out as Claude's; "WhatsApp" fits the pill as it is
         const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);

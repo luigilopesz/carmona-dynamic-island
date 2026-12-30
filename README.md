@@ -83,7 +83,7 @@ The pill shows **the time and the weather**, and in the hour before a meeting it
 | | |
 |:---:|:---:|
 | <img src="docs/readme/whatsapp.png" alt="WhatsApp's card: Marin Vale, and what they wrote in a green bubble"> | <img src="docs/readme/timer.png" alt="A timer with 18 minutes left as the circle beside the song's pill"> |
-| **A WhatsApp message** opens as a card, who wrote and what, long enough to read it. Then the circle is green: rest on it to read again, click to open WhatsApp. | **A timer** of 5, 10, 25 or 60 minutes, two clicks away in the menu. |
+| **A WhatsApp message** opens as a card: who wrote and what, long enough to read it, with their last three messages one under the other. Then the circle is green: rest on it to read again, click to open WhatsApp. | **A timer** of 5, 10, 25 or 60 minutes, two clicks away in the menu. |
 | <img src="docs/readme/headphones.png" alt="A short pill: Headphones, battery at 80 percent"> | <img src="docs/readme/meeting.png" alt="The card of the next meeting: Design review, 14:00 to 14:30, with buttons to open and to close it"> |
 | **Bluetooth headphones, charger, low battery:** a few seconds in the pill, then the song is back. | **Your next meeting,** from ten minutes before it starts. The arrow joins a Google Meet, Zoom or Teams call, or else opens your calendar. |
 
@@ -255,7 +255,7 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 - **Your keyboard:** with a key chosen for either, the island watches for those keys, and for <kbd>Esc</kbd> while a question is open, and notes no other.
 - **Your screen:** the picture is only ever in memory.
 - **Your clipboard:** a dictated text is pasted through it, and it gets back what it held.
-- **WhatsApp:** the island reads who wrote or calls (or the group's name) and what the message says, as far as Windows' notification has it. It shows that on your screen, so whoever looks at it sees it too, keeps it in memory only until you have opened WhatsApp, and neither saves nor sends it. While a call rings, and for as long as a voice call accepted on the island then runs, it keeps that window of WhatsApp's off the screen. If that window had taken your keyboard and Windows does not let the island give it back, your typing goes there unseen.
+- **WhatsApp:** the island reads who wrote or calls (or the group's name) and what the messages say, as far as Windows' notification has it. It shows them on your screen, so whoever looks at it sees them too, keeps them in memory only until you have opened WhatsApp, and neither saves nor sends them. While a call rings, and for as long as a voice call accepted on the island then runs, it keeps that window of WhatsApp's off the screen. If that window had taken your keyboard and Windows does not let the island give it back, your typing goes there unseen.
 - **Claude's questions** stay in a file on your own disk, and only a real mouse can press Allow or the assistant's OK (a tap of its key is OK too).
 
 ## Status and licence

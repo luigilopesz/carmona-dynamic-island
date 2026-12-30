@@ -15,10 +15,12 @@
 #include <winrt/Windows.UI.Notifications.h>
 #include <winrt/Windows.UI.Notifications.Management.h>
 #include <filesystem>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <thread>
+#include <vector>
 
 #pragma comment(lib, "windowsapp.lib")
 #pragma comment(lib, "ole32.lib")
@@ -71,26 +73,26 @@ Said said(const UserNotification& n) {
     return out;
 }
 
+// by a notification's number, which rises: toasts made in one go have the very same time
+using Fresh = std::map<uint32_t, Said>;
+
 // The app's notifications that lie in the notification centre. Of each, only which program it is from, its number and
-// when it was made are read, and into `news` the sender and the words of the newest that is not in `seen`. Nothing:
-// Windows did not answer.
-std::optional<Ids> listed(const UserNotificationListener& listener, const std::wstring& app, const std::optional<Ids>& seen, Said& news) {
+// when it was made are read, and into `news` the sender and the words of each that is not in `seen`. Nothing: Windows
+// did not answer.
+std::optional<Ids> listed(const UserNotificationListener& listener, const std::wstring& app, const std::optional<Ids>& seen, Fresh& news) {
     std::optional<Ids> found;
     try {
         const auto asking = listener.GetNotificationsAsync(NotificationKinds::Toast);
         if (asking.wait_for(std::chrono::seconds(5)) == winrt::Windows::Foundation::AsyncStatus::Completed) {
             Ids all;
-            UserNotification newest{ nullptr };
-            uint32_t last = 0;   // by the number, which rises: toasts made in one go have the very same time
             for (const auto& n : asking.GetResults())
                 try {
                     if (const auto from = n.AppInfo(); from && std::wstring_view(from.AppUserModelId()).starts_with(app)) {
                         const std::pair one{ n.Id(), static_cast<long long>(n.CreationTime().time_since_epoch().count()) };
                         all.insert(one);
-                        if (seen && !seen->contains(one) && one.first > last) newest = n, last = one.first;
+                        if (seen && !seen->contains(one)) news[one.first] = said(n);
                     }
                 } catch (const winrt::hresult_error&) {}   // one of a program that is gone
-            if (newest) news = said(newest);
             found = std::move(all);
         } else asking.Cancel();
     } catch (const winrt::hresult_error&) {}
@@ -109,8 +111,9 @@ struct WhatsApp::Impl {
     const HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     const HANDLE added = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // Windows: something about notifications
     const HANDLE opened = CreateEventW(nullptr, FALSE, FALSE, nullptr);  // open(): there is nothing left to watch for
-    mutable std::mutex mutex;                                            // over news
+    mutable std::mutex mutex;                                            // over news and waiting
     News news;
+    std::vector<Said> waiting;   // what has come while something waits, the oldest first, the last 20
     std::thread worker;
 
     Impl(std::function<void()> c, std::wstring a) : changed(std::move(c)), app(std::move(a)), worker([this] { run(); }) {}
@@ -146,12 +149,25 @@ struct WhatsApp::Impl {
         return is;
     }
 
+    // Under the mutex. The heading of the newest one, and of that writer's the last three with words, oldest first, a line
+    // each; no words where the newest has none.
+    void stack() {
+        news.who = waiting.back().who, news.words.clear();
+        if (waiting.back().words.empty()) return;
+        int bubbles = 0;
+        for (auto one = waiting.rbegin(); one != waiting.rend() && bubbles < 3; ++one)
+            if (one->who == news.who && !one->words.empty()) news.words = one->words + (bubbles++ ? L"\n" + news.words : L"");
+    }
+
+    // under the mutex: nothing waits any more, and what was said goes
+    void forget() { news.unread = false, news.who.clear(), news.words.clear(), waiting.clear(); }
+
     // the owner has been to the app
     void read() {
         {
             std::lock_guard lock(mutex);
             if (!news.unread) return;
-            news.unread = false, news.who.clear(), news.words.clear();
+            forget();
         }
         changed();
     }
@@ -168,7 +184,7 @@ struct WhatsApp::Impl {
         const auto subscribe = reinterpret_cast<Subscribe>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlSubscribeWnfStateChangeNotification")));
         const auto unsubscribe = reinterpret_cast<Unsubscribe>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlUnsubscribeWnfNotificationWaitForCompletion")));
         if (!subscribe || !unsubscribe) return;
-        Said none;           // nothing is read at the start
+        Fresh none;          // nothing is read at the start
         auto seen = listed(listener, app, {}, none);   // what lies there at the start is no news
         void* subscriptions[std::size(kStates)]{};
         // from stamp 0, so it speaks at once: what came since the look above is heard too
@@ -186,8 +202,8 @@ struct WhatsApp::Impl {
             for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&m);   // `came` is called in here
             if (due && GetTickCount64() >= due) {
                 due = 0;
-                Said newest;   // of this round alone: a name and words that are no news go with it
-                if (auto found = listed(listener, app, seen, newest)) {
+                Fresh fresh;   // of this round alone: a name and words that are no news go with it
+                if (auto found = listed(listener, app, seen, fresh)) {
                     unsigned more = 0;
                     if (seen)
                         for (const auto& one : *found) more += !seen->contains(one);
@@ -196,7 +212,9 @@ struct WhatsApp::Impl {
                         {
                             std::lock_guard lock(mutex);
                             news.arrived += more, news.unread = true;
-                            news.who = std::move(newest.who), news.words = std::move(newest.words);
+                            for (auto& [number, one] : fresh) waiting.push_back(std::move(one));
+                            if (waiting.size() > 20) waiting.erase(waiting.begin(), waiting.end() - 20);
+                            stack();
                         }
                         changed();
                     }
@@ -225,7 +243,7 @@ WhatsApp::News WhatsApp::now() const {
 void WhatsApp::open() {
     {
         std::lock_guard lock(d->mutex);
-        d->news.unread = false, d->news.who.clear(), d->news.words.clear();
+        d->forget();
     }
     SetEvent(d->opened);
     std::thread([app = d->app] {   // the disk may take its time
