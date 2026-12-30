@@ -73,7 +73,7 @@ Its way of working follows [BUA Dive](https://github.com/AliSharjeell/BUADive), 
 ### When nothing is running
 
 <div align="center">
-<img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather, the next meeting, and round buttons for Spotify, WhatsApp, a timer and Claude">
+<img src="docs/readme/today.png" width="720" alt="The small pill with the time and the weather; below, the card it opens: time, date, weather with the town it is for, the next meeting, and round buttons for Spotify, WhatsApp, a timer and Claude">
 </div>
 
 The pill shows **the time and the weather**, and in the hour before a meeting its name. Rest the mouse on it, or click, and the rest of your day opens, with Spotify, WhatsApp, a timer and Claude one click away. The weather is off until you switch it on in the right-click menu.
@@ -226,8 +226,9 @@ flowchart LR
     V[Your voice, while you hold the key] -->|Groq writes it down| L
     G[Google Calendar] -->|next meetings| L
     O[Open-Meteo] -->|weather| L
+    B[BigDataCloud] -->|the town's name| L
     Q[Your question and a picture<br>of the screen] -->|Claude answers| L
-    L["Logic<br>what is shown, when, for how long"] -->|one frame| D[Shape and drawing] --> O[Windows compositor]
+    L["Logic<br>what is shown, when, for how long"] -->|one frame| D[Shape and drawing] --> Z[Windows compositor]
 ```
 
 - **One brain, no Windows in it.** Everything about *which look, when, for how long* is a plain C++ part that a test can step through, frame by frame. `test\build.cmd` builds and runs those tests.
@@ -248,6 +249,7 @@ No account, no statistics, and nothing that you did not switch on, apart from th
 | "Is there a newer version?" | GitHub | only when you click **Check for updates** |
 | "What are my next meetings?" | Google | every 5 minutes, with your calendar connected |
 | Roughly where you are, to about 10 km | [Open-Meteo](https://open-meteo.com), which answers with the weather | every 30 minutes, with **Weather** switched on |
+| The same rough place | [BigDataCloud](https://www.bigdatacloud.com), which answers with the town's name | once, and again when it changes, with **Weather** switched on |
 
 **What stays:**
 

@@ -1,6 +1,7 @@
 // The weather where the PC is, for the empty island's pill and card (docs/plan.md). Off until the menu's row is ticked.
-// Then Windows is asked for the place, roughly, and Open-Meteo for the weather there, on a thread of its own. The place is
-// rounded to one decimal (about 10 km) before anything leaves the PC, is kept in memory only and is written nowhere.
+// Then Windows is asked for the place, roughly, Open-Meteo for the weather there and, once for each place, BigDataCloud for
+// its name, on a thread of its own. The place is rounded to one decimal (about 10 km) before anything leaves the PC; it and
+// its name are kept in memory only and are written nowhere.
 #pragma once
 #include "frame.h"   // Sky
 #include <functional>
@@ -12,9 +13,9 @@ class Weather {
 public:
     struct Place { double latitude, longitude; };
     // clock: seconds, the island's one clock. changed: from another thread, may only post a message. locate: the PC's
-    // place, on the weather's own thread; nothing: not to be had. api: a test's stand-in.
+    // place, on the weather's own thread; nothing: not to be had. api, names: a test's stand-ins.
     Weather(std::function<double()> clock, std::function<void()> changed, std::function<std::optional<Place>()> locate,
-            bool fahrenheit, std::wstring api = L"https://api.open-meteo.com");
+            bool fahrenheit, std::wstring api = L"https://api.open-meteo.com", std::wstring names = L"https://api.bigdatacloud.net");
     ~Weather();                          // at once; afterwards `changed` is never called again
     void use(bool on);                   // off: nothing is asked, and what was heard is forgotten
     void pause(bool on);                 // the island's: nothing is asked meanwhile

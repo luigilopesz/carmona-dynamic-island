@@ -69,7 +69,7 @@ It takes about a minute, is done at `Finished generating code`, and the program 
 
 **Make it yours:** right-click the island for its size, the monitor, a timer and **Start with Windows**.
 
-**The weather:** right-click the island, **Weather**. If Windows asks whether the island may use your location, say yes: that is how it knows which weather is yours. Only the rough place, to about 10 km, goes to the weather service [Open-Meteo](https://open-meteo.com/), without your name or an account. With nothing else running, the island then shows it beside the time.
+**The weather:** right-click the island, **Weather**. If Windows asks whether the island may use your location, say yes: that is how it knows which weather is yours. Only the rough place, to about 10 km, goes to the weather service [Open-Meteo](https://open-meteo.com/) and to [BigDataCloud](https://www.bigdatacloud.com/), which knows the town's name, without your name or an account. With nothing else running, the island then shows it beside the time, and the card says which town it is for. That can be the next town, because the place is rounded.
 
 > Only curious? `island.exe --demo` plays made-up songs and Claude sessions, without Spotify. Quit the other one first: there is only ever one island.
 

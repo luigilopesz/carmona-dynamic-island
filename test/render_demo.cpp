@@ -4353,7 +4353,7 @@ static int assistantSheet(const wchar_t* path) {
 
 // render_demo --today <png>: the empty island's pill and card as the logic and the renderer make them, on a window never
 // shown. At 80 and 110 %: nothing touches or is cut, and a long meeting's name keeps off its time. The picture, at 200 %:
-// the pill alone, with WhatsApp's circle and with a paused song's cover, and the card with a meeting.
+// the pill alone, with WhatsApp's circle and with a paused song's cover, the card with a meeting and the widest head.
 static int todaySheet(const wchar_t* path) {
     const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
         0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
@@ -4369,6 +4369,7 @@ static int todaySheet(const wchar_t* path) {
         int degrees = 24;
         const wchar_t *time = L"14:32", *day = L"Mon 28 Dec", *date = L"Monday, 28 December";
         int waits = 0;                        // what is on the circle beside the pill: 1 WhatsApp's, 2 a paused song's cover
+        const wchar_t* town = nullptr;        // the place's name
     };
     const wchar_t* const Short = L"Design review";
     const wchar_t* const Long = L"Quarterly planning with the whole of the harbour team and their guests";
@@ -4376,7 +4377,7 @@ static int todaySheet(const wchar_t* path) {
         { "the pill with the weather", 2, nullptr, 0, false, false, true },
         { "the pill with WhatsApp's circle", 2, nullptr, 0, false, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 1 },
         { "the pill with a paused song", 2, nullptr, 0, false, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 2 },
-        { "the card with a meeting", 2, Short, 3 * Hours, true, false, true },
+        { "the card with a meeting", 2, Short, 3 * Hours, true, false, true, false, 24, L"14:32", L"Mon 28 Dec", L"Monday, 28 December", 0, L"Copenhagen" },
         { "the pill without", -1 },
         { "the pill before a meeting", 2, Short, .5 * Hours },
         { "the card without", -1, nullptr, 0, true },
@@ -4384,7 +4385,8 @@ static int todaySheet(const wchar_t* path) {
         { "a long name on the pill", 2, Long, .5 * Hours },
         { "a long name on the card", 2, Long, 3 * Hours, true },
         { "a 12-hour pill, long day", -1, nullptr, 0, false, false, false, false, 24, L"12:59 PM", L"Wed 30 Sep" },
-        { "the widest head", 95, nullptr, 0, true, false, false, false, -28, L"12:59 PM", L"Wed 30 Sep", L"Wednesday, 30 September" },
+        { "the widest head", 95, nullptr, 0, true, false, true, false, -28, L"12:59 PM", L"Wed 30 Sep", L"Wednesday, 30 September", 0,
+          L"Llanfairpwllgwyngyll by the sea" },
         { "clear", 0, nullptr, 0, true }, { "clear by night", 0, nullptr, 0, true, false, false, true },
         { "partly cloudy by night", 2, nullptr, 0, true, false, false, true }, { "cloud", 3, nullptr, 0, true },
         { "fog", 45, nullptr, 0, true }, { "rain", 63, nullptr, 0, true }, { "snow", 73, nullptr, 0, true },
@@ -4398,7 +4400,7 @@ static int todaySheet(const wchar_t* path) {
             NoWindow n{ renderer };
             n.content.version = ++NoWindow::version;
             n.content.time = of.time, n.content.day = of.day, n.content.date = of.date;
-            if (of.code >= 0) n.content.sky = Sky{ of.degrees, of.code, !of.night };
+            if (of.code >= 0) n.content.sky = Sky{ of.degrees, of.code, !of.night, of.town ? of.town : L"" };
             if (of.meeting) n.content.meeting = of.meeting, n.content.meetingAt = L"15:30";
             const Metrics sizes = renderer.measure(n.content);
             n.logic.metrics(sizes);
@@ -4459,7 +4461,8 @@ static int todaySheet(const wchar_t* path) {
                     if (i < 3) say(!lit(cx + 28, top, todayX(i + 1) - 28, top + 72), "buttons that touch");
                 }
                 say(!lit(20, top, todayX(0) - 28, top + 72) && !lit(todayX(3) + 28, top, 388, top + 72), "something beside the buttons");
-                say(!lit(225, 14, 262, 85), "the time or date comes too near the weather");
+                // a long name of the place may begin here, on the date's line
+                say(!lit(225, 14, 262, of.town ? 62.f : 85.f), "the time or date comes too near the weather");
                 if (of.code < 0) say(!lit(262, 14, 408, 85), "something in the corner with no weather");
                 else {
                     say(lit(262, 17, 340, 60) && lit(355, 22, 381, 56), "the weather is missing a part");
@@ -4469,7 +4472,16 @@ static int todaySheet(const wchar_t* path) {
                         between = std::max(between, dark);
                     }
                     say(between >= 6, "the sign touches the degrees");
-                    say(!lit(262, 62, 408, 85), "something under the weather");
+                    if (!of.town) say(!lit(262, 62, 408, 85), "something under the weather");
+                    else {   // the name of the place; nothing right of 388 is looked at above
+                        say(lit(340, 63, 381, 85), "no name of the place under the degrees");
+                        float empty = 0, apart = 0;
+                        for (float x = 100; x < 340; x += 1 / k) {
+                            empty = lit(x, 63, x + 2 / k, 85) ? 0 : empty + 1 / k;   // (a box one pixel wide may hold no column)
+                            apart = std::max(apart, empty);
+                        }
+                        say(apart >= 14, "the name of the place comes too near the date");
+                    }
                     // the middle of what is bright between two x, above the date
                     const auto midway = [&](float x0, float x1) {
                         float from = 0, to = 0;

@@ -179,6 +179,7 @@ struct Power { int percent = -1; bool plugged = false, saver = false; };   // pe
 struct Sky {
     int degrees = 0, code = 0;
     bool day = true;
+    std::wstring town;   // the place's name; empty: none
     bool operator==(const Sky&) const = default;
 };
 // Claude's limits, percent used; below 0: not known. until: when the 5 hours end, as the card says it.

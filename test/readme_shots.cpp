@@ -420,7 +420,7 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         Island i(renderer, kHarbour, now);
         i.logic.music(Music::None, false, now);
         i.content.time = L"14:32", i.content.day = L"Mon 28 Dec", i.content.date = L"Monday, 28 December";
-        i.content.sky = Sky{ 24, 2, true };
+        i.content.sky = Sky{ 24, 2, true, L"Copenhagen" };
         i.content.meeting = L"Design review", i.content.meetingAt = L"15:30";
         i.measure();
         i.logic.meeting("m", now + 3 * 3600, now + 4 * 3600, now);

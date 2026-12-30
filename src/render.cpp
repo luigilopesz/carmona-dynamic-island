@@ -1390,8 +1390,8 @@ struct Renderer::Impl {
         dc->DrawGeometry(g.get(), solid(dc, tone).get(), wide, ends.get());
     }
     // one line from x that fades out over its last 16 before `end`
-    void fading(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, float end) {
-        const D2D1_GRADIENT_STOP stops[] = { { 0, D2D1::ColorF(0xffffff) }, { 1, D2D1::ColorF(0xffffff, 0.f) } };
+    void fading(ID2D1DeviceContext* dc, const std::wstring& str, const Style& st, float x, float baseline, float end, uint32_t colour = 0xffffff) {
+        const D2D1_GRADIENT_STOP stops[] = { { 0, D2D1::ColorF(colour) }, { 1, D2D1::ColorF(colour, 0.f) } };
         com_ptr<ID2D1GradientStopCollection> set;
         com_ptr<ID2D1LinearGradientBrush> brush;
         check_hresult(dc->CreateGradientStopCollection(stops, 2, set.put()));
@@ -1676,7 +1676,7 @@ struct Renderer::Impl {
     void todayCard(const Frame& f, const Content& k) {
         if (f.look != Look::Large) return;   // on its way out it keeps what it says
         const float right = 381;   // where the weather and the meeting's start end
-        if (const std::wstring key = k.time + L"|" + k.date + L"|" + skyKey(k); key != headKey) {
+        if (const std::wstring key = k.time + L"|" + k.date + L"|" + skyKey(k) + (k.sky ? L"|" + k.sky->town : L""); key != headKey) {
             headKey = key;
             put(todayHead, 0, 0, kLW, 90, [&](ID2D1DeviceContext* dc) {
                 const float line = row_(dc, 21 + huge.baseline, -.15f);
@@ -1688,6 +1688,11 @@ struct Renderer::Impl {
                 const float at = right - textWidth(n, degrees), mid = line - .364f * huge.size;
                 svg(dc, at - 9 - 40, mid - 20, 40, 40, "24 24", skySign(*k.sky));
                 html(dc, n, degrees, at, mid + .364f * degrees.size, 0xffffff);
+                // the place's name under them, on the date's line: it ends where they do, and keeps 16 off the date
+                if (k.sky->town.empty()) return;
+                const std::wstring town = oneLine(k.sky->town);
+                const float w = textWidth(town, ask), least = 27 + textWidth(k.date, ask) + 16, x = std::max(least, right - w);
+                fading(dc, town, ask, x, row_(dc, 78.3f, -.15f), w > right - least ? right : x + w + 16, 0x808080);
             });
         }
         todayNext.v.IsVisible(f.later);

@@ -20,8 +20,8 @@ The use of information received from Google APIs will adhere to the [Google API 
 Only if you switch on **Weather** in the right-click menu:
 
 - **What it asks Windows for:** where your PC is, at the start, when it wakes up, and every 6 hours.
-- **What leaves your PC:** that place, rounded to about 10 km, every 30 minutes, to the weather service [Open-Meteo](https://open-meteo.com/en/terms). No name, no account and no key goes with it. As with every request on the internet, the service sees your internet address.
-- **What is kept:** nothing. The place and the weather are only ever in memory.
+- **What leaves your PC:** that place, rounded to about 10 km, every 30 minutes, to the weather service [Open-Meteo](https://open-meteo.com/en/terms). The same rounded place goes to [BigDataCloud](https://www.bigdatacloud.com/docs/article/fair-use-policy-for-free-client-side-reverse-geocoding-api), which answers with the town's name for the card: once when the island starts, and again only if the place has changed or no answer came. Your name, an account or a key goes to neither. As with every request on the internet, both see your internet address. BigDataCloud [says](https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api) it is free because it uses that pair, internet address and place, to improve its own way of telling a place from an internet address, and that it links neither to a person.
+- **What is kept:** nothing. The place, its name and the weather are only ever in memory.
 - **How to end it:** click **Weather** again. You can also take the permission back in Windows' **Settings**, **Privacy & security**, **Location**.
 
 ## Everything else

@@ -1,4 +1,4 @@
-// The weather against a small server of our own on 127.0.0.1, and the settings' sixth line, as tests. Every place is made
+// The weather and the place's name against small servers of our own on 127.0.0.1, and the settings' sixth line, as tests. Every place is made
 // up: Windows is never asked where the PC is, and nothing goes off this PC. Its folder is under build\weather\.
 #include "../src/prefs.h"
 #include "../src/weather.h"
@@ -34,6 +34,8 @@ std::atomic<double> later{ 0 };   // added to the clock
 double clock_() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() + later; }
 
 const char* const Good = R"({"latitude":52.5,"current":{"time":1798474500,"interval":900,"temperature_2m":8.3,"weather_code":3,"is_day":0}})";
+
+const char* const Town = R"({"countryName":"France","principalSubdivision":"Ile-de-France","city":"Pantin","locality":"Pantin 9","localityInfo":{}})";
 
 struct Answer { std::string body = Good; int status = 200; double wait = 0; };
 
@@ -109,11 +111,11 @@ struct Server {
 
 // The weather of a made-up place, asked of the stand-in.
 struct Rig {
-    Server server;
+    Server server, names;                    // names, unless told: an answer without a country, so no name
     std::atomic<int> changes{ 0 }, located{ 0 };
     std::unique_ptr<Weather> w;
     explicit Rig(Weather::Place at = { 52.5218, 13.4132 }, bool fahrenheit = false) {
-        w = std::make_unique<Weather>(clock_, [this] { ++changes; }, [this, at] { ++located; return std::optional(at); }, fahrenheit, server.url());
+        w = std::make_unique<Weather>(clock_, [this] { ++changes; }, [this, at] { ++located; return std::optional(at); }, fahrenheit, server.url(), names.url());
     }
 };
 
@@ -169,6 +171,56 @@ void theAnswer() {
     }
 }
 
+void theName() {
+    const auto town = [](Rig& r) { const auto sky = r.w->now(); return sky ? sky->town : L"(no weather)"; };
+    {
+        Rig r;
+        r.names.answers.push_back({ Town, 200, 1 });
+        r.w->use(true);
+        until([&] { return r.changes > 0; });
+        check(r.w->now() == Sky{ 8, 3, false } && r.changes == 1, "the weather is there before a slow name");
+        check(until([&] { return r.changes > 1; }) && town(r) == L"Pantin", "  and then the city's name");
+        check(r.names.line(0) == "GET /data/reverse-geocode-client?latitude=52.5&longitude=13.4&localityLanguage=en HTTP/1.1",
+              "  asked with the rounded place");
+        const std::string said = r.server.line(0) + r.names.line(0);
+        check(r.server.count() == 1 && r.names.count() == 1 && said.find("52.5218") == std::string::npos && said.find("13.4132") == std::string::npos,
+              "  the exact place is in neither server's log");
+        r.w->resumed();
+        until([&] { return r.changes > 2; });
+        Sleep(200);
+        check(r.server.count() == 2 && r.names.count() == 1 && town(r) == L"Pantin", "  a good name is not asked for again, and the next weather has it");
+    }
+    {
+        Rig r;
+        r.names.answers.push_back({ R"({"countryName":"France","city":"","locality":"Les Lilas"})" });
+        r.w->use(true);
+        check(until([&] { return town(r) == L"Les Lilas"; }), "no city: the locality");
+    }
+    {
+        Rig r;
+        r.names.answers.push_back({ R"({"city":"","locality":"North Atlantic Ocean"})" });
+        r.w->use(true);
+        until([&] { return r.names.count() == 1; });
+        Sleep(200);
+        const bool none = town(r).empty() && r.changes == 1;
+        r.w->resumed();
+        until([&] { return r.changes > 1; });
+        Sleep(200);
+        check(none && r.server.count() == 2 && r.names.count() == 1, "no country: no name, and not asked for again");
+    }
+    {
+        Rig r;
+        r.names.answers.push_back({ Town, 500 });
+        r.names.answers.push_back({ Town });
+        r.w->use(true);
+        until([&] { return r.names.count() == 1; });
+        Sleep(200);
+        const bool none = town(r).empty();
+        r.w->resumed();
+        check(until([&] { return town(r) == L"Pantin"; }) && none && r.names.count() == 2, "a 500: asked again with the next weather");
+    }
+}
+
 void offAndGone() {
     {
         Rig r;
@@ -205,7 +257,7 @@ void offAndGone() {
                 WaitForSingleObject(release, 5000);
                 gone = true;
                 return {};
-            }, false, L"http://127.0.0.1:1");
+            }, false, L"http://127.0.0.1:1", L"http://127.0.0.1:1");
             w.use(true);
             until([&] { return looking.load(); });
         }
@@ -258,6 +310,7 @@ int main() {
     WSAStartup(MAKEWORD(2, 2), &wsa);
     theQuestion();
     theAnswer();
+    theName();
     offAndGone();
     settings();
     printf("%s: %d failure%s\n", failures ? "FAILED" : "OK", failures, failures == 1 ? "" : "s");
