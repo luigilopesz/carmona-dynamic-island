@@ -86,6 +86,7 @@ struct App {
     bool updated = false;                                    // a newer one is in its place: the island quits, and main starts it
     Content content;                 // what is drawn
     Metrics metrics;                 // what the logic was last told about it
+    unsigned chats = 0;              // of WhatsApp's messages, as last seen
     // Whether Windows starts the island, and the only way it is changed: the owner's click. The live test puts its own
     // here and never touches the registry.
     std::function<bool()> startsWithWindows;

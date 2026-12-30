@@ -50,11 +50,13 @@ double seconds() {
 
 // ====================================================================== the notifications the test makes
 
-// heading, text: as XML has them
-void show(const wchar_t* app, const std::wstring& tag, const std::wstring& heading = L"island test", const std::wstring& text = L"") {
+// heading, text, third: as XML has them
+void show(const wchar_t* app, const std::wstring& tag, const std::wstring& heading = L"island test", const std::wstring& text = L"",
+          const std::wstring& third = L"") {
     winrt::Windows::Data::Xml::Dom::XmlDocument xml;
-    xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>" + heading + L"</text>" +
-                (text.empty() ? std::wstring() : L"<text>" + text + L"</text>") + L"</binding></visual><audio silent=\"true\"/></toast>");
+    const auto line = [](const std::wstring& of) { return of.empty() ? std::wstring() : L"<text>" + of + L"</text>"; };
+    xml.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>" + heading + L"</text>" + line(text) + line(third) +
+                L"</binding></visual><audio silent=\"true\"/></toast>");
     ToastNotification toast(xml);
     toast.SuppressPopup(true);
     toast.Tag(tag);
@@ -362,7 +364,7 @@ void names() {
         check(w.now().arrived == sent, "it is heard of: " + said(w.now()));
         return w.now().who;
     };
-    check(arrives(L"Marin Vale", L"the words of the message") == L"Marin Vale", "who wrote: the heading, and not a word of the text");
+    check(arrives(L"Marin Vale", L"the words of the message") == L"Marin Vale", "who wrote: the heading alone");
 
     // often: about one go in twenty, Windows gives two of them the same time
     int newest = 0;
@@ -405,6 +407,30 @@ void names() {
     check(!w.now().unread && w.now().who.empty(), "open(): the name is gone at once");
     Sleep(300);
     sweep();
+}
+
+// What was written: the text under the heading, and no third. Every word here is made up.
+void words() {
+    Watched w;
+    unsigned sent = 0;
+    const auto arrives = [&](const std::wstring& text, const std::wstring& third = L"") {
+        show(kApp, L"w" + std::to_wstring(sent), L"Marin Vale", text, third);
+        ++sent;
+        w.until([&](const auto& n) { return n.arrived == sent; });
+        return w.now().words;
+    };
+    check(arrives(L"\x200EI am\ndownstairs \x2764", L"a third line") == L"I am downstairs \x2764",
+          "what was written: the second text, one line, and no third");
+    check(arrives(std::wstring(499, L'a') + L"\U0001F600b") == std::wstring(499, L'a'), "500 at most, and no half of a pair");
+    check(arrives(L"").empty(), "a heading alone: no words");
+    check(arrives(L"I am downstairs") == L"I am downstairs", "again words");
+    if (canOpen) {
+        w.part->open();
+        check(!w.now().unread && w.now().words.empty(), "open(): the words are gone at once");
+        Sleep(300);
+    }
+    sweep();
+    Sleep(500);
 }
 
 // at every step of a piece of news: not yet said, being gathered, being asked for, counted
@@ -468,6 +494,7 @@ int main(int argc, char** argv) {
         inFront();
         opening();
         names();
+        words();
         destroyed();
         nothingLeft();
     } catch (const winrt::hresult_error& e) {

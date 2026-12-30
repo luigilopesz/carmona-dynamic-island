@@ -34,7 +34,8 @@ public:
     void line(double now);                                    // the lyric line changed
     void sessions(const std::vector<Session>& s, double now);  // `since` must not change while the state does not
     // WhatsApp, told whenever something changed. arrived counts up with each message; unread: not opened since.
-    void chat(unsigned arrived, bool unread, double now, const std::wstring& who = {});   // who: of the newest one
+    // who, words: of the newest one. With words its turn is the card, without them the slim pill.
+    void chat(unsigned arrived, bool unread, double now, const std::wstring& who = {}, const std::wstring& words = {});
     // A call, told whenever it changes; id 0: none. While it rings it goes over everything else;
     // accepted, it has the pill for as long as it runs. since and until: as `now`.
     void call(const Call& c, double now);
@@ -123,8 +124,8 @@ private:
 
     struct Spring { double x = 0, v = 0, to = 0; };
     enum { W, H, RT, RB, Y, P, LY, LM, Split, Dx, Springs };
-    // Hp, Hc: the assistant's pill and card; Td: the empty island's card
-    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Hp, Hc, Td, Ramps };
+    // Hp, Hc: the assistant's pill and card; Td: the empty island's card; Ms: the message's
+    enum { Lg, Cg, Sm, Cl, Sn, Mu, Ci, Mn, Sw, Cw, Nt, Nl, Dt, Vo, Hp, Hc, Td, Ms, Ramps };
 
     // Where everything is heading: the island "as it will be when the motion ends".
     struct Target {
@@ -180,6 +181,7 @@ private:
     std::string pressedOn_;                   // the conversation a click on the held button would have opened then
     // The open card is the empty island's "Today", and on it Timer was picked: both as the next opening forgets them
     bool today_ = false, picking_ = false;
+    bool reading_ = false;                    // the card that was opened is the message's
     Control lit_ = Control::None;             // the button the mouse is on
     double circleAt_ = Never;                 // the middle of the circle the mouse got onto, until it has left that spot
     // The circle's choice, over what the rules would put in front. Music: until Claude's circle is clicked or there is no
@@ -280,10 +282,11 @@ private:
     // WhatsApp
     unsigned arrived_ = 0;                    // as last told
     bool waiting_ = false;                    // a message arrived and WhatsApp has not been opened since
-    std::wstring who_;                        // who wrote the newest, as last told
+    std::wstring who_, words_;                // who wrote the newest and what, as last told
     double chatSpark_ = -Never;               // its last spark: the next one 5 s later at the earliest
     // its own pill: comes when the spark has run, and is out, or waits for its turn, until then; 0: neither
     double chatAt_ = Never, chatUntil_ = 0;
+    double chatSince_ = 0, came_ = -Never;    // when its turn came out, and when the newest message came
 
     // the notes
     NoteKind short_ = NoteKind::None;         // Power or Headphones: waits for its turn or has it, until shortUntil_

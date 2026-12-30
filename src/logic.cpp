@@ -36,7 +36,7 @@ struct RampRate { double full, back; };
 constexpr double Sooner = 100;
 constexpr RampRate Rates[] = {{430, 2.5}, {430, 2.5}, {230, 1.25}, {230, 1.25}, {230, 1.25}, {150, 1.5}, {150, 1}, {430, 2.5},
                               {230, 1.25}, {150, 1}, {230, 1.25}, {430 - Sooner, 2.5}, {150, 1}, {230, 1.25}, {230, 1.25}, {430, 2.5},
-                              {430, 2.5}};
+                              {430, 2.5}, {430, 2.5}};
 constexpr RampRate Reduced = {120, 1};
 // the second circle's neck and stretch
 constexpr double NeckHeld = PillH + 5.6;  // from the pill end's middle to the circle's: farther than this the neck breaks
@@ -232,6 +232,7 @@ void Logic::reveal(Tracked& e, double now) {
     e.revealAt = Never;
     e.missed = onlyTheLine() && calls(e);
     if (onlyTheLine() || !calls(e)) return;  // or it was opened while its spark ran
+    if (reading_ && e.latest.state == ClaudeState::Needs) open_ = false;   // a question goes before the message's card
     if (phoneRings() || menu_ || waveMain_ || helping() || (open_ && target_.look == Look::Large && (target_.front == Front::Music || target_.front == Front::Note || target_.front == Front::None)) || waits(e))
         e.owed = Takeover;  // later
     else e.takeUntil = now + Takeover;
@@ -255,15 +256,24 @@ void Logic::comeBack(double now) {
         if (e.missed) reveal(e, now);
 }
 
-void Logic::chat(unsigned arrived, bool unread, double now, const std::wstring& who) {
+// how long a message's card is out: the time to read it
+static double readTime(const std::wstring& words) { return std::clamp(4 + .05 * words.size(), 5.0, 12.0); }
+
+void Logic::chat(unsigned arrived, bool unread, double now, const std::wstring& who, const std::wstring& words) {
     advance(now);
     const bool news = arrived != arrived_;
-    const bool out = target_.front == Front::Chat;   // its pill has the island
+    const bool out = target_.front == Front::Chat;   // its pill or card has the island
     arrived_ = arrived;
+    if (news) came_ = now;
     waiting_ = unread && (waiting_ || news);  // opened here: nothing waits until the next one arrives
     // out, and somebody else writes: the name changes in place and has 5 s of its own. The same one gets no more time.
-    if (news && unread && out && who != who_) chatUntil_ = now + 5;
-    who_ = who;
+    // With words every message changes the card in place and has their time, to 15 s from when it came out at most.
+    if (news && unread && out) {
+        if (words.empty()) {
+            if (who != who_) chatUntil_ = now + 5;
+        } else if (chatUntil_ != 0) chatUntil_ = std::min(now + readTime(words), chatSince_ + 15);
+    }
+    who_ = who, words_ = words;
     // a spark for a message, but none within 5 s of WhatsApp's last and none while one runs
     if (news && unread && !off_ && now - chatSpark_ >= Again && now - sparkAt_ >= .9) {
         sparkAt_ = chatSpark_ = now;
@@ -587,9 +597,9 @@ void Logic::pointer(float x, float y, double now, bool real) {
         const double w = s_[W].x, h = s_[H].x, top = s_[Y].x, r = s_[ay < top + h / 2 ? RT : RB].x;
         return inBox(ax, ay, s_[Dx].x - (w + Gap * share()) / 2, top, w, h, std::min(r, h / 2));
     };
-    // (with nothing left to show there is nothing to reopen, but the menu always has its choices)
-    const bool back = moved && !seeThrough() && !gone_ && s_[H].x > Closed && (menuLeft_ || music_ != Music::None || anyShown()) &&
-                      shows(x, y) && !shows(px_, py_);
+    // (with nothing left to show there is nothing to reopen, but the menu always has its choices, and "Today" its own)
+    const bool back = moved && !seeThrough() && !gone_ && s_[H].x > Closed &&
+                      (menuLeft_ || today_ || (reading_ && waiting_) || music_ != Music::None || anyShown()) && shows(x, y) && !shows(px_, py_);
     px_ = x, py_ = y;
     havePos_ = present_ = true;
     // a press on the screenshot that moves is a drag: the app takes it from here, and the press gets no release
@@ -609,7 +619,10 @@ void Logic::pointer(float x, float y, double now, bool real) {
             aim();  // hovering can bring the paused song back, which moves the pill
         }
     }
-    if (back && (menuLeft_ || canOpen())) menu_ = menuLeft_, openUp(), aim();  // at once, and before hover() takes the pointer for gone
+    if (back && (menuLeft_ || canOpen())) {   // at once, and before hover() takes the pointer for gone
+        const bool reading = reading_;        // the card that is closing is the one that comes back
+        menu_ = menuLeft_, openUp(), reading_ = reading, aim();
+    }
     hover(now);
     if (moved && hovering_ && inside() && canOpen()) {
         if (s_[H].x > Closed) openUp();  // back while it is still closing: reverse at once
@@ -779,6 +792,8 @@ Control Logic::controlAt(double x, double y) const {
         }
         return Control::Body;
     }
+    // where the circle was that opened the message's card, also beside the card: a click there opens WhatsApp as it did
+    if (t.look == Look::Large && t.front == Front::Chat && std::hypot(x - circleAt_, y - (Top + R)) <= R) return Control::Body;
     if (t.look != Look::Large || !inBox(x, y, t.left, t.y, t.w, t.h, t.rTop)) return Control::None;
     const double cx = x - t.left, cy = y - t.y;
     const auto at = [&](double bx, double by) { return std::abs(cx - bx) <= 26 && std::abs(cy - by) <= 23; };
@@ -790,7 +805,7 @@ Control Logic::controlAt(double x, double y) const {
     }
     if (t.front == Front::None && layer(Td).opacity > Seen) {
         for (int i = 0; i < 4; ++i)
-            if (std::hypot(cx - todayX(i, picking_), cy - todayY(later())) <= 24) return todayButton(i, picking_);
+            if (std::hypot(cx - todayX(i), cy - todayY(later())) <= 24) return todayButton(i, picking_);
     }
     if (t.front == Front::Note && layer(Nl).opacity > Seen) {
         const bool call = t.note == NoteKind::Call;
@@ -891,7 +906,7 @@ void Logic::act(Control c) {
         suppress_ = hovering_;
         restDue_ = Never;
     };
-    const auto closeToday = [&] { getOutOfTheWay(), turn(t_); };   // and what waited for the card has its turn
+    const auto closeCard = [&] { getOutOfTheWay(), turn(t_); };   // and what waited for the card has its turn
     switch (c) {
         case Control::Toggle: ask(Action::Toggle); break;
         case Control::Next: ask(Action::Next); break;
@@ -905,8 +920,9 @@ void Logic::act(Control c) {
             ask(Action::Loop), actions_.back().loop = loopAsked_;
             break;
         case Control::Save: ask(Action::Save); break;
-        case Control::Spotify: ask(Action::OpenSpotify), closeToday(); break;
-        case Control::ClaudeApp: ask(Action::OpenClaude), closeToday(); break;
+        case Control::Spotify: ask(Action::OpenSpotify), closeCard(); break;
+        case Control::ClaudeApp: ask(Action::OpenClaude), closeCard(); break;
+        case Control::ChatApp: ask(Action::OpenWhatsApp), waiting_ = false, closeCard(); break;   // as its circle
         case Control::TimerPick: picking_ = true, askedUntil_ = t_ + .5; break;   // a double click's second half starts none
         case Control::Mode:
             lyrics_ = !lyrics_, ask(Action::ModeChanged);
@@ -981,7 +997,7 @@ void Logic::act(Control c) {
             }
             // the empty island's pill opens "Today", and on that card only its buttons do anything
             if (target_.front == Front::None) {
-                if (target_.look == Look::Slim) openUp(), today_ = true;
+                if (target_.look == Look::Slim) openUp();
                 break;
             }
             // a running call's pill opens its card; the card, a connecting pill and an ended one do nothing
@@ -996,6 +1012,7 @@ void Logic::act(Control c) {
             if (target_.front == Front::Chat) {
                 ask(Action::OpenWhatsApp);
                 waiting_ = false;
+                if (target_.look == Look::Large) { closeCard(); break; }
                 target_.front = Front::None;
                 // the time comes in its place, and is not in use
                 if (music_ != Music::Playing && !anyShown()) leave(t_);
@@ -1069,7 +1086,7 @@ void Logic::act(Control c) {
             if (!menu_ && t_ < askedUntil_) break;
             startTimer(60 * minutes[static_cast<int>(c) - static_cast<int>(Control::Timer5)]);
             if (menu_) closeMenu();
-            else closeToday();   // the same four on the empty island's card
+            else closeCard();   // the same four on the empty island's card
             break;
         }
         case Control::Screen1: case Control::Screen2: case Control::Screen3: case Control::Screen4:
@@ -1144,13 +1161,17 @@ bool Logic::inside() const {
 
 bool Logic::canOpen() const {
     if (open_ || suppress_ || held_ || pressed_ != Control::None || t_ < deafUntil_) return false;
-    // the empty pill, WhatsApp's, the wave's and the assistant's never grow under the mouse
-    if (target_.front == Front::None || target_.front == Front::Chat || target_.front == Front::Voice || target_.front == Front::Help)
-        return false;
-    if (target_.front == Front::Note && !opens(target_.note)) return false;
     const Control c = controlAt(px_, py_);
-    // Claude's pill opens from anywhere on it, not from the song's circle beside it or the gap before that
-    if ((target_.front == Front::Claude || target_.front == Front::Note) && s_[H].x <= Closed) return c == Control::Body;
+    // WhatsApp's circle opens the message's card, whatever has the pill
+    if (c == Control::Circle && target_.sign == Sign::Chat) return waiting_ && !words_.empty();
+    // the wave's pill and the assistant's never grow under the mouse, nor WhatsApp's with no words; nor is its card opened
+    // that came by itself
+    if (target_.front == Front::Voice || target_.front == Front::Help) return false;
+    if (target_.front == Front::Chat && (words_.empty() || target_.look == Look::Large)) return false;
+    if (target_.front == Front::Note && !opens(target_.note)) return false;
+    // Claude's pill opens from anywhere on it, not from the song's circle beside it or the gap before that; so do a note's,
+    // the time's and WhatsApp's
+    if (target_.front != Front::Music && s_[H].x <= Closed) return c == Control::Body;
     return c == Control::None || c == Control::Body;  // resting on a button never opens
 }
 
@@ -1168,11 +1189,15 @@ void Logic::hover(double now) {
 
 void Logic::openUp() {
     open_ = true;
-    today_ = picking_ = false;
+    today_ = target_.front == Front::None;
+    picking_ = false;
+    // from its pill, or from WhatsApp's circle, which then counts as the island for as long as the card is open
+    const bool circle = target_.sign == Sign::Chat && controlAt(px_, py_) == Control::Circle;
+    reading_ = circle || target_.front == Front::Chat;
     restDue_ = Never;
     menuLeft_ = false;
     openedL_ = target_.pillL;
-    openedR_ = target_.pillR;
+    openedR_ = target_.pillR + (circle ? target_.gap : 0);
 }
 
 void Logic::leave(double now) {
@@ -1393,10 +1418,16 @@ void Logic::aim() {
                           ((!open_ || (t.front == Front::None && !today)) && !onPill && !onCircle && pressed_ == Control::None)) &&
                          !menu_ && !helped_ && !(t.front == Front::Claude && (question || finish)) && t.note != NoteKind::Call && !isShort(t.note) &&
                          !(t.note == NoteKind::Meeting && meetingPill_ != 0);
-    if (chatUntil_ != 0 && borrows) t.front = Front::Chat, t.note = NoteKind::None;
-    if (t.front == Front::Claude && target_.front != Front::Claude) restDue_ = Never;  // taking the pill under a mouse is no move onto it
+    // The message's card that was opened keeps the island for as long as it is open. None comes by itself over a
+    // dictation's wave.
+    const bool reads = reading_ && open_ && waiting_ && !words_.empty() && !menu_ && !helped_ && !ringing;
+    if (reads || (chatUntil_ != 0 && borrows && (words_.empty() || !voice))) t.front = Front::Chat, t.note = NoteKind::None;
+    else if (reading_ && !menu_) open_ = false;   // it has given way: nothing else opens in its place
+    if (t.front == Front::Chat && target_.front != Front::Chat) chatSince_ = t_;
+    // taking the pill under a mouse is no move onto it, and nor is what takes the time's place
+    if (t.front != target_.front && (t.front == Front::Claude || t.front == Front::None || target_.front == Front::None)) restDue_ = Never;
     // nothing left to open: what comes later does not open by itself
-    if ((t.front == Front::None && !today) || t.front == Front::Chat || t.front == Front::Voice || t.front == Front::Help ||
+    if ((t.front == Front::None && !today) || (t.front == Front::Chat && words_.empty()) || t.front == Front::Voice || t.front == Front::Help ||
         (t.front == Front::Note && !opens(t.note)))
         open_ = false;
     // the assistant has words to show once it has heard; its card only where there is room for them
@@ -1412,8 +1443,12 @@ void Logic::aim() {
     } else if (readUntil_ == 0) readUntil_ = t_ + 6 + .05 * help_.say.size();
     t.look = ringing ? (going_ || (away_ && !hovering_) ? Look::Strip : Look::Large)
              : menu_ ? Look::Large : off_ || going_ ? Look::Strip : words && room_ == Room::Card ? Look::Large
-             : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && (t.front != Front::None || today) ? Look::Large : hovering_ || !onlyTheLine() ? Look::Slim : Look::Strip;
+             : t.front == Front::Voice || t.front == Front::Help ? Look::Slim : open_ && (t.front != Front::None || today) ? Look::Large
+             : t.front == Front::Chat && !words_.empty() && chatUntil_ != 0 ? Look::Large : hovering_ || !onlyTheLine() ? Look::Slim : Look::Strip;
     t.lyr = t.front == Front::Music && lyrics_ && hasLyrics_;
+    // another card: what closes later is not "Today", nor the message's
+    if (t.look == Look::Large && t.front != Front::None) today_ = false;
+    if (t.look == Look::Large) reading_ = t.front == Front::Chat;   // also one that came by itself
     // a hold on the time bar ends, without a jump, where the card loses the bar
     if (pressed_ == Control::Seek && !(t.look == Look::Large && t.front == Front::Music && seekable(extras_, dur_))) pressed_ = Control::None;
 
@@ -1489,6 +1524,7 @@ void Logic::aim() {
               : t.front == Front::Help ? helpHeight(helpLines(), help_.state == Helping::Asking || helpAt_.r > helpAt_.l, help_.state == Helping::Asking)
               : t.front == Front::Note ? kNoteCard
               : t.front == Front::Claude ? metrics_.claudeLarge
+              : t.front == Front::Chat ? messageHeight(metrics_.chatLines)
               : t.front == Front::None ? todayHeight(later()) : 200.5 + (t.lyr ? 50 : 0);
         t.rTop = t.rBottom = std::min(44.0, t.h / 2);  // the Claude card alone is that low
         t.y = Top;
@@ -1598,7 +1634,7 @@ void Logic::fire(double now) {
     if (now >= demoDone_) demoDone_ = Never, engine_ = Updating::UpToDate, row_ = menu_ ? engine_ : Updating::Idle;
     if (now >= leaveDue_) leave(now);
     if (!hovering_ && linger_ != 0 && now >= linger_) linger_ = 0;
-    if (now >= chatAt_) chatAt_ = Never, chatUntil_ = now + 5;
+    if (now >= chatAt_) chatAt_ = Never, chatUntil_ = now + (words_.empty() ? 5 : readTime(words_));
     if (chatUntil_ != 0 && now >= chatUntil_ && !(hovering_ && target_.front == Front::Chat)) chatUntil_ = 0;
     if (short_ != NoteKind::None && now >= shortUntil_ && !(hovering_ && shortOut())) short_ = NoteKind::None;
     if (now >= meetingAt_) {   // it appears, and again as it starts: a spark and its pill for 8 s
@@ -1660,6 +1696,7 @@ bool Logic::wanted(int ramp) const {
         case Vo: return look == Look::Slim && front == Front::Voice;
         case Hp: return look == Look::Slim && front == Front::Help;
         case Hc: return look == Look::Large && front == Front::Help;
+        case Ms: return look == Look::Large && front == Front::Chat;
         case Nt: return look == Look::Slim && front == Front::Note;
         case Nl: return look == Look::Large && front == Front::Note;
         case Dt: return (mic_ || camera_ || (look == Look::Strip && live())) && !off_;   // in every look, also on the line
@@ -1815,7 +1852,7 @@ double Logic::share() const {
 Layer Logic::layer(int ramp) const {
     const double r = ramp_[ramp];
     if (reduced_) return {static_cast<float>(std::min(1.0, r / Reduced.full)), 0};
-    if (ramp == Lg || ramp == Cg || ramp == Mn || ramp == Nl || ramp == Hc) {
+    if (ramp == Lg || ramp == Cg || ramp == Mn || ramp == Nl || ramp == Hc || ramp == Ms) {
         const double at = ramp == Nl ? r + Sooner : r;
         return {static_cast<float>(curve(at, {{200, 0}, {270, .8}, {370, .9}, {430, 1}})),
                 static_cast<float>(curve(at, {{200, 10}, {270, 3}, {330, 1.2}, {430, 0}}))};
@@ -1881,6 +1918,8 @@ const Frame& Logic::step(double now) {
     if (target_.sign != Sign::None) f.sign = target_.sign;
     else if (f.circleSign == 0) f.sign = Sign::None;
     f.slimChat = layer(Sw);
+    f.largeChat = layer(Ms);
+    f.chatOld = now >= came_ + 60;
     f.slimVoice = layer(Vo);
     for (int i = 0; i < kVoice; ++i) f.voice[i] = static_cast<float>(voice_[i]);
     f.trouble = trouble_;
@@ -1955,6 +1994,8 @@ double Logic::nextWake(double now) const {
     if (target_.look != Look::Strip && has(NoteKind::Meeting) && now < meetingStart_ &&
         (target_.note == NoteKind::Meeting || (target_.split > 0 && target_.sign == Sign::Meeting)))
         d = std::min(d, meetingStart_ - (std::ceil((meetingStart_ - now - 1e-7) / 60) - 1) * 60);
+    // the message's card says "now" for a minute
+    if (target_.look == Look::Large && target_.front == Front::Chat && now < came_ + 60) d = std::min(d, came_ + 60);
     // the large Claude look counts each session's seconds
     if (target_.look == Look::Large && target_.front == Front::Claude)
         for (const Session& s : shown()) d = std::min(d, s.since + std::floor(now - s.since) + 1);

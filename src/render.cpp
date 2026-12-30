@@ -379,6 +379,7 @@ struct Renderer::Impl {
     Style title, sub, lyric, name, small_, ask, time, bubble, strong;   // strong: a limit's number in the slim pill
     Style huge, ring11, ten, percent;   // the notes': the timer's digits, those in a ring, a ring's number, the battery's
     Style degrees;                      // the card "Today": the weather's
+    Style spoken;                       // what was written, on the message's card
     CompositionEffectFactory blur{ nullptr };
     std::vector<CompositionVisualSurface> sources;   // of every group's blur
 
@@ -395,6 +396,10 @@ struct Renderer::Impl {
 
     Group lg, cg, sm, cl, sn, art, wave, circle;
     Group sw;                            // WhatsApp's own slim pill
+    Group mc;                            // the message's card
+    Img message;                         // all of it, one picture: held only while there is a message
+    std::wstring messageKey;             // what is on it
+    float messageH = 154;                // of the card as it is painted
     Img chatMark, chatName, chatState;
     Button chatSign;                     // and what sits on the circle while it is WhatsApp's
     float chatStateW = 0;
@@ -561,7 +566,7 @@ struct Renderer::Impl {
 
     // Nothing but the line: no pill, no card, no circle, no spark. None of it is on a surface.
     static bool lineAlone(const Frame& f) {
-        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.largeHelp, &f.today, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice, &f.slimHelp })
+        for (const Layer* l : { &f.largeMusic, &f.largeClaude, &f.largeMenu, &f.largeNote, &f.largeHelp, &f.today, &f.slimMusic, &f.slimClaude, &f.slimNone, &f.slimChat, &f.slimNote, &f.slimVoice, &f.slimHelp, &f.largeChat })
             if (l->opacity > .01f) return false;
         return f.look == Look::Strip && f.h <= 14 && f.split <= .15f && f.spark >= .9f;
     }
@@ -762,6 +767,7 @@ struct Renderer::Impl {
         ring11 = style(11, 600, 14, 15);
         ten = style(10, 600, 14, 14);
         degrees = style(28, 600, 28, 34);
+        spoken = style(16.46f, 500, 17, 23);
         percent = style(14.53f, 600, 17, 20.3f);
         // the drawing's "100%" is 38.3 wide: the letters' own side bearings come on top of that
         percent = style(14.53f * 39.5f / textWidth(L"100%", percent), 600, 17, 20.3f);
@@ -881,10 +887,10 @@ struct Renderer::Impl {
         stage.Children().InsertAtTop(inside);
 
         lg = group(inside); cg = group(inside); sm = group(inside); cl = group(inside); sn = group(inside); sw = group(inside);
-        nt = group(inside); nl = group(inside); vw = group(inside); hs = group(inside); hl = group(inside); tc = group(inside);
+        nt = group(inside); nl = group(inside); vw = group(inside); hs = group(inside); hl = group(inside); tc = group(inside); mc = group(inside);
         art = group(inside); wave = group(inside); circle = group(inside);
         mg = group(inside);
-        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &hs, &hl, &tc, &art, &wave, &circle, &mg };
+        groups = { &lg, &cg, &sm, &cl, &sn, &sw, &nt, &nl, &vw, &hs, &hl, &tc, &mc, &art, &wave, &circle, &mg };
         above = c.CreateContainerVisual();
         inside.Children().InsertAtTop(above);
         tag = img(above);
@@ -976,6 +982,7 @@ struct Renderer::Impl {
         button(helpSmall, Control::HelpOk, hs.content);
         button(helpRound, Control::HelpStop, hs.content);
         helpCard = img(hl.content);
+        message = img(mc.content);
         button(helpStop, Control::HelpStop, hl.content);
         button(helpYes, Control::HelpOk, hl.content);
         chatMark = img(sw.content);
@@ -1148,6 +1155,51 @@ struct Renderer::Impl {
         chatNamePicture();
         sprite(chatState, chatStateW + 2, 22, [&](ID2D1DeviceContext* dc) { chatNews(dc, -chatStateW / 2, -10.15f); });
         chatSignPicture();
+    }
+
+    // ---------- the message's card: WhatsApp's logo, who wrote and when, and what, in a bubble ----------
+    // what was written, wrapped to the widest bubble and cut after `lines` with dots
+    com_ptr<IDWriteTextLayout> spokenText(const std::wstring& written, int lines) {
+        const float step = std::round(23 * s) / s;   // as the assistant's lines: whole pixels apart
+        auto l = layout(oneLine(written), spoken, 368 - 36, lines * step + .5f);
+        l->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
+        l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, step, spoken.baseline);
+        ending(l.get(), spoken);
+        return l;
+    }
+    UINT32 spokenLines(const std::wstring& written) {   // all of them, not cut
+        DWRITE_TEXT_METRICS m{};
+        check_hresult(spokenText(written, 100)->GetMetrics(&m));
+        return m.lineCount;
+    }
+    void messageCard(const Frame& f, const Content& k) {
+        if (f.look != Look::Large || f.front != Front::Chat) return;   // on its way out it keeps what it says
+        const std::wstring when = f.chatOld ? k.wrote : L"now";
+        const std::wstring key = k.who + L"\n" + when + L"\n" + k.words;
+        if (key == messageKey) return;
+        messageKey = key;
+        const UINT32 all = spokenLines(k.words);
+        const int lines = std::clamp((int)all, 1, 4);
+        messageH = messageHeight(lines);
+        put(message, 0, 0, kLW, messageH, [&](ID2D1DeviceContext* dc) {
+            dc->FillRoundedRectangle({ { 20, 20, 68, 68 }, 13, 13 }, solid(dc, 0x20b15a).get());
+            svg(dc, 28, 28, 32, 32, "20 20", whatsapp("#fff"));
+            fading(dc, chatWords(k.who), title, 82, row_(dc, 23.5f + title.baseline, -.15f), kLW - 20);
+            html(dc, L"WhatsApp, " + when, ask, 82, 45.5f + ask.baseline, 0x9a9a9f);
+            const auto text = spokenText(k.words, lines);
+            DWRITE_TEXT_METRICS m{};
+            check_hresult(text->GetMetrics(&m));
+            const float right = 20 + (all > 4 ? 368.f : std::min(368.f, std::ceil(m.width) + 36)), bottom = messageH - 22;
+            // corners of 24, the top left one of 6: a second shape fills that corner out
+            com_ptr<ID2D1RoundedRectangleGeometry> round, tip;
+            check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, 84, right, bottom }, 24, 24 }, round.put()));
+            check_hresult(d2f->CreateRoundedRectangleGeometry({ { 20, 84, 50, 114 }, 6, 6 }, tip.put()));
+            ID2D1Geometry* both[] = { round.get(), tip.get() };
+            com_ptr<ID2D1GeometryGroup> bubbled;
+            check_hresult(d2f->CreateGeometryGroup(D2D1_FILL_MODE_WINDING, both, 2, bubbled.put()));
+            dc->FillGeometry(bubbled.get(), solid(dc, 0x1d4833).get());
+            dc->DrawTextLayout({ 38, 96.5f }, text.get(), solid(dc, 0xffffff).get(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        });
     }
 
     com_ptr<IDWriteTextLayout> layout(const std::wstring& text, const Style& st, float width = 100000, float height = 100) {
@@ -1638,17 +1690,15 @@ struct Renderer::Impl {
         if (key == discKey) return;
         discKey = key;
         const float cy = todayY(f.later);
-        const int discs = f.picking ? 4 : 3;
-        today[3].node.IsVisible(f.picking);
         put(todayWords, 0, cy + 28, kLW, 22, [&](ID2D1DeviceContext* dc) {
-            const wchar_t* const labels[] = { L"Spotify", L"Timer", L"Claude" };
-            for (int i = 0; i < discs; i++) {
+            const wchar_t* const labels[] = { L"Spotify", L"WhatsApp", L"Timer", L"Claude" };
+            for (int i = 0; i < 4; i++) {
                 const wchar_t* const word = f.picking ? L"min" : labels[i];
-                html(dc, word, time, todayX(i, f.picking) - textWidth(word, time) / 2, cy + 41.2f, 0x8e8e93);
+                html(dc, word, time, todayX(i) - textWidth(word, time) / 2, cy + 41.2f, 0x8e8e93);
             }
         });
-        for (int i = 0; i < discs; i++) {
-            const float cx = todayX(i, f.picking);
+        for (int i = 0; i < 4; i++) {
+            const float cx = todayX(i);
             fixed(today[i], { cx - 24, cy - 24, 48, 48 }, [&](ID2D1DeviceContext* dc) {
                 dc->FillEllipse({ { cx, cy }, 24, 24 }, solid(dc, 0x1c1c1e).get());
                 if (f.picking) {   // the timer's minutes, in the same places
@@ -1656,9 +1706,10 @@ struct Renderer::Impl {
                     html(dc, n[i], title, cx - textWidth(n[i], title) / 2, cy + .364f * title.size, 0xffffff);
                     return;
                 }
-                const char* const shapes[] = { kSpotifyMark, kStopwatch, burst() };
-                const float side = i == 0 ? 24.f : i == 2 ? 20.f : 22.f;
-                svg(dc, cx - side / 2, cy - side / 2, side, side, i == 2 ? "20 20" : "24 24", shapes[i]);
+                if (i == 0) return svg(dc, cx - 12, cy - 12, 24, 24, "24 24", kSpotifyMark);
+                if (i == 1) return svg(dc, cx - 11, cy - 11, 22, 22, "20 20", whatsapp());
+                if (i == 2) return svg(dc, cx - 11, cy - 11, 22, 22, "24 24", kStopwatch);
+                svg(dc, cx - 10, cy - 10, 20, 20, "20 20", burst());
             });
         }
     }
@@ -2467,7 +2518,7 @@ struct Renderer::Impl {
         if (dirty) {
             timesKey.clear();
             markKey.clear(), cardKey.clear(), signKey.clear(), saidKey.clear(), askedKey.clear();
-            headKey.clear(), nextKey.clear(), discKey.clear();
+            headKey.clear(), nextKey.clear(), discKey.clear(), messageKey.clear();
             for (Face& a : faces) a.key.clear();
             menuDrawn = callDrawn = markDrawn = -1;
             haveShape = false;
@@ -2551,6 +2602,9 @@ struct Renderer::Impl {
         for (int i = 0; i < 4; i++) today[i].is = todayButton(i, f.picking);
         large(tc, f.today, todayHeight(f.later));
         if (f.today.opacity > .01f) todayCard(f, k);
+        if (f.largeChat.opacity > .01f) messageCard(f, k);   // first: it says how high the card is
+        else if (k.words.empty()) forget(message), messageKey.clear();   // no message: no picture of one is held
+        large(mc, f.largeChat, messageH);
 
         // slim
         // what is at a slim pill's right end keeps its distance from the left one while the dot takes its room
@@ -2784,6 +2838,7 @@ Metrics Renderer::measure(const Content& c) {
         m.claudeLimit = limited(top, c.limits);
         m.claudeLarge = claudeHeight(top.lines, std::min<int>(4, (int)c.sessions.size() - 1), top.buttons(), m.claudeLimit);
     }
+    if (!c.words.empty()) m.chatLines = std::clamp((int)d->spokenLines(c.words), 1, 4);
     if (!c.help.say.empty() || c.help.asks) m.helpLines = d->helpLines(c.help.say), m.helpSlim = d->helpWide(c.help);
     if (!c.who.empty()) {   // laid out as Claude's; "WhatsApp" fits the pill as it is
         const float who = d->textWidth(oneLine(c.who), d->name), news = d->textWidth(L"New message", d->name);

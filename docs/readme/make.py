@@ -21,8 +21,8 @@ WARM = (255, 128, 92)
 ROUND = 28  # the picture's corners, px
 STILLS = ("slim", "lyrics", "player", "player-lyrics", "both", "needs-you", "card", "line", "menu", "keys",
           "whatsapp", "timer", "meeting", "headphones", "limits", "dictation", "dictation-song")
-HIGH = {"menu": 1060, "keys": 700}  # the tall cards; else 600
-SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "whatsapp", "timer", "headphones", "dictation", "dictation-song")  # only a pill, or little of it: a lower picture
+HIGH = {"menu": 1060, "keys": 700, "whatsapp": 440}  # the tall cards; else 600
+SLIM = ("line", "meeting", "slim", "lyrics", "both", "needs-you", "timer", "headphones", "dictation", "dictation-song")  # only a pill, or little of it: a lower picture
 
 INK, SOFT = (255, 255, 255), (214, 210, 240)  # text: white, and a quieter one
 

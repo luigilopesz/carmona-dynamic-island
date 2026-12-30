@@ -10,6 +10,8 @@
 //                                  logic and the renderer make them on a window that is never shown
 //   render_demo --monitors <png>   nothing shows: the menu with one to four monitors, checked, and a picture
 //   render_demo --today <png>      nothing shows: the empty island's pill and card at 80 and 110 %, checked, and a picture
+//   render_demo --message <png>    nothing shows: the message's card with one line, three, a cut one and no name, and
+//                                  "Today", checked, and a picture
 //   render_demo --calls <png>      nothing shows: every look of a call, ringing and running, over a bright and a dark ground,
 //                                  measured, and <png> with -motion: the cards coming and going frame by frame (25 s)
 //   render_demo --dictation <png>  nothing shows: the dictation's waves, the menu's talk key and its troubles, enlarged
@@ -4408,7 +4410,7 @@ static int todaySheet(const wchar_t* path) {
             }
             n.wait(1.5);   // the pill is there with no mouse
             if (of.card) callPress(n, 0, 29), n.wait(1.5);
-            if (of.picked) callPress(n, n.f.left + todayX(1, false), n.f.top + todayY(n.f.later)), n.wait(.5);
+            if (of.picked) callPress(n, n.f.left + todayX(2), n.f.top + todayY(n.f.later)), n.wait(.5);
             if (of.card) n.logic.pointer(n.f.left + 200, n.f.top + 90, n.t), n.wait(1);   // on the card, on nothing
             pump(300);
             const int high = (int)std::ceil((of.card ? 250 : 60) * k);
@@ -4451,14 +4453,12 @@ static int todaySheet(const wchar_t* path) {
                 say(!lit(0, 0, 20, h) && !lit(388, 0, 408, h) && !lit(0, 0, 408, 14) && !lit(0, h - 10, 408, h), "something at its edge");
                 say(lit(27, 25, 180, 58) && lit(27, 63, 200, 84), "no time or date");
                 say(!lit(0, 86, 408, 97) && (!row || !lit(0, 121, 408, 133)) && !lit(0, top + 49.5f, 408, top + 53), "rows that touch");
-                const int buttons = of.picked ? 4 : 3;
-                for (int i = 0; i < buttons; i++) {
-                    const float cx = todayX(i, of.picked);
+                for (int i = 0; i < 4; i++) {
+                    const float cx = todayX(i);
                     say(lit(cx - 12, top + 12, cx + 12, top + 36) && lit(cx - 24, top + 54, cx + 24, top + 70), "a button is missing");
-                    if (i < buttons - 1) say(!lit(cx + 28, top, todayX(i + 1, of.picked) - 28, top + 72), "buttons that touch");
+                    if (i < 3) say(!lit(cx + 28, top, todayX(i + 1) - 28, top + 72), "buttons that touch");
                 }
-                say(!lit(20, top, todayX(0, of.picked) - 28, top + 72) && !lit(todayX(buttons - 1, of.picked) + 28, top, 388, top + 72),
-                    "something beside the buttons");
+                say(!lit(20, top, todayX(0) - 28, top + 72) && !lit(todayX(3) + 28, top, 388, top + 72), "something beside the buttons");
                 say(!lit(225, 14, 262, 85), "the time or date comes too near the weather");
                 if (of.code < 0) say(!lit(262, 14, 408, 85), "something in the corner with no weather");
                 else {
@@ -4501,6 +4501,83 @@ static int todaySheet(const wchar_t* path) {
     return bad ? 1 : 0;
 }
 
+// render_demo --message <png>: the message's card as the logic and the renderer make it, on a window never shown, at 200 %
+// on a coloured ground: what is written takes one line, three, and more than the four there are, with an emoji, with no
+// name and after a minute; and "Today" with its four buttons. Every name and word here is made up.
+static int messageSheet(const wchar_t* path) {
+    const HWND hidden = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP,
+        0, 0, 800, 600, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);   // never shown
+    constexpr float k = 2;
+    Renderer renderer(hidden, k);
+    struct Case {
+        const char* what;
+        const wchar_t *who, *words;           // words null: "Today"
+        int lines = 0;
+        bool later = false;                   // a minute after it came, the mouse on it
+    };
+    const Case cases[] = {
+        { "one line", L"Marin Vale", L"I am here! Waiting downstairs", 1 },
+        { "three lines", L"Marin Vale", L"I left the keys with the neighbour on the second floor. Ring twice, she does not hear well, "
+                                        L"and tell her that I sent you.", 3 },
+        { "cut, with an emoji", L"Marin Vale and the harbour team, with all of their guests and friends",
+          L"\U0001F600 Here is the whole plan for Saturday: we meet at the old pier at nine, take the small boat over, have lunch on "
+          L"the far side, walk back along the wall and end at the lighthouse before it gets dark. Bring a coat \U0001F9E5 and water, "
+          L"and tell the others too.", 4 },
+        { "no name, after a minute", L"", L"Ok", 1, true },
+        { "Today", L"", nullptr },
+    };
+    int bad = 0;
+    const int middle = (int)std::ceil(260 * k), wide = 2 * (int)std::ceil(215 * k);
+    std::vector<uint32_t> sheet;
+    for (const Case& of : cases) {
+        NoWindow n{ renderer };
+        n.content.version = ++NoWindow::version;
+        n.content.time = L"14:32", n.content.day = L"Mon 28 Dec", n.content.date = L"Monday, 28 December";
+        n.content.sky = Sky{ 24, 2, true };
+        if (of.words) n.content.who = of.who, n.content.words = of.words, n.content.wrote = L"14:32";
+        n.logic.metrics(renderer.measure(n.content));
+        n.wait(1);
+        if (of.words) {
+            n.logic.chat(1, true, n.t, n.content.who, n.content.words), n.wait(2.5);
+            if (of.later) n.logic.pointer(n.f.left + 200, n.f.top + 40, n.t), n.wait(62);
+        } else callPress(n, 0, 29), n.wait(1.5);
+        pump(300);
+        const int high = (int)std::ceil(260 * k);
+        const std::vector<uint32_t> px = readStage(renderer, middle - wide / 2, wide, high);
+        const auto say = [&](bool ok, const char* what) {
+            if (!ok) bad++, printf("FAIL %s: %s\n", of.what, what);
+        };
+        const float w = n.f.w, h = n.f.h;
+        say(n.f.look == Look::Large && n.f.front == (of.words ? Front::Chat : Front::None), "not the card");
+        say(std::fabs(w - 408) < .5f && std::fabs(h - (of.words ? messageHeight(of.lines) : todayHeight(false))) < .5f, "its size");
+        say(!of.words || n.f.chatOld == of.later, "the wrong moment");
+        // is anything but black in this box of the island? DIP from its top left corner
+        const auto lit = [&](float x0, float y0, float x1, float y1) {
+            const int l = wide / 2 + (int)std::ceil((n.f.left + x0) * k), r = wide / 2 + (int)std::floor((n.f.left + x1) * k);
+            for (int y = std::max(0, (int)std::ceil((n.f.top + y0) * k)); y + .5f < (n.f.top + y1) * k && y < high; y++)
+                for (int x = std::max(0, l); x < r && x < wide; x++) {
+                    const uint32_t p = px[(size_t)y * wide + x];
+                    if (std::max({ p >> 16 & 255, p >> 8 & 255, p & 255 }) > 48) return true;
+                }
+            return false;
+        };
+        if (of.words) {
+            say(lit(20, 20, 68, 68) && lit(82, 23, 250, 65), "no logo or no name");
+            say(lit(30, 90, 60, h - 24), "no bubble");
+            say(!lit(0, h - 20, 408, h - 1) && !lit(390, 84, 407, h - 22) && !lit(0, 71, 408, 82), "something at its edge or between");
+        }
+        const int tall = (int)std::ceil((n.f.h + 36) * k);
+        for (int y = 0; y < tall; y++)
+            for (int x = 0; x < wide; x++) sheet.push_back(over(y < high ? px[(size_t)y * wide + x] : 0, 0xff5b2a86));
+    }
+    com_ptr<IWICImagingFactory> wic;
+    winrt::check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.put_void()));
+    saveRaw(wic.get(), sheet, wide, (int)(sheet.size() / wide), path);
+    DestroyWindow(hidden);
+    printf("%-4s %d cards of a message, and \"Today\": %d faults\n", bad ? "FAIL" : "ok", (int)std::size(cases) - 1, bad);
+    return bad ? 1 : 0;
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc > 6 && !wcscmp(argv[1], L"--other")) return other(argv[2], { _wtoi(argv[3]), _wtoi(argv[4]), _wtoi(argv[5]), _wtoi(argv[6]) });
     winrt::init_apartment(winrt::apartment_type::single_threaded);
@@ -4518,6 +4595,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc > 2 && !wcscmp(argv[1], L"--notes")) return noteSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--calls")) return callSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--today")) return todaySheet(argv[2]);
+    if (argc > 2 && !wcscmp(argv[1], L"--message")) return messageSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--dictation")) return dictationSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--monitors")) return monitorSheet(argv[2]);
     if (argc > 2 && !wcscmp(argv[1], L"--pin")) return pinSheet(argv[2]);
@@ -4533,6 +4611,6 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (argc > 2 && !wcscmp(argv[1], L"--demo")) return demo(_wtof(argv[2]));
     if (argc > 1 && !wcscmp(argv[1], L"--cpu")) return cpu();
-    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --today <png> | --dictation <png> | --monitors <png> | --pin <png> | --assistant <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
+    printf("usage: render_demo --check | --full | --signs | --shots <folder> | --spark <png> | --centre <png> | --chat <png> | --notes <png> | --calls <png> | --today <png> | --message <png> | --dictation <png> | --monitors <png> | --pin <png> | --assistant <png> | --quiet | --card <png> | --limits <png> | --split <png> | --hit | --demo <seconds> | --cpu\n");
     return 2;
 }

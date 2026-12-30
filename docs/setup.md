@@ -6,7 +6,7 @@ Two minutes for the island itself. Everything after that is optional, and you ca
 |---|---|---|---:|
 | [1. The island](#1-the-island) | Your Spotify music, lyrics, timer, headphones, battery, screenshots | Windows 11, the Spotify app | 2 min |
 | [2. Claude Code](#2-claude-code) | What your sessions are doing, and Deny and Allow | Claude Code | 2 min |
-| [3. WhatsApp](#3-whatsapp) | Who wrote, and calls | the WhatsApp app for Windows | 1 min |
+| [3. WhatsApp](#3-whatsapp) | Messages and calls | the WhatsApp app for Windows | 1 min |
 | [4. API keys](#4-api-keys) | How a key gets into the island | | |
 | [5. Dictation](#5-dictation) | Hold a key, speak, and the text is typed | a Groq key | 3 min |
 | [6. The assistant](#6-the-assistant) | Ask about your screen, or let it click for you | a Groq key and a Claude key | 5 min |
@@ -98,7 +98,7 @@ Nothing to install. The island hears of a message through Windows' notifications
 1. WhatsApp's own: in the WhatsApp app, **Settings**, **Notifications**.
 2. Windows': **Settings**, **Privacy & security**, **Notifications**: notification access, and below it **Let apps access your notifications**.
 
-The island shows who wrote. The message itself it neither shows nor reads.
+The island shows who wrote and what, as far as WhatsApp puts it into its notification. If you would rather not have your messages on the screen, turn off the message preview in WhatsApp's notification settings, if your version has it: the island shows no more than the notification says.
 
 ---
 

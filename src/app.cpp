@@ -370,14 +370,17 @@ void App::tell(double now) {
     }
     if (whatsapp) {   // after the sources: its pill takes nothing from what came with them
         const WhatsApp::News news = whatsapp->now();
-        if (news.who != content.who) {   // the pill is measured for the name before the logic sizes anything for it
-            content.who = news.who;
+        // the pill and the card are measured for the name and the words before the logic sizes anything for them
+        if (news.arrived != chats || news.who != content.who || news.words != content.words) {
+            if (news.arrived != chats)
+                chats = news.arrived, content.wrote = timeOfDay(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+            content.who = news.who, content.words = news.words;
             ++content.version;
             metrics = renderer.measure(content);
             metrics.widestLine = widest;
             logic.metrics(metrics);
         }
-        logic.chat(news.arrived, news.unread, now, news.who);
+        logic.chat(news.arrived, news.unread, now, news.who, news.words);
     }
     if (calling) {
         const Call c = calling();

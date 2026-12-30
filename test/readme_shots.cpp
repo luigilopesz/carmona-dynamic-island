@@ -369,10 +369,10 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
     now += 100;
     {   // a message has come
         Island i(renderer, kGlasswing, now);
-        i.content.who = L"Marin Vale";
+        i.content.who = L"Marin Vale", i.content.words = L"I am here! Waiting downstairs";
         i.measure();
-        i.logic.chat(1, true, now, i.content.who);
-        shoot("whatsapp", i, now + 3.1);   // the spark is over, WhatsApp's pill is out
+        i.logic.chat(1, true, now, i.content.who, i.content.words);
+        shoot("whatsapp", i, now + 3.1);   // the spark is over, the message's card is out
     }
     for (const bool song : { false, true }) {   // a dictation: the wave in the pill, and on the circle beside a song
         now += 100;
@@ -425,12 +425,9 @@ void stills(Renderer& renderer, Camera& camera, const fs::path& folder) {
         i.measure();
         i.logic.meeting("m", now + 3 * 3600, now + 4 * 3600, now);
         i.play(now, now + 1);
-        i.logic.pointer(0, 5, now + 1);   // to the top of the screen: the pill comes
-        i.play(now + 1, now + 2);
-        i.logic.pointer(0, 29, now + 2);
         if (open) i.logic.press(0, 29, now + 2), i.logic.release(0, 29, now + 2);
         i.play(now + 2, now + 3.5);
-        i.logic.pointer(0, open ? 100.f : 29.f, now + 3.5);   // on the card, on nothing that lights
+        if (open) i.logic.pointer(0, 100, now + 3.5);   // on the card, on nothing that lights
         const Frame f = i.play(now + 3.5, now + 4);
         shoot(open ? "today-card" : "today-pill", i, 0, &f);
     }

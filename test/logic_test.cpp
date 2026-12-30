@@ -5606,7 +5606,7 @@ void nothing_under_the_mouse_is_exchanged_as_a_message_comes_or_goes() {
     h.wait(1);
     chat(h, 1);
     h.wait(2);
-    CHECK(h.f.look == Look::Slim && h.f.front == Front::None);
+    CHECK(h.f.look == Look::Large && h.f.front == Front::None);   // its own card, which the resting mouse opened
 
     // the circle goes from under the mouse, its session ended or Spotify closed: none comes back there as WhatsApp's
     // until the mouse has left that spot
@@ -10047,9 +10047,9 @@ Sim today(const std::function<void(Sim&)>& before = [](Sim&) {}) {
     s.wait(2);
     return s;
 }
-// its round buttons on the screen: the three at 86, 204 and 322 from the card's left edge, which is 204 left of the middle,
-// Timer's four at 64, 157.33, 250.67 and 344; 123 from its top without a meeting's row and 36 lower with one
-const float TodayX[3] = {-118, 0, 118};
+// its round buttons on the screen: at 64, 157.33, 250.67 and 344 from the card's left edge, which is 204 left of the middle,
+// and Timer's four minutes in the same places; 123 from its top without a meeting's row and 36 lower with one
+const float TodayX[4] = {-140, -46.67f, 46.67f, 140};
 const float PickX[4] = {-140, -46.67f, 46.67f, 140};
 constexpr float TodayY = 11.3f + 123, TodayRowY = TodayY + 36;
 bool isToday(const Frame& f) { return f.look == Look::Large && f.front == Front::None; }
@@ -10058,9 +10058,6 @@ void a_click_on_the_empty_pill_opens_today() {
     Sim s;
     s.point(0, 5);
     s.wait(1);
-    s.point(0, 29);
-    s.wait(3);
-    CHECK(s.f.look == Look::Slim);  // resting never opens it
     CHECK(s.click(0, 29).empty());
     s.wait(2);
     CHECK(isToday(s.f));
@@ -10077,7 +10074,7 @@ void a_click_on_the_empty_pill_opens_today() {
 }
 
 void each_button_of_today_asks_for_its_thing_and_closes_it() {
-    const std::pair<int, Action::Kind> buttons[] = {{0, Action::OpenSpotify}, {2, Action::OpenClaude}};
+    const std::pair<int, Action::Kind> buttons[] = {{0, Action::OpenSpotify}, {3, Action::OpenClaude}};
     for (const auto& [i, kind] : buttons) {
         Sim s = today();
         s.point(TodayX[i], TodayY);
@@ -10093,7 +10090,7 @@ void todays_timer_has_the_four_minutes_as_a_second_step() {
     const double minutes[] = {5, 10, 25, 60};
     for (int i = 0; i < 4; ++i) {
         Sim s = today();
-        CHECK(s.click(TodayX[1], TodayY).empty());
+        CHECK(s.click(TodayX[2], TodayY).empty());
         s.wait(1);
         CHECK(isToday(s.f) && s.f.picking);
         NEAR(s.f.h, 190, .01);
@@ -10103,7 +10100,7 @@ void todays_timer_has_the_four_minutes_as_a_second_step() {
         NEAR(s.f.timerLeft, 60 * minutes[i] - 2, 1.5);
     }
     Sim s = today();  // leaving the card forgets the choice
-    s.click(TodayX[1], TodayY);
+    s.click(TodayX[2], TodayY);
     s.click(PickX[1], TodayY);  // a double click's second half starts no timer
     s.wait(1);
     CHECK(isToday(s.f) && s.f.picking);
@@ -10158,6 +10155,7 @@ void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
     s.point(0, 5);
     s.wait(1);
     s.point(0, 29);
+    s.press(0, 29);   // held down, it does not open
     const double start = s.t + 3700;
     s.logic.meeting("a", start, start + 1800, s.t, start + 40000);
     s.wait(1);
@@ -10181,6 +10179,206 @@ void a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card() {
     Sim t = today([](Sim& s) { s.logic.meeting("a", s.t + 1800, s.t + 3600, s.t, s.t + 900); });  // that one is tomorrow's
     CHECK(!t.f.later && !t.f.soon);
     NEAR(t.f.h, 190, .01);
+}
+
+void the_times_pill_opens_under_a_resting_mouse_and_not_as_it_comes_under_one() {
+    Sim s;
+    s.to(2);
+    s.point(0, 29);
+    s.wait(.2);
+    CHECK(s.f.look == Look::Slim);
+    s.wait(1);
+    CHECK(isToday(s.f));
+    s.point(0, 300);
+    s.wait(.45);   // closing, and back onto what still shows of it
+    CHECK(s.f.look == Look::Slim && s.f.h > 60);
+    s.point(0, s.f.top + s.f.h - 5);
+    s.wait(1);
+    CHECK(isToday(s.f));
+
+    Sim q = playing();   // the song ends under a mouse that rests on a button
+    q.point(0, 29);
+    q.wait(1);
+    q.logic.music(Music::None, false, q.t);
+    q.wait(2);
+    CHECK(q.f.look == Look::Slim && q.f.front == Front::None);
+    Sim r = playing();   // or before the player's .25 s were over
+    r.point(-70, 29);
+    r.wait(.1);
+    r.logic.music(Music::None, false, r.t);
+    r.wait(2);
+    CHECK(r.f.look == Look::Slim && r.f.front == Front::None);
+}
+
+void todays_whatsapp_button_opens_it_and_nothing_waits() {
+    Sim s = today([](Sim& s) { s.to(1), chat(s, 1), s.wait(8); });
+    CHECK(one(s.click(TodayX[1], TodayY), Action::OpenWhatsApp));
+    s.wait(2);
+    CHECK(s.f.look == Look::Slim && s.f.front == Front::None && s.f.split < .01f);
+}
+
+// ---------------------------------------------------------------- the message's card
+
+void message(Sim& s, unsigned arrived, const std::wstring& words, const wchar_t* who = L"Marin Vale") {
+    s.logic.chat(arrived, true, s.t, who, words);
+    s.f = s.logic.step(s.t);
+}
+const std::wstring Short = L"I am downstairs", Long(300, L'a');   // 5 and 12 s to be read
+bool isCard(const Frame& f) { return f.look == Look::Large && f.front == Front::Chat; }
+bool isSong(const Frame& f) { return f.look == Look::Slim && f.front == Front::Music; }
+
+void a_message_with_words_is_a_card_over_a_song_that_goes_by_itself_after_its_reading_time() {
+    Sim s = playing();
+    const double at = s.t;
+    message(s, 1, Short);
+    CHECK(s.f.spark < .1f);
+    s.to(at + .8);
+    CHECK(isSong(s.f));   // the spark first
+    s.to(at + 2.5);
+    CHECK(isCard(s.f));
+    NEAR(s.f.w, 408, .1);
+    NEAR(s.f.h, 154, .1);
+    s.to(at + 5.7);
+    CHECK(isCard(s.f));
+    s.to(at + 6.1);
+    CHECK(isSong(s.f));
+
+    Metrics m;
+    m.chatLines = 3;
+    Sim l = playing();   // a longer one stays longer, 12 s at most
+    l.logic.metrics(m);
+    const double from = l.t;
+    message(l, 1, Long);
+    l.to(from + 3);
+    NEAR(l.f.h, 200, .1);
+    l.to(from + 12.7);
+    CHECK(isCard(l.f));
+    l.to(from + 13.1);
+    CHECK(isSong(l.f));
+
+    Sim h = playing();   // the mouse on it keeps it, and a click anywhere on it opens WhatsApp
+    message(h, 1, Short);
+    h.wait(2);
+    h.point(150, 140);
+    h.wait(20);
+    CHECK(isCard(h.f));
+    h.point(0, 300);
+    h.wait(.45);   // closing, and back onto what still shows of it
+    h.point(0, h.f.top + h.f.h - 5);
+    h.wait(1);
+    CHECK(isCard(h.f));
+    h.point(0, 300);
+    h.wait(2);
+    CHECK(isSong(h.f) && h.f.sign == Sign::Chat);
+    Sim c = playing();
+    message(c, 1, Short);
+    c.wait(2);
+    CHECK(opens(c.click(-150, 140)));
+    c.wait(2);
+    CHECK(isSong(c.f) && c.f.split < .01f);
+}
+
+void another_message_changes_the_card_in_place_and_it_ends_15_s_after_it_came_out() {
+    Sim s = playing();
+    const double at = s.t;
+    message(s, 1, Short);
+    s.to(at + 3);
+    message(s, 2, Short);   // the same one: the words have their time from now
+    s.to(at + 7.8);
+    CHECK(isCard(s.f));
+    s.to(at + 8.3);
+    CHECK(isSong(s.f));
+
+    Sim l = playing();
+    const double from = l.t;
+    message(l, 1, Long);
+    l.to(from + 8);
+    message(l, 2, Long, L"Ada Brook");
+    CHECK(isCard(l.f));
+    l.to(from + .9 + 14.8);
+    CHECK(isCard(l.f));
+    l.to(from + .9 + 15.3);
+    CHECK(isSong(l.f));
+}
+
+void no_card_comes_from_a_wave_or_the_assistant_and_a_question_goes_first() {
+    Sim w;
+    dictate(w, Dictating::Listening);
+    w.wait(.5);
+    message(w, 1, Short);
+    w.wait(2);
+    CHECK(w.f.look == Look::Slim && w.f.front == Front::Voice);
+    Sim b = playing();   // nor with the wave on the circle
+    dictate(b, Dictating::Listening);
+    b.wait(.5);
+    message(b, 1, Short);
+    b.wait(2);
+    CHECK(isSong(b.f));
+
+    Sim h = playing();
+    Assistant::News looks;
+    looks.state = Helping::Looking;
+    h.logic.assistant(looks, {}, h.t);
+    h.wait(1);
+    message(h, 1, Short);
+    h.wait(2);
+    CHECK(h.f.front == Front::Help);
+
+    Sim q = playing();
+    message(q, 1, Short);
+    q.wait(2);
+    q.tell({session("a", Needs, q.t)});
+    q.wait(2);
+    CHECK(q.f.look == Look::Slim && q.f.front == Front::Claude);
+}
+
+void resting_on_whatsapps_circle_opens_the_card_and_leaving_closes_it() {
+    Sim s = playing();
+    message(s, 1, Short);
+    s.wait(10);
+    CHECK(isSong(s.f) && s.f.sign == Sign::Chat);
+    const float x = circleX(s.f);
+    s.point(x, 29);
+    s.wait(.2);
+    CHECK(isSong(s.f));
+    s.wait(1.5);
+    CHECK(isCard(s.f));
+    s.wait(30);
+    CHECK(isCard(s.f));   // for as long as the mouse is on it
+    s.point(0, 300);
+    s.wait(.45);   // closing, and back onto what still shows of it
+    s.point(0, s.f.top + s.f.h - 5);
+    s.wait(1);
+    CHECK(isCard(s.f));
+    s.point(0, 300);
+    s.wait(2);
+    CHECK(isSong(s.f) && s.f.sign == Sign::Chat);
+    CHECK(opens(s.click(circleX(s.f), 29)));   // a click there opens WhatsApp as ever
+
+    Sim c;   // whatever has the pill: here the time, and a question that comes meanwhile goes first
+    message(c, 1, Short);
+    c.wait(10);
+    c.point(circleX(c.f), 29);
+    c.wait(1);
+    CHECK(isCard(c.f));
+    c.tell({session("a", Needs, c.t)});
+    c.wait(2);
+    CHECK(c.f.look == Look::Slim && c.f.front == Front::Claude);
+
+    Sim f;   // out of the line the slim pill comes as ever, and resting on it opens the card
+    f.logic.fullScreen(true, 0);
+    message(f, 1, Short);
+    f.wait(3);
+    CHECK(f.f.look == Look::Strip);
+    f.point(0, 5);
+    f.wait(1);
+    CHECK(f.f.look == Look::Slim && f.f.front == Front::Chat);
+    f.point(0, 29);
+    f.wait(1);
+    CHECK(isCard(f.f));
+    f.point(0, 300);
+    f.wait(2);
+    CHECK(f.f.look == Look::Strip);
 }
 
 // ---------------------------------------------------------------- with nothing on the pill stays
@@ -10220,7 +10418,7 @@ void a_paused_song_gives_way_to_the_time_and_is_the_circle_beside_it() {
     s.to(s.t + 35);
     CHECK(isTime(s.f) && s.f.split > .99f && s.f.circleCover == 1 && s.f.circleSign == 0);
     s.point(-22, 29);   // the mouse on the pill does not change it into the song
-    s.wait(1);
+    s.wait(.2);
     CHECK(isTime(s.f) && s.f.split > .99f);
     CHECK(s.click(circleX(s.f), 29).empty());
     s.wait(2);
@@ -10231,11 +10429,13 @@ void a_paused_song_gives_way_to_the_time_and_is_the_circle_beside_it() {
 
     Sim q;   // under the mouse no circle comes
     q.point(0, 29);
+    q.press(0, 29);   // held down, it does not open
     q.wait(1);
     q.pause();
     q.wait(1);
     CHECK(isTime(q.f) && q.f.split < .01f);
     q.point(0, 300);
+    q.release(0, 300);
     q.wait(2);
     CHECK(isTime(q.f) && q.f.split > .99f);
 }
@@ -10665,6 +10865,12 @@ int main() {
     RUN(a_click_on_the_empty_pill_opens_today);
     RUN(each_button_of_today_asks_for_its_thing_and_closes_it);
     RUN(todays_timer_has_the_four_minutes_as_a_second_step);
+    RUN(the_times_pill_opens_under_a_resting_mouse_and_not_as_it_comes_under_one);
+    RUN(todays_whatsapp_button_opens_it_and_nothing_waits);
+    RUN(a_message_with_words_is_a_card_over_a_song_that_goes_by_itself_after_its_reading_time);
+    RUN(another_message_changes_the_card_in_place_and_it_ends_15_s_after_it_came_out);
+    RUN(no_card_comes_from_a_wave_or_the_assistant_and_a_question_goes_first);
+    RUN(resting_on_whatsapps_circle_opens_the_card_and_leaving_closes_it);
     RUN(what_comes_while_today_is_open_waits_until_it_has_closed);
     RUN(a_meeting_of_today_is_in_the_pill_from_an_hour_before_and_on_the_card);
     RUN(with_nothing_on_the_pill_is_there_with_no_mouse);
